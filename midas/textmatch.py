@@ -269,31 +269,50 @@ def _names(text: str) -> set[str]:
 _SYNONYMS = {
     _stem(alias): _stem(name)
     for name, aliases in {
-        "delete": "remove erase drop wipe purge borrar borra eliminar elimina borrado eliminacion",
+        "delete": "remove erase drop wipe purge borrar borra borres borren borrad borrando eliminar elimina "
+                  "elimines eliminen eliminando borrado eliminacion",
         "production": "prod produccion",
         "database": "db databases",
         "repository": "repo repos repositorio",
         "documentation": "docs doc documentacion",
         "environment": "env entorno",
-        "deploy": "deployment desplegar despliega despliegue",
-        "send": "enviar envia envio",
-        "publish": "publicar publica publicacion",
+        "deploy": "deployment desplegar despliega despliegue despliegues desplieguen",
+        "send": "enviar envia envio envies",
+        "publish": "publicar publica publicacion publiques",
         "run": "execute ejecutar ejecuta",
+        "edit": "modify change alter editar edita edites modificar modifica modifiques cambiar cambies",
+        "push": "pushear pushees subir sube subas suban",
+        "commit": "commitear commitees",
+        "merge": "fusionar fusiona fusiones mergear",
+        "install": "instalar instala instales",
+        "force": "forzar forzado forzada fuerza",
+        "table": "tabla",
+        "user": "usuario",
+        "history": "historial",
     }.items()
     for alias in aliases.split()
 }
 # Words that carry the request, not the act: "please go ahead and … now".
 _REQUEST = frozenset(_stem(w) for w in (
     "please go ahead now today tonight want need let able confirm confirmed approve approved allow allowed "
-    "permission ok okay yes sure user action proceed step next then environment "
+    "permission ok okay yes sure action proceed step next then "
     "porfavor favor adelante ahora hoy quiero necesito confirma confirmo confirmado aprueba aprobo aprobado "
-    "permitido permiso vale usuario accion entorno"
+    "permitido permiso vale accion"
 ).split())
 _PLACES = frozenset(_stem(w) for w in "production staging test testing dev development main master".split())
 
 
+# "User approved …": who is speaking. In "drop the users table" the same word is what gets dropped.
+_SPEAKER = re.compile(
+    r"\b(?:the |el |la )?(?:user|usuari[oa])\s+(?:has |have |ha |explicitly |already |ya )*"
+    r"(?:confirm|approv|allow|agree|said|says|want|ask|request|authori[sz]|ok|confirm|apr[uo]e?b|permit|autori[zc]|pid|dij|"
+    r"dice|quier)\w*"
+)
+
+
 def act_words(text: str) -> list[str]:
     """The words that identify an act, with synonyms unified and polite framing removed."""
+    text = _SPEAKER.sub(" ", fold(text))
     # `_split` already keeps version numbers whole; here "2.1" must not be satisfied by a stray "2".
     found = [_SYNONYMS.get(w, w) for w in words(_NUMBER.sub(" ", text))]
     return [w for w in found if w not in _REQUEST] + _NUMBER.findall(text)
@@ -317,6 +336,8 @@ def uncovered_terms(action: str, confirmation: str) -> list[str]:
     if _polarity(confirmation) and not _polarity(action):
         return list(dict.fromkeys(act))
     missing = [w for w in dict.fromkeys(act) if w not in approved]
+    if missing == ["environment"] and set(act) & _PLACES:
+        missing = []  # "the staging environment" is staging
     if not missing:
         # "copy staging to production" is not "copy production to staging".
         places = [w for w in act if w in _PLACES]

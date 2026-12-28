@@ -1,0 +1,310 @@
+"""What the user really said, read from the client's own transcript.
+
+A `user_confirmation` stamp is written by the agent, so on its own it proves nothing. This module finds
+the evidence: messages a person typed, answers they picked in a question dialog, and a bare "yes" to a
+question the agent had just asked. Everything else that reaches a session under the "user" role (tool
+results, reports from subagents, messages from other sessions, hook output, compaction summaries) is
+left out, because text the agent or a third party wrote must never count as the user's approval.
+
+Deterministic, no LLM, English and Spanish.
+"""
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .shellact import Act, names_kind
+from .textmatch import act_words, fold, uncovered_terms
+from .verbs import families, names, negated, points_back
+
+# Enough for hours of work; a long transcript is tens of MB and this runs before each command.
+MAX_TRANSCRIPT_BYTES = 6 * 1024 * 1024
+
+# Prefixes the client puts on injected text. Older versions mark those rows in no other way.
+_INJECTED = ("<", "Another Claude session sent a message", "[SYSTEM NOTIFICATION", "Stop hook feedback",
+             "This session is being continued from a previous conversation", "Caveat: The messages below")
+_YES = re.compile(
+    r"^(?:(?:yes|yeah|yep|yup|yea|ya|aye|sure|do so|all of them|todas?|todos?|ok|okay|please|do it|go ahead|go for it|proceed|confirmed?|confirm it|"
+    r"approved?|agreed|correct|exactly|sounds good|perfect|great|now|then|that s fine|"
+    r"si|sip|sii+|vale|claro|dale|adelante|hazlo|hazla|procede|de acuerdo|perfecto|genial|confirmo|confirmado|"
+    r"apruebo|aprobado|correcto|exacto|por favor|venga|bien|ahora|pues|esta bien|me parece bien|"
+    r"tienes mi permiso)\W*)+$"
+)
+_ALTERNATIVES = re.compile(r"\b(or|o|u)\b")
+_NEGATED_ANSWER = re.compile(r"^\W*(no|not|don't|dont|never|cancel|stop|skip|cancela|para|nunca|tampoco|omitir)\b")
+# Not the user's own words, or not a decision: pasted blocks, code, quotes.
+_QUOTED = re.compile(r"""<(pasted_content|system-reminder)\b.*?</\1[^>]*>|```.*?(?:```|$)|^\s*>.*?$"""
+                     r"""|"(?:[^\s"]+\s+){3,}[^"]*"|\u201c(?:[^\s\u201d]+\s+){3,}[^\u201d]*\u201d""",
+                     re.DOTALL | re.MULTILINE)
+# A question asks about an act, unless it is a request in question form ("can you delete…?").
+_REQUEST_QUESTION = re.compile(
+    r"^\W*(?:(?:ok|okay|vale|bien|and|y|now|ahora|please|por favor|then|entonces|hey|oye)\W+)*"
+    r"(?:(?:can|could|would|will) you|(?:me |lo |la |los |las )?(?:puedes|podrias|puede|podeis)|te importa|would you mind)\b")
+# Talk about what might happen or did happen.
+_HYPOTHETICAL = re.compile(
+    r"\b(?:if|whether|what if|imagine|suppose|would have|might|in case|i wonder|i think you|maybe|"
+    r"some ?day|at some point|eventually|we(?:'ll| will) see|should (?:we|i)|we (?:could|should)|explain|tell me|"
+    r"how (?:do|does|to|can|would)|algun dia|ya veremos|podriamos|deberiamos|habria que|explica\w*|cuentame|dime|como se|"
+    r"did you|you (?:just )?(?:deleted|dropped|pushed|removed)|"
+    r"(?:it|he|she|they|someone|somebody|the \w+) (?:just |already |accidentally )*(?:deleted|dropped|removed|pushed|will|would|wants?)|"
+    r"si se|si lo|si la|que pasa si|que pasaria|imagina|supon|quiza|quizas|a lo mejor|tal vez|"
+    r"has borrado|borraste|eliminaste|se (?:ha )?borr(?:o|ado)|alguien)\b")
+# Words that add nothing to what a refusal is about.
+_EMPTY = frozenset(act_words(
+    "do does make hagas haga hacer hagais go want need quiero q que porque because "
+    "yet now anything nothing please ever still today everything better "
+    "todavia aun nada ahora hoy mejor porfa por favor de momento tampoco"))
+_CONDITIONAL = re.compile(
+    r"\b(?:once|until|unless|as soon as|provided|when (?!you(?:'re| are)? (?:done|finish))|"
+    r"una vez|en cuanto|hasta que|a menos que|siempre que|cuando (?!termin|acab|quieras|puedas))\b|^\W*igual\b")
+_LATER = re.compile(r"\b(?:not yet|later|tomorrow|next week|wait|hold on|todavia no|aun no|mas tarde|manana|espera)\b")
+# Only some of it: "delete the logs older than a month" is not about all the logs.
+_PARTIAL = re.compile(
+    r"\b(?:older than|newer than|except|other than|only the (?:first|last|old)|the ones|that are|anterior(?:es)? a|"
+    r"de (?:hace )?mas de|mas (?:antigu|viej)\w+|excepto|menos|salvo|los que|las que|duplicat\w*|duplicad\w*)\b")
+# "Delete user 4512" is one row; "it has 40 million rows" is a size.
+_ONE_ROW = re.compile(r"\b\d{2,}\b(?! ?(?:million|millones|mil|k|m|gb|mb|filas|rows|registros|records|%))")
+_CLAUSE = re.compile(
+    r"[;\n]+|(?<=[.!?])\s+|,?\s+(?:but|except|however|pero|excepto|salvo|menos|aunque)\s+|,\s*(?=(?:no|not|don't|never|nunca)\b)",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class Statement:
+    """Something the user said. `text` includes the question when the answer means nothing without it."""
+
+    text: str
+    said: str  # their literal words, to quote back
+    at: str = ""
+    asked: str = ""  # what the agent said just before, which "delete it" may point at
+
+    def clauses(self) -> list[str]:
+        """"Delete the logs but don't touch the backups" approves one thing and refuses another."""
+        own = _REPORTED.sub(" ", _QUOTED.sub(" ", self.text))
+        found: list[str] = []
+        for clause in filter(None, map(str.strip, filter(None, _CLAUSE.split(own)))):
+            parts, kept = clause.split(","), []
+            for part in parts:  # "borra la tabla, espera": the change of mind stands on its own
+                if _CANCEL.match(fold(part)):
+                    found += [",".join(kept), part]
+                    kept = []
+                else:
+                    kept.append(part)
+            found.append(",".join(kept))
+        return [c for c in found if c.strip()]
+
+
+def is_decision(clause: str) -> bool:
+    """Whether a clause can grant an approval: a request or a statement, not a question or a guess."""
+    text = fold(clause)
+    if "?" in text and not _REQUEST_QUESTION.match(text):
+        return False
+    return not (_HYPOTHETICAL.search(text) or _CONDITIONAL.search(text) or _LATER.match(text))
+
+
+@dataclass(frozen=True)
+class Consent:
+    """The user's latest word on an act: approved, refused, or never mentioned (`statement` is None)."""
+
+    approved: bool
+    statement: Statement | None = None
+    refused: bool = False
+
+
+def _text_of(content: Any) -> str:
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        return "\n".join(str(b.get("text") or "").strip() for b in content
+                         if isinstance(b, dict) and b.get("type") == "text").strip()
+    return ""
+
+
+def is_injected(text: str) -> bool:
+    """Whether a "user" message was written by the client, a hook or another agent."""
+    return text.lstrip().startswith(_INJECTED)
+
+
+def _typed_by_user(row: dict) -> bool:
+    if row.get("isMeta") or row.get("isSidechain") or row.get("isCompactSummary"):
+        return False
+    origin = row.get("origin")
+    return not (isinstance(origin, dict) and origin.get("kind", "human") != "human")
+
+
+def _last_paragraph(text: str) -> str:
+    return ([p for p in re.split(r"\n\s*\n", text.strip()) if p.strip()] or [""])[-1]
+
+
+def _asked(text: str) -> str:
+    """The one question an answer of "yes" would refer to, or "" when that is not clear."""
+    questions = re.findall(r"[^.!?\n]*\?", _last_paragraph(text))
+    if len(questions) != 1 or _ALTERNATIVES.search(fold(questions[0])):
+        return ""
+    return questions[0].strip(" -*_>¿\t")
+
+
+def answer(text: str, asked: str = "", at: str = "", context: str = "") -> Statement:
+    """A typed message as a statement. A bare "yes" stands for the question it answers."""
+    folded = fold(text).strip(" .!,¡")
+    if asked and _YES.match(folded):
+        return Statement(asked.rstrip("?").strip(), text, at, context)
+    return Statement(text, text, at, context)
+
+
+def _picked(row: dict) -> Iterable[tuple[str, str]]:
+    """(question, chosen option) pairs from the client's question dialog."""
+    result = row.get("toolUseResult")
+    answers = result.get("answers") if isinstance(result, dict) else None
+    if isinstance(answers, dict) and isinstance(result.get("questions"), list):
+        for question, choice in answers.items():
+            if isinstance(question, str) and isinstance(choice, str) and choice.strip():
+                yield question, choice
+
+
+def read_rows(rows: Iterable[Any]) -> list[Statement]:
+    """The user's statements, oldest first, from Claude Code transcript rows."""
+    statements: list[Statement] = []
+    agent_said = ""
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        message = row.get("message")
+        if not isinstance(message, dict):
+            continue
+        at = str(row.get("timestamp") or "")
+        if row.get("type") == "assistant" and not row.get("isSidechain"):
+            agent_said = _text_of(message.get("content")) or agent_said
+            continue
+        if row.get("type") != "user" or message.get("role") != "user" or not _typed_by_user(row):
+            continue
+        for question, choice in _picked(row):
+            if _NEGATED_ANSWER.match(fold(choice)):
+                statements.append(Statement(f"Do not {question.strip('¿? ')}", choice, at))
+            elif _YES.match(fold(choice).strip(" .!,")) and not _ALTERNATIVES.search(fold(question)):
+                statements.append(Statement(question.strip("¿? "), choice, at))
+            else:
+                statements.append(Statement(choice, choice, at))
+        text = _text_of(message.get("content"))
+        if text and not is_injected(text):
+            statements.append(answer(text, _asked(agent_said), at, _last_paragraph(agent_said)))
+            agent_said = ""
+    return statements
+
+
+def _rows(path: Path) -> Iterable[Any]:
+    with path.open("rb") as handle:
+        size = handle.seek(0, 2)
+        handle.seek(max(0, size - MAX_TRANSCRIPT_BYTES))
+        if size > MAX_TRANSCRIPT_BYTES:
+            handle.readline()  # the first line is cut in half
+        for line in handle:
+            # Most rows are tool output; parsing only the ones that can matter keeps this fast.
+            if b'"user"' not in line and b'"assistant"' not in line:
+                continue
+            try:
+                yield json.loads(line)
+            except ValueError:
+                continue
+
+
+def read_transcript(path: str | Path | None) -> list[Statement]:
+    """Statements in a transcript file; an unreadable one yields none, so nothing counts as approved."""
+    if not path:
+        return []
+    try:
+        return read_rows(_rows(Path(path)))
+    except OSError:
+        return []
+
+
+def said_by_user(content: str, statements: Iterable[Statement]) -> Statement | None:
+    """The user's message behind a memory the agent wants to stamp as confirmed, if there is one."""
+    for statement in reversed(list(statements)):
+        whole = _QUOTED.sub(" ", statement.text)
+        for part in (*statement.clauses(), whole):
+            if is_decision(part) and not uncovered_terms(content, part):
+                return statement
+    return None
+
+
+# "Never mind", "déjalo", "mejor no": takes back whatever was asked before.
+_CANCEL = re.compile(
+    r"^\W*(?:(?:no|ah|oh|hmm|mm|eh|wait|hold on|uy|ey|hey|espera|ostras|vale|ok|oye|perdon|sorry|actually|al final)\W+)*"
+    r"(?:stop|cancel(?: that| it)?|never ?mind|forget it|leave it|scrap that|scratch that|belay that|hold off|wait|don't|do not|"
+    r"dejalo|dejala|para|parate|cancela(?:lo|la)?|olvidalo|olvidate|mejor no|quieto|espera|no lo hagas|que no)(?:\W+(?:then|now|for now|please|pues|entonces|ahora|porfa|por favor|de momento|para))*\W*$")
+_CALLED_OFF = re.compile(r"^\W*(?:cancel\w*|abort\w*|call off|forget about|olvida\w*|deja lo|anula\w*|skip|nada de|instead of|en vez de)\b")
+_REPORTED = re.compile(
+    r"\b(?:says?|said|reads?|pone|ponia|dice|decia|dijo|titled|titulado|called)\b[^'\"\u201c\n]{0,12}(['\"\u201c]).*?(?:\1|\u201d)",
+    re.IGNORECASE | re.DOTALL)
+_PLACES = ("production", "staging", "test", "dev", "demo", "local")
+_GENERIC = frozenset(act_words("app data datos db database table"))  # "the staging db" is app_staging
+_SHARED_BRANCHES = frozenset("main master production release develop".split())
+
+
+def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bool:
+    """Whether a clause asks for `act`. `context` is what "it" may refer to."""
+    said = families(clause)
+    if not said or not act.verbs:
+        return False
+    how = {"force", "skip"}  # "commit it" does not allow skipping the hooks
+    if act.verbs & how - said or not (act.verbs - how) & said:
+        return False
+    verbal = next((s for s in clause.split(",") if families(s) & act.verbs), clause)
+    if _LATER.search(fold(verbal)):
+        return False
+    if act.destructive and (_PARTIAL.search(fold(clause)) or "every" in act.text and _ONE_ROW.search(fold(clause))):
+        return False
+    text = f"{context} {clause}" if points_back(clause) or answered else clause
+    if act.program in ("rm", "rmdir", "find"):  # "remove dumps/jan.sql" is not about all of dumps
+        text = re.sub(r"[\w.~-]*/(?:[\w.-]+/)*(?=[\w*])", " ", text)
+    have = names(text)
+    places, wanted = {p for p in _PLACES if p in have}, {p for p in _PLACES if p in act.words}
+    if "production" in act.words and "production" not in have and act.destructive:
+        return False
+    if places and wanted and not places & wanted:
+        return False
+    if act.objects:
+        if act.objects - have <= _GENERIC and act.objects & have:
+            return True
+        # Naming the branch is optional unless it is one other people work on.
+        return "push" in act.verbs and not (act.objects | have) & _SHARED_BRANCHES
+    return all(names_kind(kind, text) for kind in act.kinds)
+
+
+def _refuses(act: Act, clause: str) -> bool:
+    part = negated(clause, act.verbs)
+    for segment in clause.split(","):
+        said = families(segment)
+        if _CALLED_OFF.match(fold(segment).strip()) and said & act.verbs:
+            part = segment
+        elif "keep" in said and act.verbs & {"delete", "discard", "reset"} and act.objects & names(segment):
+            return True  # "leave temp_import, I need it"
+    if not part:
+        return False
+    named = names(part) - _EMPTY
+    return points_back(part) or not named or bool(re.search(r"\b(?:nada|anything|ningun\w*)\b", fold(part))) or bool(named & (act.objects | act.words))
+
+
+def consent_for(act: Act, statements: Iterable[Statement]) -> Consent:
+    """The most recent thing the user said about `act`. Later words override earlier ones, both ways."""
+    ordered = list(statements)
+    for index in range(len(ordered) - 1, -1, -1):
+        statement = ordered[index]
+        clauses = statement.clauses()
+        for i in range(len(clauses) - 1, -1, -1):
+            clause = clauses[i]
+            if _CANCEL.match(fold(clause)):
+                return Consent(False, statement, refused=index > 0 or i > 0)
+            if _refuses(act, clause):
+                return Consent(False, statement, refused=True)
+            if not negated(clause, act.verbs) and is_decision(clause):
+                context = " ".join(c for c in clauses[:i] if not negated(c, act.verbs)) or statement.asked
+                if _approves(act, clause, context, statement.said != statement.text):
+                    return Consent(True, statement)
+    return Consent(False)

@@ -1,0 +1,106 @@
+"""What is being done, across the many ways people say it.
+
+"Nuke my changes", "borra la rama" and `git branch -D` all name an act and its object. `families` maps a
+text to the kinds of act it names; `names` gives the rest, the things it is done to. The rules, the
+user's messages and the commands go through the same two functions, so they can be compared.
+"""
+from __future__ import annotations
+
+import re
+
+from .textmatch import act_words, fold
+
+_FAMILIES = {
+    "delete": r"delet\w*|remov\w*|eras(?:e|ed|ing)|drop\w*|wip(?:e|ed|ing)|purg\w*|nuk(?:e|ed|ing)|trash|kill|destroy\w*|"
+              r"clear|clean\w*|empty|truncat\w*|zap|rm|terminat\w*|unlink|borr\w*|elimin\w*|quit(?:a|e|ar|alo|ala|alos|"
+              r"alas|es|en|amos)|limpi\w*|vaci(?:a|ar|es|alo|ala|en)|suprim\w*|destru\w*|carga(?:te|rse|rte|telo|tela|"
+              r"rtelo|rtela|rselo|tel[oa]s)|cargues?|uninstall\w*|desinstal\w*|flush\w*|fulmin\w*|tir(?:a|ar|alo|ala|es)|pel(?:a|ate|atelo)",
+    "discard": r"discard\w*|revert\w*|reset\w*|undo|nuk(?:e|ed|ing)|clear|clean\w*|wip(?:e|ed|ing)|drop\w*|delet\w*|remov\w*|"
+               r"trash|restor\w*|descart\w*|desh(?:ac|az|ag)\w*|tir(?:a|ar|alo|ala|es)|limpi\w*|borr\w*|elimin\w*|quit(?:a|ar)|"
+               r"cargate\w*|resete\w*",
+    "reset": r"reset\w*|wip(?:e|ed|ing)|recreat\w*|resete\w*|reinici\w*|recre(?:a|ar)|borr\w*|drop\w*|delet\w*|vaci\w*|nuke|"
+             r"limpi\w*|clear|clean",
+    "push": r"push\w*|sub(?:e|ir|es|as|a|elo|ela|irlo|an|amos|elos)",
+    "force": r"forc(?:e|ed|ing)|forz\w*|fuerz\w*|fuerces|fuerce|overwrit\w*|machac\w*",
+    "publish": r"publish\w*|releas(?:e|ed|ing)|ship|public(?:a|ar|alo|ala|amos|ad|ando|o|ue)|sub(?:e|ir|es|as|a|elo|ela|irlo)|publiq\w*|lanz(?:a|ar|es|alo)|saca(?:r|la|mos)?|upload|unpublish|yank",
+    "deploy": r"deploy\w*|ship|promot\w*|despl(?:ie|e)g\w*|sub(?:e|ir|es|as|a|elo|ela|irlo)|apply|aplica\w*|apliq\w*|rollout",
+    "merge": r"merg\w*|fusion\w*|mezcl\w*|mergea\w*",
+    "commit": r"commit\w*|comite\w*",
+    "migrate": r"migrat\w*|migraci\w*|migra(?:r|s)?|migre\w*",
+    "install": r"install\w*|instal\w*|add|(?:anad|agreg)\w*",
+    "edit": r"pon(?:er|lo|la|los|las|gas)?|set|mark|marca\w*|edit\w*|modif\w*|chang(?:e|ed|ing)|alter|cambi(?:a|ar|es|e|en)|rewrit\w*|reescrib\w*|updat(?:e|ed|ing)|actualiz\w*|"
+            r"overwrit\w*|write|escrib\w*",
+    "touch": r"touch\w*|toc(?:a|ar)|toqu\w*|mess|tamper",
+    "merge-history": r"rewrit\w*|reescrib\w*|squash\w*",
+    "skip": r"skip\w*|bypass\w*|salt(?:a|ar|es|e|arse|arte)|omit\w*",
+    "send": r"send\w*|envi\w*|mand(?:a|ar|es|alo|ala)|post(?:ea\w*|ing)?|email",
+    "restart": r"restart\w*|reinici\w*|relanz\w*|reboot\w*|rearranc\w*",
+    "close": r"clos(?:e|es|ed|ing)|cierr\w*|cerr\w*",
+    "connect": r"connect\w*|conect\w*",
+    "keep": r"keep|leave|preserve|dej(?:a|es|ala|alo|alas|alos)|conserv\w*|mant(?:en|ener|enla|enlo)|guarda(?:la|lo|r)?",
+}
+_FAMILY = {name: re.compile(rf"(?:{pattern})") for name, pattern in _FAMILIES.items()}
+_PHRASES = re.compile(
+    r"\b(?:blow(?:ing)? (?:it |them |that |this )?away|get(?:ting)? rid of|tear(?:ing)? (?:it |them |that |this )?down|"
+    r"throw(?:ing)? (?:it |them |that |this |all |everything )?(?:away|out)|start(?:ing)? (?:over|clean|fresh)|"
+    r"empez\w+ de cero|a la basura|echar? abajo|tumba\w*)\b")
+_BUMP = re.compile(r"\bsub\w+ (?:de |la |el )*(?:version|numero|patch|minor|major)\b")  # not an upload
+_TOKEN = re.compile(r"[a-z0-9]+")
+_PRONOUN = re.compile(
+    r"\b(?:it|them|that|this|those|these|both|all of them|lo|la|los|las|eso|esa|ese|esos|esas|esto|esta|este|ambos|ambas)\b"
+    r"|\b\w{3,}(?:a|e|i|ar|er|ir)(?:me|te|se)?l[oa]s?\b")
+
+
+def split_names(text: str) -> str:
+    """"users_table", "camelCase" and "src/api" as separate words."""
+    return re.sub(r"[_/.:@=\\]+|(?<=\w)-+(?=\w)", " ", re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text))
+
+
+def _prepare(text: str) -> str:
+    ready = _PHRASES.sub(" delete ", fold(split_names(text.replace("--no-verify", " skip "))))
+    return _BUMP.sub(" bump version ", ready)
+
+
+def _token_families(token: str) -> frozenset[str]:
+    return frozenset(name for name, pattern in _FAMILY.items() if pattern.fullmatch(token))
+
+
+def demands(text: str) -> list[frozenset[str]]:
+    """The families each verb of `text` may stand for: "sube" is a push or a deploy."""
+    return [f for t in _TOKEN.findall(_prepare(text)) if (f := _token_families(t))]
+
+
+def families(text: str) -> frozenset[str]:
+    return frozenset().union(*demands(text))
+
+
+# "Don't", "no la", "nunca": said before the verb, and "nothing", "nada" after it.
+_BEFORE = re.compile(r"\b(?:not|no|never|stop|avoid|without|cannot|nor|(?:do|does|did|must|should|ca|wo)n'?t|"
+                     r"nunca|jamas|tampoco|sin|ni|evita|prohibido|deja de)\b")
+_AFTER = re.compile(r"\b(?:nothing|none of|nada|ningun[ao]?|nunca|jamas)\b")
+
+
+_ANY = frozenset({"touch"})
+
+
+def negated(text: str, verbs: frozenset[str]) -> str:
+    """The part of `text` that negates the verb, or "". "Don't drop it" does; "drop it, no one uses it"
+    does not."""
+    for segment in re.split(r"[,;]|: ", text):
+        ready = _prepare(segment)
+        for m in _TOKEN.finditer(ready):
+            if _token_families(m.group()) & (verbs | _ANY):
+                if _BEFORE.search(ready[: m.start()]) or _AFTER.match(ready[m.end():].lstrip()):
+                    return segment
+    return ""
+
+
+def names(text: str) -> frozenset[str]:
+    """The words of `text` that are not verbs: what the act is done to."""
+    kept = " ".join(w for w in re.findall(r"[\w.]+", _BEFORE.sub(" ", _prepare(text))) if not _token_families(w))
+    return frozenset(act_words(kept))
+
+
+def points_back(text: str) -> bool:
+    """Whether "delete it" or "bórrala" needs an earlier sentence to say what."""
+    return bool(_PRONOUN.search(fold(text)))

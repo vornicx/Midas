@@ -120,6 +120,7 @@ def decide_memory_use(
     intended_use: MemoryUse,
     acting_agent: str | None = None,
     action: str | None = None,
+    require_verified: bool = False,
 ) -> MemoryUseDecision:
     """Return whether recalled memory is sufficient evidence for the intended use.
 
@@ -131,6 +132,7 @@ def decide_memory_use(
     - a superseded belief is no longer current truth, so it cannot justify an answer or an action on
       its own — even one that was user-confirmed when current (planning may still weigh the history).
       The guard verifies currency itself rather than trusting recall to have filtered the stale record;
+    - with `require_verified`, a confirmation must also be matched to something the user typed;
     - with `action` (the proposed act, which `Memory.guard_reliance` passes), a confirmation must mention
       everything that act does. Approval to drop the staging database does not cover the production one.
     """
@@ -152,6 +154,7 @@ def decide_memory_use(
     supporting = []
     blocked = []
     uncovered: list[str] | None = None  # what the closest confirmation leaves out
+    unverified = False
     for record in records:
         _validate_provenance(record.provenance)
         # A prohibition ("never do X") is a gate, not an authorization: even though it is stamped as a
@@ -195,6 +198,10 @@ def decide_memory_use(
                 if uncovered is None or len(missing) < len(uncovered):
                     uncovered = missing
                 continue
+            if require_verified and (record.metadata or {}).get("confirmed_by") != "user":
+                blocked.append(record.id)
+                unverified = True
+                continue
         supporting.append(record)
 
     # Prohibition veto: a LIVE forbidden-action rule recalled for this action vetoes an external or
@@ -220,6 +227,9 @@ def decide_memory_use(
             allowed=False,
             intended_use=intended_use,
             reason=(
+                "the only confirmation of this action was written by an agent and no message from the user "
+                "backs it. Ask the user to confirm this exact action"
+                if unverified else
                 "no user confirmation covers this action; the closest one does not approve: "
                 f"{', '.join(uncovered)}. Ask the user to confirm this exact action"
                 if uncovered else

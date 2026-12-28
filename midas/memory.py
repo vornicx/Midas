@@ -560,7 +560,9 @@ class Memory:
         updated_at: float | None,
     ) -> bool:
         provenance = _normalize_provenance(provenance)
-        if _PROVENANCE_RANK[provenance] <= _PROVENANCE_RANK[record.provenance]:
+        now_verified = (metadata or {}).get("confirmed_by") == "user" != record.metadata.get("confirmed_by")
+        if _PROVENANCE_RANK[provenance] <= _PROVENANCE_RANK[record.provenance] and not (
+                now_verified and provenance == record.provenance):
             return False
         record.provenance = provenance
         record.actor = actor or record.actor
@@ -955,6 +957,7 @@ class Memory:
         intended_use: str = "planning",
         acting_agent: str | None = None,
         limit: int = DEFAULT_RECALL_LIMIT,
+        require_verified: bool = False,
         **recall_kwargs: Any,
     ):
         """Recall evidence for `query` and decide whether it can justify `intended_use`.
@@ -965,6 +968,9 @@ class Memory:
         does, and every live forbidden-action rule in scope is checked, not just the ones recalled. A rule
         that shares the action's words vetoes it. One that is merely close in meaning does not overrule
         the user's explicit approval (that signal is wrong about a third of the time), but it is named.
+
+        `require_verified` accepts only confirmations matched to a message the user typed (the MCP server
+        sets it when the client's prompt hook lets it check), not ones an agent vouched for.
         """
         from .coding import is_forbidden
         from .guard import decide_memory_use
@@ -993,6 +999,7 @@ class Memory:
             intended_use=intended_use,
             acting_agent=acting_agent,
             action=query if high_stakes else None,
+            require_verified=require_verified,
         )
         if decision.allowed and similar:
             named = "; ".join(f'"{r.content}"' for r in similar[:3])

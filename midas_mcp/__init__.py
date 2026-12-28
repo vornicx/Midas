@@ -189,6 +189,8 @@ def _capture_prompt() -> None:
         db = base64.urlsafe_b64decode(args.db_encoded).decode() if args.db_encoded else None
         payload = json.loads(sys.stdin.buffer.read(MAX_MESSAGE_BYTES))
         event = {field: payload[field] for field in ("prompt", "session_id", "cwd")}
+        if isinstance(payload.get("transcript_path"), str):
+            event["transcript_path"] = payload["transcript_path"]
         event.update(client=args.capture_prompt, namespace="auto" if args.project_scoped else "")
         message = json.dumps(event, ensure_ascii=False).encode() + b"\n"
         prompt = event["prompt"]
@@ -200,7 +202,29 @@ def _capture_prompt() -> None:
         print(f"[midas-mcp] prompt capture unavailable: {type(exc).__name__}", file=sys.stderr)
 
 
+def _guard() -> None:
+    """The `PreToolUse` hook. Prints a decision only when it objects."""
+    import argparse
+    import base64
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--guard", choices=("claude-code",), required=True)
+    parser.add_argument("--db-encoded")
+    parser.add_argument("--project-scoped", action="store_true")
+    args = parser.parse_args()
+    from midas.enforce import check_call, hook_output
+
+    db = base64.urlsafe_b64decode(args.db_encoded).decode() if args.db_encoded else None
+    payload = json.loads(sys.stdin.buffer.read())
+    output = hook_output(check_call(payload, db=memory_db(db), scoped=args.project_scoped))
+    if output:
+        sys.stdout.buffer.write(output.encode())
+
+
 def main() -> None:
+    if "--guard" in sys.argv[1:]:
+        _guard()
+        return
     if "--capture-prompt" in sys.argv[1:]:
         _capture_prompt()
         return

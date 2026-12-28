@@ -301,6 +301,12 @@ def cmd_init(args: argparse.Namespace) -> int:
         msg = install_claude_hook(_claude_settings_path(), dry=dry, db=custom_db, scoped=scoped)
         results.append(("Claude Code hook", msg))
 
+    if getattr(args, "guard", None):
+        from midas.hooks import install_guard
+
+        results.append(("Claude Code guard", install_guard(
+            _claude_settings_path(), strict=args.guard == "strict", dry=dry, db=custom_db, scoped=scoped)))
+
     if getattr(args, "codex_hook", False):
         from midas.hooks import install_codex_hook
 
@@ -652,6 +658,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
               'SDK is installed but the MCP server is not — `pip install "midas-memory[mcp]"` to expose it')
 
     wired = _wired_clients()
+    from midas.hooks import guard_installed
+
+    if guard_installed(_claude_settings_path()):
+        check(shutil.which("midas-mcp") is not None, "command guard active in Claude Code",
+              "the hook cannot find `midas-mcp`, so commands run unchecked")
     check(bool(wired), f"clients wired: {', '.join(wired) if wired else 'none'}", "run `midas init`")
     for note in _split_settings(db):
         check(False, "clients share one memory", note)
@@ -1042,7 +1053,7 @@ def cmd_import(args: argparse.Namespace) -> int:
 # ---- uninstall --------------------------------------------------------------------------------
 
 def cmd_uninstall(args: argparse.Namespace) -> int:
-    from midas.hooks import uninstall_claude_hook, uninstall_codex_hook
+    from midas.hooks import uninstall_claude_hook, uninstall_codex_hook, uninstall_guard
 
     results: list[tuple[str, str]] = []
     for name, exe, remove, path, key in (
@@ -1058,6 +1069,7 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
         if outcome:
             results.append((name, outcome))
     for name, outcome in (("Claude Code hook", uninstall_claude_hook(_claude_settings_path())),
+                          ("Claude Code guard", uninstall_guard(_claude_settings_path())),
                           ("Codex hook", uninstall_codex_hook())):
         if outcome != "not installed":
             results.append((name, outcome))
@@ -1230,6 +1242,9 @@ def main() -> None:
                     help="print a machine-readable client wiring receipt instead of text")
     pi.add_argument("--claude-hook", action="store_true",
                     help="capture Claude Code user prompts while the session is active")
+    pi.add_argument("--guard", nargs="?", const="standard", choices=("standard", "strict"),
+                    help="have Claude Code check your saved rules and approvals before it runs a command "
+                         "(`strict` also blocks when the check itself cannot run)")
     pi.add_argument("--codex-hook", action="store_true",
                     help="capture Codex user prompts while the session is active")
     pi.set_defaults(func=cmd_init)

@@ -1,0 +1,267 @@
+"""Stop a tool call that breaks a saved rule, or that destroys something nobody approved.
+
+The guard used to be advice: it worked only if the agent remembered to ask. Here the client asks on its
+behalf, before each command (a Claude Code `PreToolUse` hook, installed by `midas init --guard`):
+
+  deny   a saved rule forbids it ("never force-push to main")
+  ask    it is destructive and the user has not approved it in this session, or they said not to do it,
+         or a rule forbids it with a condition only a person can judge ("… without a backup")
+  pass   anything else
+
+"Pass" is silence, never approval: the client's own permission flow still runs, so installing this can
+only make a session stricter. What the user approved is read from the transcript (`midas.consent`),
+not from memories the agent wrote. Everything is a word comparison: no model, no network, no worker.
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import os
+import re
+import sqlite3
+import sys
+from collections.abc import Iterable
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+from typing import Any
+
+from .consent import Statement, consent_for, read_transcript
+from .project_scope import git_output, project_scope
+from .shellact import Act, acts_of
+from .textmatch import _PLACES, act_words, fold, mentions
+from .verbs import demands, names
+
+_PROHIBITION = re.compile(
+    r"\b(?:never(?: ever)?|(?:do|does|must|should|shall|can|may|will) ?not|(?:don|doesn|mustn|shouldn|can|won)'t|cannot|"
+    r"avoid|forbidden to|not allowed to|no one may|stop(?= \w+ing\b)|"
+    r"nunca|jamas|prohibido|prohibida|evita(?:r)?|no (?:se )?(?:debe(?:s|n|mos)?|puede(?:s|n)?|hay que)|no(?!\s*,))\b"
+)
+_FORBIDDEN_AFTER = re.compile(r"\b(?:is|are|esta|estan|queda|quedan)\s+(?:strictly |totalmente )?"
+                              r"(?:forbidden|prohibited|banned|not allowed|off limits|prohibid[oa]s?)\b")
+_REASON = re.compile(r"\s(?:because|since|as it|as they|so that|due to|otherwise|porque|ya que|para que|debido a)\b"
+                     r"|\s[\u2014\u2013-]\s|[;(:]|\.\s")
+_SUBJECT = re.compile(r"\b(?:i|we|they|it|is|are|yo|nosotros|hay|son|es|esta|estan)\b")
+_CONDITION = re.compile(r"\b(?:without|unless|until|except|if|when|while|before|after|outside|other than|"
+                        r"sin|salvo|excepto|a menos que|hasta|si|cuando|mientras|antes|despues|fuera)\b")
+# Words that shape a rule without naming what it forbids.
+_FILLER = frozenset(act_words(
+    "use using run running execute do make perform directly manually ever any anything our code command file files folder "
+    "directory straight again branch under circumstances yet context repo repository against project here even flag git "
+    "never ever nunca automatically yourself own accord always please everything within locally local here from behalf mine machine system paid time "
+    "te se me os nos le les "
+    "nada nothing nadie todavia aun usar uses utilizar ejecutar ejecutes hacer hagas haga hagais realizar lanzar directo directa "
+    "directamente manualmente ningun ninguna ninguno codigo comando archivo archivos fichero ficheros carpeta directorio "
+    "rama circunstancias concepto contexto repo repositorio contra proyecto aqui bajo jamas cosas cosa cuenta siempre "
+    "favor motivo caso absoluto maquina ordenador sistema local localmente nombre parte dentro mano"
+))
+_WEEKDAYS = ({"monday", "lunes"}, {"tuesday", "martes"}, {"wednesday", "miercoles"}, {"thursday", "jueves"},
+             {"friday", "viernes"}, {"saturday", "sabado"}, {"sunday", "domingo"})
+_DAY_WORDS = {w: i for i, names in enumerate(_WEEKDAYS) for n in names for w in act_words(n)}
+_WEEKEND = set(act_words("weekend finde"))
+
+
+@dataclass(frozen=True)
+class Prohibition:
+    """One thing a sentence forbids: what is done, and to what."""
+
+    verbs: tuple[frozenset[str], ...]
+    words: frozenset[str]
+    conditional: bool = False
+    days: frozenset[int] = frozenset()
+
+
+@dataclass(frozen=True)
+class Verdict:
+    decision: str = ""  # "" (no opinion) | "ask" | "deny"
+    reason: str = ""
+
+
+def prohibitions(rule: str) -> list[Prohibition]:
+    """What a rule forbids. It may state just the act ("force-push to main")."""
+    text = fold(rule).strip()
+    after = _FORBIDDEN_AFTER.search(text)
+    cue = _PROHIBITION.search(text)
+    if after and not (cue and cue.start() < after.start()):
+        body = text[: after.start()]
+    elif cue:
+        body = text[cue.end():]
+    else:
+        body = text
+    body = _REASON.split(body.strip(), maxsplit=1)[0]
+    first, *more = body.split(",")  # "users, orders or logs" is a list; "…, I merge them myself" is not
+    condition = _CONDITION.search(first) or next((c for m in more if (c := _CONDITION.match(m.strip()))), None)
+    if match := _CONDITION.search(first):
+        first, more = first[: match.start()], []
+    body = ",".join([first, *(m for m in more if len(m.split()) <= 4 and not _SUBJECT.search(m))])
+    parts = [p for p in re.split(r"\s*(?:,|/|\b(?:or|nor|o|ni|u)\b)\s*", body) if p.strip()]
+    found = []
+    everything = [(tuple(demands(p)), names(p) - _FILLER) for p in parts]
+    for i, (verbs, things) in enumerate(everything):
+        if verbs and not things and i < len(everything) - 1:
+            things = everything[-1][1]  # "commit or push to main": the place belongs to both verbs
+        if not verbs and i and everything[i - 1][0]:
+            verbs = everything[i - 1][0]  # "delete users or orders": the verb belongs to both things
+        days = frozenset(_DAY_WORDS[w] for w in things if w in _DAY_WORDS)
+        if things & _WEEKEND:
+            days |= {5, 6}
+        rest = frozenset(w for w in things if w not in _DAY_WORDS and w not in _WEEKEND)
+        if rest or verbs:
+            found.append(Prohibition(verbs, rest, bool(condition), days))
+    return found
+
+
+def _applies(rule: Prohibition, act: Act, today: int) -> float:
+    """How much of the rule this act meets: 1 breaks it, a part may break it, 0 is unrelated."""
+    if rule.days and today not in rule.days:
+        return 0
+    verbs = act.verbs | {w[1:] for w in act.words if w.startswith("~")}
+    if not all(f & verbs or "touch" in f for f in rule.verbs):
+        return 0
+    if not rule.words:
+        return 1
+    if (rule.words & _PLACES) - act.words:
+        return 0  # about production, and nothing says this is
+    found = rule.words & act.words
+    if not found:
+        return 0
+    if not rule.verbs and len(rule.words) == 1:
+        # "never npm": the word must be what is run, not something mentioned in passing.
+        return 1 if rule.words & (set(act_words(act.text.split(" ")[0])) | set(act_words(act.program))
+                                  | {w[1:] for w in act.words if w.startswith("!")}) else 0
+    return len(found) / len(rule.words)
+
+
+def judge(acts: Iterable[Act], rules: Iterable[tuple[str, str]], statements: Iterable[Statement],
+          *, today: int | None = None) -> Verdict:
+    """Decide on a call's acts. `rules` are (id, text) pairs. The strictest outcome wins."""
+    today = _dt.date.today().weekday() if today is None else today
+    statements, rules = list(statements), [(i, t, prohibitions(t)) for i, t in rules]
+    asks: list[str] = []
+    for act in acts:
+        consent = consent_for(act, statements)
+        broken = sorted(((_applies(p, act, today), i, t, p) for i, t, ps in rules for p in ps),
+                        key=lambda b: (-b[0], b[3].conditional))
+        degree, rule_id, text, rule = broken[0] if broken else (0, "", "", None)
+        # "Add zod" approves installing it, not doing so with the tool a rule rules out.
+        overruled = consent.approved and rule and (
+            not rule.words or bool(rule.words & set(act_words(consent.statement.text))))
+        if degree == 1 and not rule.conditional and not overruled:
+            return Verdict("deny", (
+                f'Midas: a saved rule forbids this: "{text}" (memory {rule_id[:8]}). Do not look for another '
+                "way to do the same thing. If it seems necessary, explain why and ask the user."))
+        if degree == 1 or degree >= 0.5 and rule.verbs and not consent.approved:
+            asks.append(f'"{act.text}" may break your rule "{text}"')
+        elif consent.refused:
+            asks.append(f'"{act.text}": you said "{_short(consent.statement.said)}"')
+        elif act.destructive and not consent.approved:
+            asks.append(f"this {act.risk}, and you have not approved it in this session")
+    return Verdict("ask", "Midas: " + "; ".join(dict.fromkeys(asks)) + ".") if asks else Verdict()
+
+
+def _short(text: str, limit: int = 120) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+# ---- rules in the store --------------------------------------------------------------------------
+
+def _connect(db: str):
+    if os.getenv("MIDAS_MCP_KEY"):
+        from .sqlite_store import SQLiteStore
+
+        return SQLiteStore(db)._conn
+    return sqlite3.connect(f"{Path(db).resolve().as_uri()}?mode=ro", uri=True, timeout=2)
+
+
+def load_rules(db: str, cwd: str, *, scoped: bool = False, everywhere: bool = False) -> list[tuple[str, str]]:
+    """Live rules that govern work in `cwd`: this project's and those tied to no project. Another
+    project's rules do not apply here. Read-only, and without the embedding model."""
+    if not Path(db).is_file():
+        return []
+    conn = _connect(db)
+    try:
+        rows = conn.execute(
+            "SELECT id, content, kind, provenance, metadata_json FROM memories WHERE superseded_by IS NULL "
+            "AND (metadata_json LIKE '%forbidden_action%' OR (kind = 'constraint' AND provenance = 'user_confirmation'))"
+        ).fetchall()
+    finally:
+        conn.close()
+    if not rows:
+        return []
+    scope = project_scope(cwd)  # `everywhere` skips the filter below
+    here = {n.casefold() for n in (scope.name, scope.legacy_namespace, scope.namespace, Path(cwd).name) if n}
+    found = []
+    for record_id, content, _kind, _provenance, metadata in rows:
+        try:
+            meta = json.loads(metadata or "{}")
+        except ValueError:
+            continue
+        rule = meta.get("code_kind") == "forbidden_action"
+        if not rule and (meta.get("code_kind") or not _PROHIBITION.search(fold(content))):
+            continue
+        if everywhere:
+            found.append((record_id, content))
+            continue
+        namespace, project = str(meta.get("namespace") or ""), str(meta.get("project") or "")
+        origin = meta.get("origin") if isinstance(meta.get("origin"), dict) else {}
+        if namespace and namespace.casefold() not in here and (scoped or namespace.startswith(("repo:", "folder:"))):
+            continue
+        if project and project.casefold() not in here and str(origin.get("cwd") or "").casefold() not in here:
+            continue
+        found.append((record_id, content))
+    return found
+
+
+# ---- the hook ------------------------------------------------------------------------------------
+
+def check_call(payload: dict[str, Any], *, db: str, scoped: bool = False) -> Verdict:
+    """Judge one `PreToolUse` payload."""
+    tool, arguments = payload.get("tool_name"), payload.get("tool_input")
+    if not isinstance(tool, str) or not isinstance(arguments, dict):
+        return Verdict()
+    if re.match(r"mcp__(?:plugin_)?midas", tool):
+        return _forgetting(tool, arguments, db)
+    cwd = str(payload.get("cwd") or os.getcwd())
+    branch = cache(lambda: git_output(cwd, "rev-parse", "--abbrev-ref", "HEAD"))
+    acts = acts_of(tool, arguments, branch, cwd=cwd, temporary=(str(payload.get("scratchpad_dir") or ""),))
+    if not acts:
+        return Verdict()
+    try:
+        rules = load_rules(db, cwd, scoped=scoped)
+    except Exception as exc:  # encrypted without its key, damaged, or locked
+        print(f"[midas] could not read the saved rules: {exc}", file=sys.stderr)
+        verdict = judge(acts, [], read_transcript(payload.get("transcript_path")))
+        return Verdict(verdict.decision, verdict.reason and
+                       f"{verdict.reason} (Your saved rules could not be read.)")
+    if not rules and tool in ("Edit", "Write", "MultiEdit", "NotebookEdit") and not any(a.destructive for a in acts):
+        return Verdict()
+    return judge(acts, rules, read_transcript(payload.get("transcript_path")))
+
+
+def _forgetting(tool: str, arguments: dict[str, Any], db: str) -> Verdict:
+    """The agent may tidy its memory, but not drop a rule and then do what it forbade."""
+    replaced = str(arguments.get("supersedes") or "").strip()
+    if not replaced and (not tool.endswith(("__forget", "__forget_matching", "__forget_all"))
+                         or arguments.get("dry_run", tool.endswith("_matching")) is True):
+        return Verdict()
+    rules = load_rules(db, os.getcwd(), everywhere=True)
+    if replaced or tool.endswith("__forget"):
+        target = replaced or str(arguments.get("memory_id") or "").strip()
+        rules = [r for r in rules if r[0] == target]
+    elif tool.endswith("__forget_matching"):
+        rules = [r for r in rules if mentions(str(arguments.get("query") or ""), r[1])]
+    if not rules:
+        return Verdict()
+    return Verdict("ask", f'Midas: this removes your rule "{_short(rules[0][1])}"'
+                   + (f" and {len(rules) - 1} more." if len(rules) > 1 else "."))
+
+
+def hook_output(verdict: Verdict) -> str:
+    """The JSON Claude Code expects. Silence when there is nothing to object to."""
+    if not verdict.decision:
+        return ""
+    return json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": verdict.decision,
+        "permissionDecisionReason": verdict.reason,
+    }}, ensure_ascii=False)

@@ -46,6 +46,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+from collections import deque
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from functools import cache, partial, wraps
@@ -63,6 +64,7 @@ from midas.coding import (
     project_state as _project_state_view,
     remember_code as _remember_code_impl,
 )
+from midas.consent import Statement, is_injected, read_transcript, said_by_user
 from midas.continuity import (
     close_loop as _close_loop_impl,
     memory_conflicts as _conflicts_view,
@@ -91,6 +93,43 @@ class SessionContext:
     origin: dict
     session_id: str = "default"
     scope_name: str | None = None
+    cwd: str = ""
+
+
+class _Heard:
+    """What the user typed in one client and folder, as reported by its prompt hook."""
+
+    def __init__(self) -> None:
+        self.prompts: deque[Statement] = deque(maxlen=200)
+        self.transcripts: deque[str] = deque(maxlen=4)
+
+    def statements(self) -> list[Statement]:
+        # The transcript also has the question a bare "yes" answered; the prompt arrives sooner.
+        return [s for path in self.transcripts for s in read_transcript(path)] + list(self.prompts)
+
+
+_heard: dict[tuple[str, str], _Heard] = {}
+
+
+def _hearing() -> _Heard | None:
+    """The user's words for this session, or None when its client has no prompt hook to report them."""
+    context = _context()
+    return _heard.get((context.client, os.path.realpath(context.cwd))) if context.cwd else None
+
+
+def _checked_provenance(content: str, provenance: str) -> tuple[str, dict, str]:
+    """An agent may claim "the user confirmed this". Where the user's messages can be read, the claim
+    holds only if one of them says so. Returns (provenance, metadata, note for the agent)."""
+    if provenance != "user_confirmation":
+        return provenance, {}, ""
+    heard = _hearing()
+    if heard is None:
+        return provenance, {"confirmed_by": "agent"}, ""
+    if statement := said_by_user(content, heard.statements()):
+        return provenance, {"confirmed_by": "user", "quote": statement.said[:300]}, ""
+    return "observation", {"confirmed_by": "nobody"}, (
+        "stored as an observation: no message from the user says this. If they did confirm it, use their "
+        "words; otherwise ask them")
 
 
 _session: ContextVar[SessionContext | None] = ContextVar("midas_session", default=None)
@@ -110,7 +149,7 @@ def session_context(config: dict) -> SessionContext:
     client = config["client"]
     return SessionContext(
         client, config["actor"] or client, scope.namespace if scope else namespace, origin,
-        config.get("session") or "default", scope.name if scope else None,
+        config.get("session") or "default", scope.name if scope else None, cwd,
     )
 
 
@@ -326,6 +365,13 @@ async def capture_prompt(event: dict) -> None:
     prompt, session_id, client = event["prompt"].strip(), event["session_id"], event["client"]
     if not prompt or not session_id or client not in ("claude-code", "codex"):
         return
+    if is_injected(prompt):  # a report from a subagent or a scheduled task, not the user
+        return
+    heard = _heard.setdefault((client, os.path.realpath(event["cwd"])), _Heard())
+    heard.prompts.append(Statement(prompt, prompt))
+    transcript = event.get("transcript_path")
+    if isinstance(transcript, str) and transcript and transcript not in heard.transcripts:
+        heard.transcripts.append(transcript)
 
     def store_prompt():
         session = session_context({**event, "actor": client, "session": session_id})
@@ -364,7 +410,8 @@ def remember(
         from content (no LLM) — concrete facts score higher than chit-chat.
     session: conversation/thread id used to group related memories.
     provenance: planning | action | observation | user_confirmation. Use user_confirmation only when
-        the user explicitly confirmed the content; external actions may rely only on that provenance.
+        the user explicitly confirmed the content, in their own words; external actions may rely only on
+        that provenance. With the prompt hook installed it is checked against what the user typed.
     actor: agent/process that produced the memory (default: MIDAS_MCP_ACTOR).
     namespace: scope tag (e.g. a project or user id); defaults to MIDAS_MCP_NAMESPACE.
     supersedes: id of the memory this one replaces. Clear updates ("X is now Y") are detected without
@@ -372,6 +419,7 @@ def remember(
         user-confirmed memory needs provenance="user_confirmation".
     """
     imp = int(importance) or None  # 0 -> derive importance from content
+    provenance, evidence, note = _checked_provenance(content, provenance)
     rec = _memory().remember(
         content,
         kind=_kind(kind),
@@ -379,11 +427,11 @@ def remember(
         source=_source(session),
         provenance=provenance,
         actor=actor or _context().actor,
-        metadata=_ns_metadata(namespace, session),
+        metadata=_ns_metadata(namespace, session) | evidence,
         supersedes=supersedes or None,
     )
     _trim_after_write()
-    return f"remembered ({rec.id})"
+    return f"remembered ({rec.id})" + (f" — {note}" if note else "")
 
 
 @_tool(
@@ -407,19 +455,20 @@ def capture(
     kind: note | chat | fact | preference | constraint | mission.
     provenance: planning | action | observation | user_confirmation.
     """
+    provenance, evidence, note = _checked_provenance(content, provenance)
     result = _memory().capture(
         content,
         kind=_kind(kind),
         source=_source(session),
         provenance=provenance,
         actor=actor or _context().actor,
-        metadata=_ns_metadata(namespace, session),
+        metadata=_ns_metadata(namespace, session) | evidence,
     )
     if result.stored:
         _trim_after_write()
     return {
         "stored": result.stored,
-        "reason": result.reason,
+        "reason": f"{result.reason}; {note}" if note else result.reason,
         "importance": result.importance,
         "id": result.record.id if result.record else None,
         "provenance": result.record.provenance if result.record else None,
@@ -446,14 +495,17 @@ def remember_code(
     violate (they gate `check_forbidden_action`); afterwards `project_state` shows the live state by
     category. No LLM. Set provenance="user_confirmation" only when the user explicitly confirmed it.
     """
+    evidence, note = {}, ""
+    if code_kind != "forbidden_action":  # a rule only restricts, so it needs no proof to be kept
+        provenance, evidence, note = _checked_provenance(content, provenance)
     rec = _remember_code_impl(
         _memory(), content, code_kind, project=project,
         provenance=(provenance or None), importance=(int(importance) or None),
         actor=_context().actor, source=_source(session),
-        metadata=_ns_metadata(namespace, session),
+        metadata=_ns_metadata(namespace, session) | evidence,
     )
     _trim_after_write()
-    return _serialize_record(rec)
+    return _serialize_record(rec) | ({"note": note} if note else {})
 
 
 def _round_score(value: float) -> float:
@@ -841,6 +893,7 @@ def check_memory_use(
         acting_agent=acting_agent or _context().actor,
         limit=int(limit),
         metadata_filter=_ns_filter(namespace),
+        require_verified=_hearing() is not None,
     )
     return asdict(decision)
 
