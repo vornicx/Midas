@@ -266,7 +266,7 @@ leakage, seeded sampling): `docs/methodology.md`.
 | Benchmark (FULL public set) | baseline | **Midas** |
 |---|---:|---:|
 | **LongMemEval-`s`** — 500 questions, 246,750 turns | 0.01 | **0.92** |
-| **LoCoMo** — 10 conversations, n=1,540 | 0.05 | **0.73** |
+| **LoCoMo** — 10 conversations, n=1,540 | 0.05 | **0.79** (bge-base: 0.73) |
 | **BEAM** — 100K → 500K → 1M → **10M tokens** | 0.00 | **0.56 → 0.51 → 0.40 → 0.32** |
 
 LongMemEval per-category: fact 0.97 · knowledge-update 0.93 · temporal 0.91 · multi-session 0.89 ·
@@ -296,6 +296,8 @@ recall@k 0.80, **0 API calls / $0 / nothing leaves the box**.
 
 ### 5.4 The mechanisms that *survived* measurement (now defaults)
 
+- **A newer multilingual embedder, and importance kept in its place** — LoCoMo recall@10 0.64 → 0.73 in English
+  and 0.42 → 0.70 in Spanish, as shipped, with a reranker (BENCHMARKS, "Ranking").
 - **Scale-free parsimony floor (0.3)** — ~2× precision, 30–40% fewer tokens, zero gold evicted; a no-op
   on bge (the safety property of a *relative* floor). 0.4+ is too aggressive (documented boundary).
 - **Time-aware grounding** — temporal recall@k 0.86 → 0.95, no LLM.
@@ -376,7 +378,7 @@ recall@k 0.80, **0 API calls / $0 / nothing leaves the box**.
 
 ## 6. What has been achieved
 
-- **Retrieval that is SOTA-class at $0 ingest** — 0.92 / 0.73 recall@k on full LongMemEval/LoCoMo, the
+- **Retrieval that is SOTA-class at $0 ingest** — 0.92 / 0.79 recall@k on full LongMemEval/LoCoMo, the
   BEAM wedge holding to 10M tokens, and a **judged 0.84 that ties LLM-ingest SOTA** with $0 egress.
 - **A complete, honest eval harness** — deterministic metrics, dumb-reader ablation, reproduce commands,
   and a documented trail of negatives (Section 5.5).

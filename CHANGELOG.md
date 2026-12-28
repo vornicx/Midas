@@ -19,7 +19,7 @@ breaking changes only land in a major. Format loosely follows
 
 ### Changed
 - **The default model is multilingual** (`snowflake-arctic-embed-m-v2.0`, with a multilingual reranker). It finds
-  more in English and nearly twice as much in Spanish; see BENCHMARKS, "Ranking". New stores use it. **Existing
+  more: recall@10 on LoCoMo goes from 0.64 to 0.73 in English and from 0.42 to 0.70 in Spanish (BENCHMARKS, "Ranking"). New stores use it. **Existing
   stores keep their model until you run `midas reindex`.** `MIDAS_MCP_EMBEDDER=multilingual` now means the same as
   `local`. It takes more memory than before (about 1.1 GB against 0.8 GB while in use).
 - **Importance no longer outranks the answer.** An important memory about something else could come before the

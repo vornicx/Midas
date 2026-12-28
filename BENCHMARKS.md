@@ -35,11 +35,12 @@ no LLM), so it reproduces exactly.
 | dataset | setting | baseline-raw | **Midas** |
 |---|---|---:|---:|
 | **LongMemEval-`s`** (FULL set: 500 questions, 246,750 turns ingested) | n=500, bge-base, no rerank, seed 0 | 0.01 | **0.92** |
-| **LoCoMo** (FULL public set: 10 conversations, 5,882 turns) | n=1,540, bge-base, no rerank, seed 0 | 0.05 | **0.73** |
+| **LoCoMo** (FULL public set: 10 conversations, 5,882 turns) | n=1,540, current default model, no rerank, seed 0 | 0.05 | **0.79** |
 
-Across **both** full datasets Midas retrieves the supporting turns at **0.73–0.92** while a recency
+Across **both** full datasets Midas retrieves the supporting turns at **0.79–0.92** while a recency
 window gets **≤0.05** — the wedge holds beyond a single benchmark, with **no sampling caveat left**:
-these are the complete public question sets.
+these are the complete public question sets. LongMemEval, BEAM and every other section that does not say otherwise were measured
+with bge-base, the default before 1.2 (LoCoMo with it: 0.73).
 
 > **Correction (2026-06-10).** An earlier version of this table reported LoCoMo recall@k **0.85**
 > on an n=50 sample. That number does **not reproduce** against the publicly downloadable
@@ -47,7 +48,7 @@ these are the complete public question sets.
 > v0.0.1 harness on today's dataset (same result). Re-measuring end to end also exposed that the
 > runner's old LoCoMo-specific `min_relevance=0.75` floor — tuned on that early sample — prunes
 > most gold turns on the full set (recall@k **0.18** with it, **0.73** without), so it has been
-> removed; the SDK's scale-free ratio floor replaces it. The number above is the full public set,
+> removed; the SDK's scale-free ratio floor replaces it. That figure is for bge-base; the table has the current model. Both are the full public set,
 > nothing held out, reproducible with the command below.
 
 On the full LongMemEval-`s` set the per-category recall@k is strong across the board: fact **0.97**
@@ -252,20 +253,51 @@ python -m eval.runner --dataset beam --beam-tier 100K --max-convs 20 --local \
   --local-max-text-chars 600 --midas-no-rerank --dumb-reader --seed 0
 ```
 
-### Multilingual embeddings — measured both ways (opt-in)
+### Ranking — is the answer among the first hits?
 
-The default `bge-base` is **English-only**, and that failure mode is silent: on a Spanish mirror of
-the synthetic dataset (`--dataset synthetic-es`) its deterministic extractive answer drops to
-**0.68**, while `paraphrase-multilingual-MiniLM-L12-v2` (`MIDAS_MCP_EMBEDDER=multilingual`, ~120 MB,
-384-d) scores **1.00** — and both score 1.00 on the English twin. The other side of the trade,
-measured on English LongMemEval-`s` (n=40, deterministic): the multilingual model retrieves at
-**recall@k 0.83 vs bge-base's 0.95**. So: work in English → keep the default; work in another
-language → switch to `multilingual`, where the default effectively fails. (The cross-encoder
-reranker is English-trained and stays off in multilingual mode.)
+`recall@k` above fills a 1,024-token context (about 40 turns). An agent that calls `recall` reads the first few memories, so
+their order matters as much. `eval.ranking_eval` measures it on LoCoMo through `Memory.recall`, as it ships. **Everything
+that changed in 1.2 was chosen on conversations 1–5 and checked on 6–10.** The Spanish figures use a **machine
+translation** of LoCoMo, so take them as a comparison between models rather than as absolute values.
+
+As shipped, with the reranker (240 questions, half from each group):
+
+| | hit@1 | recall@5 | recall@10 | MRR |
+|---|---:|---:|---:|---:|
+| English, 1.1.1 | 0.45 | 0.58 | 0.64 | 0.54 |
+| **English, 1.2** | **0.48** | **0.66** | **0.73** | **0.58** |
+| Spanish, 1.1.1 | 0.26 | 0.35 | 0.42 | 0.33 |
+| **Spanish, 1.2** | **0.42** | **0.59** | **0.70** | **0.53** |
+
+On the five conversations not used for any choice, recall@10 goes from 0.67 to 0.77 in English and from 0.45 to 0.74 in Spanish.
+
+Where it comes from:
+
+- **The embedding model.** `bge-base-en-v1.5` → `snowflake-arctic-embed-m-v2.0` (8-bit, multilingual, Apache-2.0).
+  Without a reranker, all 1,536 questions, old version against new: recall@10 **0.56 → 0.70** in English, **0.34 → 0.66** in Spanish.
+- **Importance no longer outranks the answer.** With its old weight (0.3), recall@10 with the new model falls from 0.70 to
+  0.64. Without any importance it is 0.69 (Spanish: 0.63 against 0.66), so a little helps and a lot hurts. It is now 0.1.
+  The recency weight (0.2 → 0.05) made no measurable difference on 32 LongMemEval questions with real dates.
+- **A multilingual reranker** (`mmarco-mMiniLMv2`). Same 240 questions, recall@5 with no reranker / the previous
+  English-only one / this one: English 0.58 / 0.67 / 0.66, Spanish 0.55 / 0.51 / 0.59.
+
+**Tried and discarded**, recall@10 without a reranker in English, measured while choosing: multilingual-e5-small (0.58) and e5-base (0.61),
+gte-multilingual (0.57), granite-embedding (0.59), and bge with its recommended query prefix (0.57, against 0.59
+without). Those runs embedded in batches (see below), which may cost them about a point; none is within five of the chosen model.
+EmbeddingGemma was too slow on a CPU, and its licence is restrictive.
+
+**8-bit models and batches.** The usual way of embedding several texts at once changes the vectors of these compressed models:
+the same text came out with a cosine of 0.94–0.97 against itself. Midas therefore embeds one text at a
+time. It is slower when loading a lot at once and the results are better and repeatable.
+
+What it costs: a download of about 430 MB instead of 300, about 1.1 GB of memory in use instead of 0.8, and a `recall`
+of about 0.32 s instead of 0.21 (4-core server CPU, 400 memories, with the reranker). Storing a memory got faster: about
+14 ms instead of 24.
 
 ```bash
-python -m eval.runner --dataset synthetic-es --local --dumb-reader --midas-no-rerank \
-  --local-model sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2   # vs default bge
+python -m eval.ranking_eval                      # as shipped
+python -m eval.ranking_eval --no-rerank --all    # the embedding model alone
+python -m eval.ranking_eval --translations es.json   # {"original": "translation"}: LoCoMo's licence does not let us include ours
 ```
 
 ### Hybrid retrieval (BM25+RRF) — measured, kept opt-in

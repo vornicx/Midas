@@ -51,8 +51,8 @@ bet, and that bet is what makes it cheap, private, and trustworthy:
 - **It can stop the agent, not just advise it.** With `midas init --guard`, Claude Code asks Midas before
   each command: one that breaks a rule you saved is **blocked**, and one that destroys something you did
   not ask for **waits for your OK**. A *superseded* memory can't authorize an action at all.
-- **It works in your language.** The default model is multilingual. In Spanish it finds the right memory
-  almost twice as often as the previous one.
+- **It works in your language.** The default model is multilingual. In Spanish, the memory that answers is among
+  the first ten 70% of the time; with the previous version it was 42%.
 - **One file, many tools.** Point Claude Code, Cursor, and your chat app at one SQLite file and they
   share one live memory.
 - **Proven, not asserted.** Every claim has a reproducible benchmark — *including the experiments that
@@ -113,7 +113,7 @@ pulled into context) on the **full public sets**, vs a recency-window baseline:
 | Benchmark (full set) | baseline | **Midas** |
 |---|---:|---:|
 | **LongMemEval-`s`** — 500 questions, 246,750 turns | 0.01 | **0.92** |
-| **LoCoMo** — 10 conversations, n=1,540 | 0.05 | **0.73** |
+| **LoCoMo** — 10 conversations, n=1,540 | 0.05 | **0.79** |
 | **BEAM** — frontier benchmark, 100K → **10M tokens** | 0.00 | **0.56 → 0.32** |
 
 And the cross-system metric, **judged answer-rate** (same gpt-4o judge the leaderboards use):
@@ -123,10 +123,14 @@ And the cross-system metric, **judged answer-rate** (same gpt-4o judge the leade
 | LongMemEval-`s` (gpt-4o reader, ties LLM-ingest SOTA at **$0 ingest**) | — | **0.84** |
 | BEAM-100K (gpt-4o judge, raw-turn floor, $0 ingest) | 0.05 | **0.40** |
 
+LoCoMo is measured with the current default model; the other rows, with the one before 1.2 (bge-base).
+Most agents read only the first few memories, so we measure
+[their order](BENCHMARKS.md#ranking--is-the-answer-among-the-first-hits) too.
+
 All of it at **0 LLM calls, $0, and 0 data egress** at ingest. Full numbers, per-category breakdowns,
 reproduce commands, and the head-to-head vs Mem0/Zep/Mastra are in **[BENCHMARKS.md](BENCHMARKS.md)**.
 
-> **Eval-first means we publish the misses too.** Hybrid retrieval, reranking, thread-diversification,
+> **Eval-first means we publish the misses too.** Hybrid retrieval, thread-diversification,
 > dual-granularity indexing, and *naive distillation* were all measured to **not** help (or to hurt) and
 > are documented as such. That honesty is the point — see BENCHMARKS.md and
 > [`docs/frontier-2026.md`](docs/frontier-2026.md).
