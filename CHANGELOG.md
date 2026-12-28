@@ -8,6 +8,8 @@ breaking changes only land in a major. Format loosely follows
 
 ## [Unreleased]
 
+## [1.2.0]
+
 ### Added
 - **`midas init --guard`: Midas can stop Claude Code.** Before each command, edit or MCP call, a hook blocks
   what a saved rule forbids and asks about anything destructive the user did not request. It reads what the
@@ -64,7 +66,7 @@ breaking changes only land in a major. Format loosely follows
 - `eval.revision_eval`, part of `midas bench`. CI also runs the benches, a lint, Python 3.13 and the
   TypeScript tests.
 
-### TypeScript port (1.1.0)
+### TypeScript port (1.2.0)
 - Same 23 tools, revision, approval and forgetting rules as Python, checked against it by tests. It uses
   `~/.midas/memory.sqlite3` by default and can share that database with Python.
 - Writes and their audit entries are one transaction. Dependencies have no known vulnerabilities.
