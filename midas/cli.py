@@ -347,6 +347,9 @@ def cmd_init(args: argparse.Namespace) -> int:
     split = _split_settings(db)
     if split and not dry:
         print("\n⚠  " + "\n⚠  ".join(split))
+    if getattr(args, "guard", None) and not getattr(args, "claude_hook", False):
+        print("\nThe guard follows the rules you save. To have it remember what you type in Claude Code too "
+              '("never use npm"), add --claude-hook.')
     if not dry:
         print("Restart your clients to apply. Verify with `midas status`.")
     return 0
