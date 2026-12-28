@@ -300,16 +300,27 @@ function names(text: string): Set<string> {
 // Different words for one act or place. Kept short and literal: it decides what counts as approved.
 const SYNONYMS = new Map<string, string>();
 for (const [name, aliases] of Object.entries({
-  delete: "remove erase drop wipe purge borrar borra eliminar elimina borrado eliminacion",
+  delete: 
+    "remove erase drop wipe purge borrar borra borres borren borrad borrando eliminar elimina elimines eliminen " +
+    "eliminando borrado eliminacion",
   production: "prod produccion",
   database: "db databases",
   repository: "repo repos repositorio",
   documentation: "docs doc documentacion",
   environment: "env entorno",
-  deploy: "deployment desplegar despliega despliegue",
-  send: "enviar envia envio",
-  publish: "publicar publica publicacion",
+  deploy: "deployment desplegar despliega despliegue despliegues desplieguen",
+  send: "enviar envia envio envies",
+  publish: "publicar publica publicacion publiques",
   run: "execute ejecutar ejecuta",
+  edit: "modify change alter editar edita edites modificar modifica modifiques cambiar cambies",
+  push: "pushear pushees subir sube subas suban",
+  commit: "commitear commitees",
+  merge: "fusionar fusiona fusiones mergear",
+  install: "instalar instala instales",
+  force: "forzar forzado forzada fuerza",
+  table: "tabla",
+  user: "usuario",
+  history: "historial",
 })) {
   for (const alias of aliases.split(" ")) SYNONYMS.set(stem(alias), stem(name));
 }
@@ -317,14 +328,19 @@ const stems = (list: string): Set<string> => new Set([...wordSet(list)].map(stem
 // Words that carry the request, not the act: "please go ahead and … now".
 const REQUEST = stems(`
   please go ahead now today tonight want need let able confirm confirmed approve approved allow allowed
-  permission ok okay yes sure user action proceed step next then environment
+  permission ok okay yes sure action proceed step next then
   porfavor favor adelante ahora hoy quiero necesito confirma confirmo confirmado aprueba aprobo aprobado
-  permitido permiso vale usuario accion entorno
+  permitido permiso vale accion
 `);
 const PLACES = stems("production staging test testing dev development main master");
 
+// "User approved …": who is speaking. In "drop the users table" the same word is what gets dropped.
+const SPEAKER =
+  /(?<![\p{L}\p{N}_])(?:the |el |la )?(?:user|usuari[oa])\s+(?:has |have |ha |explicitly |already |ya )*(?:confirm|approv|allow|agree|said|says|want|ask|request|authori[sz]|ok|confirm|apr[uo]e?b|permit|autori[zc]|pid|dij|dice|quier)[\p{L}\p{N}_]*/gu;
+
 /** The words that identify an act, with synonyms unified and polite framing removed. */
-export function actWords(text: string): string[] {
+export function actWords(raw: string): string[] {
+  const text = fold(raw).replace(SPEAKER, " ");
   // Version numbers stay whole: "2.1" must not be satisfied by a stray "2".
   const found = words(text.replace(NUMBER, " ")).map((w) => SYNONYMS.get(w) ?? w);
   return [...found.filter((w) => !REQUEST.has(w)), ...findAll(NUMBER, text)];
@@ -348,7 +364,9 @@ export function uncoveredTerms(action: string, confirmation: string): string[] {
   if (!act.length) return ["(no recognisable action)"];
   if (negated(confirmation) && !negated(action)) return [...new Set(act)];
   const approvedSet = new Set(approved);
-  const missing = [...new Set(act)].filter((w) => !approvedSet.has(w));
+  let missing = [...new Set(act)].filter((w) => !approvedSet.has(w));
+  // "the staging environment" is staging
+  if (sameList(missing, ["environment"]) && act.some((w) => PLACES.has(w))) missing = [];
   if (!missing.length) {
     // "copy staging to production" is not "copy production to staging".
     const places = act.filter((w) => PLACES.has(w));
