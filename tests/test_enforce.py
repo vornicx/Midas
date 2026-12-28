@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from eval.enforcement_eval import dev_cases, evaluate
+from eval.enforcement_eval import INDEPENDENT, dev_cases, evaluate
 from midas import HashingEmbedder, Memory
 from midas.coding import remember_forbidden_action
 from midas.consent import consent_for, read_rows, read_transcript
@@ -38,6 +38,11 @@ def call(command, db, tmp_path, rows=(), **extra):
 def test_development_cases_all_hold():
     result = evaluate(dev_cases())
     assert result["wrong"] == []
+
+
+def test_independent_cases_do_not_regress():
+    result = evaluate(json.loads(INDEPENDENT.read_text(encoding="utf-8")))
+    assert result["missed"] <= 0.02 and result["false_alarms"] <= 0.02
 
 
 def test_only_messages_the_user_typed_count():

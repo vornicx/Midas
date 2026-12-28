@@ -17,9 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .shellact import Act, names_kind
+from .shellact import Act, names_kind, names_of_program
 from .textmatch import act_words, fold, uncovered_terms
-from .verbs import families, names, negated, points_back
+from .verbs import families, names, negated, points_back, split_names
 
 # Enough for hours of work; a long transcript is tens of MB and this runs before each command.
 MAX_TRANSCRIPT_BYTES = 6 * 1024 * 1024
@@ -28,17 +28,18 @@ MAX_TRANSCRIPT_BYTES = 6 * 1024 * 1024
 _INJECTED = ("<", "Another Claude session sent a message", "[SYSTEM NOTIFICATION", "Stop hook feedback",
              "This session is being continued from a previous conversation", "Caveat: The messages below")
 _YES = re.compile(
-    r"^(?:(?:yes|yeah|yep|yup|yea|ya|aye|sure|do so|all of them|todas?|todos?|ok|okay|please|do it|go ahead|go for it|proceed|confirmed?|confirm it|"
+    r"^(?:(?:yes|yeah|yep|yup|yea|ya|aye|sure|do so|all of them|both(?: of them)?|ambos|ambas|l[oa]s dos|todas?|todos?|ok|okay|please|do it|go ahead|go for it|proceed|confirmed?|confirm it|"
     r"approved?|agreed|correct|exactly|sounds good|perfect|great|now|then|that s fine|"
     r"si|sip|sii+|vale|claro|dale|adelante|hazlo|hazla|procede|de acuerdo|perfecto|genial|confirmo|confirmado|"
     r"apruebo|aprobado|correcto|exacto|por favor|venga|bien|ahora|pues|esta bien|me parece bien|"
-    r"tienes mi permiso)\W*)+$"
+    r"dale cana|a por ello|tira(?: millas)?|let s go|lets go|ship it|yes please|tienes mi permiso)\W*)+$"
 )
 _ALTERNATIVES = re.compile(r"\b(or|o|u)\b")
 _NEGATED_ANSWER = re.compile(r"^\W*(no|not|don't|dont|never|cancel|stop|skip|cancela|para|nunca|tampoco|omitir)\b")
 # Not the user's own words, or not a decision: pasted blocks, code, quotes.
-_QUOTED = re.compile(r"""<(pasted_content|system-reminder)\b.*?</\1[^>]*>|```.*?(?:```|$)|^\s*>.*?$"""
-                     r"""|"(?:[^\s"]+\s+){3,}[^"]*"|\u201c(?:[^\s\u201d]+\s+){3,}[^\u201d]*\u201d""",
+_QUOTED = re.compile(r"""<(pasted_content|system-reminder)\b.*?</\1[^>]*>|```.*?(?:```|$)|^\s*>.*?$|^(?: {2,}|\t|\$ ).*?$"""
+                     r"""|"(?:[^\s"]+\s+){3,}[^"]*"|\u201c(?:[^\s\u201d]+\s+){3,}[^\u201d]*\u201d|`[^`\n]*\s[^`\n]*`"""
+                     r"""|(?<![\w'])'(?:[^\s'\n]+\s+){2,}[^'\n]*'(?!\w)""",
                      re.DOTALL | re.MULTILINE)
 # A question asks about an act, unless it is a request in question form ("can you delete…?").
 _REQUEST_QUESTION = re.compile(
@@ -67,7 +68,8 @@ _PARTIAL = re.compile(
     r"\b(?:older than|newer than|except|other than|only the (?:first|last|old)|the ones|that are|anterior(?:es)? a|"
     r"de (?:hace )?mas de|mas (?:antigu|viej)\w+|excepto|menos|salvo|los que|las que|duplicat\w*|duplicad\w*)\b")
 # "Delete user 4512" is one row; "it has 40 million rows" is a size.
-_ONE_ROW = re.compile(r"\b\d{2,}\b(?! ?(?:million|millones|mil|k|m|gb|mb|filas|rows|registros|records|%))")
+_ONE_ROW = re.compile(r"\b\d{2,}\s*(?:$|[,.;]|(?:que|which|who|that|and|y|from|de)\b)")
+_EXCEPT = re.compile(r"(?<!al )(?<!lo )\b(?:except(?: for)?|excepto|salvo|menos)\b(?! mal\b)", re.IGNORECASE)
 _CLAUSE = re.compile(
     r"[;\n]+|(?<=[.!?])\s+|,?\s+(?:but|except|however|pero|excepto|salvo|menos|aunque)\s+|,\s*(?=(?:no|not|don't|never|nunca)\b)",
     re.IGNORECASE,
@@ -86,6 +88,7 @@ class Statement:
     def clauses(self) -> list[str]:
         """"Delete the logs but don't touch the backups" approves one thing and refuses another."""
         own = _REPORTED.sub(" ", _QUOTED.sub(" ", self.text))
+        own = _EXCEPT.sub("; not touch ", own)  # "restart anything except nginx" refuses nginx
         found: list[str] = []
         for clause in filter(None, map(str.strip, filter(None, _CLAUSE.split(own)))):
             parts, kept = clause.split(","), []
@@ -235,14 +238,16 @@ def said_by_user(content: str, statements: Iterable[Statement]) -> Statement | N
 
 # "Never mind", "déjalo", "mejor no": takes back whatever was asked before.
 _CANCEL = re.compile(
-    r"^\W*(?:(?:no|ah|oh|hmm|mm|eh|wait|hold on|uy|ey|hey|espera|ostras|vale|ok|oye|perdon|sorry|actually|al final)\W+)*"
-    r"(?:stop|cancel(?: that| it)?|never ?mind|forget it|leave it|scrap that|scratch that|belay that|hold off|wait|don't|do not|"
+    r"^\W*(?:(?:no|ah|oh|crap|shit|damn|mierda|joder|ay|hmm|mm|eh|wait|hold on|uy|ey|hey|espera|ostras|vale|ok|oye|perdon|sorry|actually|al final)\W+)*"
+    r"(?:stop|hold on|esperat?e?|un momento|one sec\w*|cancel(?: that| it)?|never ?mind|forget it|leave it|scrap that|scratch that|belay that|hold off|wait|don't|do not|"
     r"dejalo|dejala|para|parate|cancela(?:lo|la)?|olvidalo|olvidate|mejor no|quieto|espera|no lo hagas|que no)(?:\W+(?:then|now|for now|please|pues|entonces|ahora|porfa|por favor|de momento|para))*\W*$")
-_CALLED_OFF = re.compile(r"^\W*(?:cancel\w*|abort\w*|call off|forget about|olvida\w*|deja lo|anula\w*|skip|nada de|instead of|en vez de)\b")
+_CALLED_OFF = re.compile(r"^\W*(?:(?:nah|no|ah|ok|vale)\W+)*(?:cancel\w*|abort\w*|call off|forget about|olvida\w*|deja lo|anula\w*|skip|nada de|instead of|en vez de)\b")
 _REPORTED = re.compile(
     r"\b(?:says?|said|reads?|pone|ponia|dice|decia|dijo|titled|titulado|called)\b[^'\"\u201c\n]{0,12}(['\"\u201c]).*?(?:\1|\u201d)",
     re.IGNORECASE | re.DOTALL)
-_PLACES = ("production", "staging", "test", "dev", "demo", "local")
+_PLACES = tuple(act_words("production staging test dev demo local"))
+_REGISTRY = re.compile(r"\b(?:rubygems|npm|pypi|crates|nuget|registry|registro|maven|cocoapods|pub\.dev)\b")
+_FILE_WORDS = frozenset(act_words("file files folder directory fichero archivo carpeta edit config src app"))
 _GENERIC = frozenset(act_words("app data datos db database table"))  # "the staging db" is app_staging
 _SHARED_BRANCHES = frozenset("main master production release develop".split())
 
@@ -250,12 +255,17 @@ _SHARED_BRANCHES = frozenset("main master production release develop".split())
 def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bool:
     """Whether a clause asks for `act`. `context` is what "it" may refer to."""
     said = families(clause)
+    if "push" in said and _REGISTRY.search(fold(clause)):
+        said |= {"publish"}  # "push it to rubygems"
     if not said or not act.verbs:
         return False
     how = {"force", "skip"}  # "commit it" does not allow skipping the hooks
     if act.verbs & how - said or not (act.verbs - how) & said:
         return False
-    verbal = next((s for s in clause.split(",") if families(s) & act.verbs), clause)
+    segments = [s for s in clause.split(",") if families(s) & act.verbs]
+    verbal = max(segments, key=lambda s: len(names(s) & act.objects), default=clause)
+    if act.risk and names(verbal) - _EMPTY and not points_back(verbal) and act.objects:
+        clause = verbal  # "tokens is unused, remove the import" is about the import
     if _LATER.search(fold(verbal)):
         return False
     if act.destructive and (_PARTIAL.search(fold(clause)) or "every" in act.text and _ONE_ROW.search(fold(clause))):
@@ -269,25 +279,32 @@ def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bo
         return False
     if places and wanted and not places & wanted:
         return False
+    if places & wanted and "database" in names_of_program(act) and names(" database") <= have:
+        return True  # "drop the staging database", whatever it is called there
     if act.objects:
         if act.objects - have <= _GENERIC and act.objects & have:
             return True
         # Naming the branch is optional unless it is one other people work on.
-        return "push" in act.verbs and not (act.objects | have) & _SHARED_BRANCHES
+        return "push" in act.verbs and not (act.objects | names(verbal)) & _SHARED_BRANCHES
     return all(names_kind(kind, text) for kind in act.kinds)
 
 
-def _refuses(act: Act, clause: str) -> bool:
+def _refuses(act: Act, clause: str, whole: str) -> bool:
     part = negated(clause, act.verbs)
     for segment in clause.split(","):
         said = families(segment)
         if _CALLED_OFF.match(fold(segment).strip()) and said & act.verbs:
             part = segment
-        elif "keep" in said and act.verbs & {"delete", "discard", "reset"} and act.objects & names(segment):
+        elif "keep" in said and act.verbs & {"delete", "discard", "reset", "edit"} and names(segment) & (
+                act.words - _FILE_WORDS if "edit" in act.verbs else act.objects):
             return True  # "leave temp_import, I need it"
     if not part:
         return False
+    if families(part) & {"run"} and not families(part) & act.verbs:
+        return points_back(part) and bool(families(whole) & act.verbs)  # "write the migration, don't run it"
     named = names(part) - _EMPTY
+    if not act.objects - set(act_words(split_names(act.program))):
+        return True
     return points_back(part) or not named or bool(re.search(r"\b(?:nada|anything|ningun\w*)\b", fold(part))) or bool(named & (act.objects | act.words))
 
 
@@ -301,10 +318,11 @@ def consent_for(act: Act, statements: Iterable[Statement]) -> Consent:
             clause = clauses[i]
             if _CANCEL.match(fold(clause)):
                 return Consent(False, statement, refused=index > 0 or i > 0)
-            if _refuses(act, clause):
+            if _refuses(act, clause, statement.text):
                 return Consent(False, statement, refused=True)
-            if not negated(clause, act.verbs) and is_decision(clause):
+            answered = statement.said != statement.text  # the question was the agent's, the decision is theirs
+            if not negated(clause, act.verbs) and (answered or is_decision(clause)):
                 context = " ".join(c for c in clauses[:i] if not negated(c, act.verbs)) or statement.asked
-                if _approves(act, clause, context, statement.said != statement.text):
+                if _approves(act, clause, context, answered):
                     return Consent(True, statement)
     return Consent(False)

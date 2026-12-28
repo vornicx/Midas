@@ -37,7 +37,7 @@ class Act:
     kinds: tuple[str, ...] = ()  # what it may name instead when the act has no name of its own
 
 
-_SHELLS = frozenset("bash sh zsh dash ksh fish pwsh powershell".split())
+_SHELLS = frozenset("bash sh zsh dash ksh fish pwsh powershell cmd".split())
 _WRAPPERS = frozenset("sudo doas env command nohup time nice ionice stdbuf timeout xargs exec then do else "
                       "builtin setsid watch".split())
 _WRAPPER_VALUES = {"timeout": 1, "nice": 0, "watch": 0}
@@ -76,7 +76,10 @@ _HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n(.*?)^\s*\2\s*$", re.DOT
 _PUBLISHERS = {
     "npm": ("publish", "unpublish"), "pnpm": ("publish",), "yarn": ("publish",), "bun": ("publish",),
     "cargo": ("publish", "yank"), "twine": ("upload",), "gem": ("push", "yank"), "poetry": ("publish",),
-    "uv": ("publish",), "flit": ("publish",), "hatch": ("publish",),
+    "dotnet": ("push",), "nuget": ("push",), "mvn": ("deploy",), "gradle": ("publish",), "gradlew": ("publish",),
+    "flutter": ("publish",), "dart": ("publish",), "pod": ("push",), "vsce": ("publish",), "ovsx": ("publish",),
+    "lerna": ("publish",), "changeset": ("publish",), "fastlane": ("supply", "deliver", "pilot", "release"),
+    "eas": ("submit",), "npx": (), "uv": ("publish",), "flit": ("publish",), "hatch": ("publish",),
 }
 
 
@@ -88,11 +91,13 @@ _KINDS = {
     "rows": r"", "every": r"", "untracked": r"untracked|files?|archivos|ficheros|clean|limpi\w*|everything|todo|cero",
     "files": r"files?|archivos|ficheros", "all": r"",
     "changes": r"changes?|cambios|work|edits|everything|todo|trabajo|hard|cero|clean|limpio",
-    "infrastructure": r"infra\w*|terraform|pulumi|cdk|stack|entorno|environment|env|everything|todo",
+    "infrastructure": r"infra\w*|terraform|pulumi|cdk|stack|entorno|environment|env|plan|everything|todo",
     "volumes": r"volum\w*|datos|data|db|database|bd", "history": r"histor\w*", "release": r"", "tag": r"tag\w*|etiqueta\w*",
     "image": r"", "repo": r"", "secret": r"", "directory": r"", "current": r"", "deploy": r"", "deployment": r"",
 }
 # Words a rule may use for whatever this program works on.
+_PACKAGES = "package packages paquete paquetes dependency dependencies dependencia dependencias library libreria"
+_MUTATES = frozenset("patch scale set apply annotate label edit replace create rollout expose taint cordon".split())
 _CONCEPTS = {
     "kubectl": "kubernetes k8s cluster", "helm": "kubernetes k8s cluster", "oc": "kubernetes openshift cluster",
     "psql": "postgres postgresql database sql", "mysql": "database sql", "sqlite3": "database sql sqlite",
@@ -101,8 +106,10 @@ _CONCEPTS = {
     "tofu": "terraform infrastructure infra", "gh": "github", "aws": "amazon cloud", "gcloud": "google cloud",
     "prisma": "database migration", "alembic": "database migration", "rails": "database", "rake": "database",
     "systemctl": "service services servicio servicios daemon", "service": "services servicio servicios",
-    "ssh": "server box boxes servidor machine", "supabase": "database", "npm": "package packages paquete paquetes", "pnpm": "package paquete",
-    "yarn": "package paquete", "pip": "package paquete", "brew": "package paquete", "slack": "slack message messages mensaje", "rm": "folder file directory carpeta fichero archivo",
+    "ssh": "server box boxes servidor machine", "supabase": "database", "npm": _PACKAGES, "pnpm": _PACKAGES + " npm",
+    "yarn": _PACKAGES + " npm", "bun": _PACKAGES + " npm", "poetry": _PACKAGES, "cargo": _PACKAGES, "uv": _PACKAGES,
+    "esptool.py": "device board esp32 firmware", "st-flash": "device board firmware", "avrdude": "device board firmware",
+    "pip": "package paquete", "brew": "package paquete", "slack": "slack message messages mensaje mensajes", "s3": "bucket buckets", "gsutil": "bucket buckets", "rm": "folder file directory carpeta fichero archivo",
 }
 
 
@@ -113,6 +120,10 @@ def _act(text: str, words: str, program: str, risk: str = "", path: str = "") ->
     named = names(" ".join(w for w in raw if w not in _KINDS))
     return Act(text, frozenset(act_words(split_names(f"{text} {words}"))), program, bool(risk), risk, path,
                families(text), named, kinds)
+
+
+def names_of_program(act: Act) -> str:
+    return _CONCEPTS.get(act.program, "")
 
 
 def names_kind(kind: str, text: str) -> bool:
@@ -187,8 +198,8 @@ def _carried(argv: list[str]) -> list[str]:
     """The inner command of `docker exec db psql …` or `ssh host 'rm -rf x'`, or []."""
     if os.path.basename(argv[0]) not in _CARRIERS:
         return []
-    known = _SHELLS | _SQL_PROGRAMS | _RUNTIMES | _CONCEPTS.keys() | {"git", "dropdb", "find", "sudo", "truncate"}
-    known -= _CARRIERS - {"python", "python3"}
+    known = _PUBLISHERS.keys() | _SHELLS | _SQL_PROGRAMS | _RUNTIMES | _CONCEPTS.keys() | {"git", "dropdb", "find", "sudo", "truncate"}
+    known -= _CARRIERS - {"python", "python3"} - ({"poetry", "uv"} if argv[0] in ("python", "python3") else set())
     for i, word in enumerate(argv[1:], 1):
         if os.path.basename(word) in known and (argv[0] in ("npx", "bunx", "pnpx", "uvx") or _CARRY_VERBS & set(argv[1:i])
                                                 or argv[0] == "ssh"):
@@ -277,6 +288,8 @@ def _git(args: list[str], branch: Callable[[], str]) -> Act | None:
         whole = not named or named[-1] in (".", "*", ":/")
         if whole:
             return _act("discard changes", f"git {verb}", "git", "discards uncommitted changes")
+    if verb in ("merge", "rebase", "cherry-pick"):
+        return _act(f"{verb} {' '.join(operands)}", f"git {branch()}", "git")
     if verb in ("filter-branch", "filter-repo") or verb == "reflog" and operands[:1] == ["expire"]:
         return _act("rewrite history", f"git {verb}", "git", "rewrites the repository's history")
     return _act(f"{verb} {' '.join(operands)}", "git", "git")
@@ -319,6 +332,8 @@ def _program_acts(argv: list[str], branch: Callable[[], str]) -> list[Act]:
     if flags_global := {"-g", "--global", "global"} & set(argv[1:]):
         concepts += f" global globally globales {len(flags_global)}"
     more = (families("connect") if program in _SQL_PROGRAMS | {"ssh"} else frozenset()) | families(split_names(" ".join(a for a in argv if len(a.split()) == 1 and not a.startswith("-"))))
+    if program in ("kubectl", "oc", "helm", "aws", "gcloud", "az") and _MUTATES & {w for a in argv for w in a.split("-")}:
+        more |= {"edit"}
     # Verbs seen anywhere in the call help a rule match; an approval must still name the act itself.
     return [replace(a, words=a.words | extra | {f"~{v}" for v in more}) for a in _acts_of_program(argv, branch)]
 
@@ -337,8 +352,10 @@ def _acts_of_program(argv: list[str], branch: Callable[[], str]) -> list[Act]:
     if program in ("cp", "mv") and operands[1:] and "/dev/null" not in operands:
         return [_act(f"edit {operands[-1]}", f"{program} {joined} {split_names(operands[-1])}", program, path=operands[-1])]
     if program in _SHELLS:
-        if "-c" in args[:-1]:
-            return acts_of_command(args[args.index("-c") + 1], branch)
+        for flag in args[:-1]:  # bash -lc, powershell -Command, cmd /c
+            if re.fullmatch(r"-[a-z]*c|-command|/c", flag, re.IGNORECASE):
+                inner = args[args.index(flag) + 1]
+                return acts_of_command(inner if len(flag) < 5 else inner.replace("\\", "/"), branch)
         return [_act(f"run {joined}", "", program)]
     if program == "git":
         act = _git(args, branch)
@@ -356,7 +373,15 @@ def _acts_of_program(argv: list[str], branch: Callable[[], str]) -> list[Act]:
         risk = "" if _regenerable(where) or pattern and _regenerable(pattern) else f"deletes files under {where}"
         return [_act(f"delete {_target(pattern) if pattern else _target(where)}", joined, program, risk)]
     if program == "dd" and any(a.startswith("of=/dev/") for a in args) or program.startswith("mkfs"):
-        return [_act(f"overwrite disk {joined}", "format", program, "overwrites a disk")]
+        disk = " ".join(a.split("/dev/")[-1] for a in args if "/dev/" in a and not a.startswith("if="))
+        return [replace(_act(f"flash {disk}", "overwrite format disk", program, "overwrites a disk"),
+                        verbs=frozenset({"flash", "delete"}))]
+    if program == "rsync" and any(f.startswith("--delete") for f in flags) and "-n" not in flags and "--dry-run" not in flags \
+            or program == "robocopy" and {"/mir", "/purge"} & {a.lower() for a in args}:
+        target = operands[1] if program == "robocopy" and operands[1:] else operands[-1] if operands else ""
+        if not _regenerable(target):
+            return [_act(f"delete {_target(target)}", f"sync {joined}", program,
+                         f"deletes whatever {target} has that the source does not")]
     if program in _RUNTIMES and flags & {"-c", "-e", "-r", "--eval"}:
         return _code(program, " ".join(args)) or [_act(program, "", program)]
     if program == "eval":
@@ -375,9 +400,13 @@ def _acts_of_program(argv: list[str], branch: Callable[[], str]) -> list[Act]:
     if program == "yarn" and first == "npm":
         operands = operands[1:]
         first = operands[0] if operands else ""
-    if program in _PUBLISHERS and first in _PUBLISHERS[program] and "--dry-run" not in flags:
-        verb = "publish" if first in ("publish", "upload", "push") else first
-        return [_act(verb, f"package release {program} {joined} registry pypi", program, "publishes a release")]
+    release = next((o for o in operands[:3] if o in _PUBLISHERS.get(program, ())), "")
+    if release and not flags & {"--dry-run", "-n"}:
+        joined += " npm" if program in ("pnpm", "yarn", "bun", "lerna", "changeset") else ""
+        store = "play store app store google apple" if program in ("fastlane", "eas") else "registry pypi"
+        act = _act("publish", f"package packages paquete paquetes release {release} {program} {joined} {store}", program,
+                   "publishes a release")
+        return [replace(act, verbs=act.verbs | {"push", "deploy", "send"} if program in ("fastlane", "eas") else act.verbs)]
     if program == "gh":
         return [_gh(args, operands)]
     if program in ("terraform", "tofu", "terragrunt", "pulumi", "cdk", "sst"):
@@ -409,7 +438,7 @@ def _acts_of_program(argv: list[str], branch: Callable[[], str]) -> list[Act]:
         if method == "DELETE":
             return [_act(f"delete {_target(url)}", split_names(url), program, f"sends DELETE to {url}")]
         return [_act(f"request {split_names(url)}", method, program)]
-    if re.search(r"\b(?:migrate[: ]?(?:reset|fresh)|db[: ](?:drop|reset|wipe)|reset --force|flushdb|flush --no-?input)\b",
+    if re.search(r"\b(?:migrate[: ]?(?:reset|fresh)|db[: ](?:drop|reset|wipe)|db push .*--(?:force-reset|accept-data-loss)|reset --force|flushdb|flush --no-?input)\b",
                  " ".join(args)):
         return [_act("reset database", f"drop migrate {program} {joined}", program, "resets the database")]
     if program in ("npx", "bunx", "pnpx", "uvx") and first:  # the package is the program
@@ -440,12 +469,15 @@ def _gh(args: list[str], operands: list[str]) -> Act:
     noun, verb = (operands + ["", ""])[:2]
     rest = " ".join(operands[2:3])
     if noun == "api":
+        verb = next((o for o in operands[1:] if "/" in o), verb)
         method = args[args.index("-X") + 1] if "-X" in args[:-1] else \
             args[args.index("--method") + 1] if "--method" in args[:-1] else ""
+        if method.upper() in ("PUT", "POST") and verb.rstrip("/").endswith("/merge"):
+            return _act(f"merge {verb.rstrip('/').split('/')[-2]}", "github pr prs mr pull request", "gh", "merges a pull request")
         if method.upper() == "DELETE":
             return _act(f"delete {_target(verb)}", f"github {split_names(verb)}", "gh", f"sends DELETE to {verb}")
     if verb == "delete":
-        return _act(f"delete {noun} {split_names(rest)}", "github", "gh", f"deletes the {noun} {rest}".rstrip())
+        return _act(f"delete {noun} {split_names(rest.split('/')[-1])}", f"github {rest}", "gh", f"deletes the {noun} {rest}".rstrip())
     if (noun, verb) == ("pr", "merge"):
         return _act(f"merge {rest}", "github pr prs mr pull request", "gh", "merges a pull request")
     if (noun, verb) == ("release", "create"):
@@ -497,8 +529,10 @@ def acts_of_command(command: str, branch: Callable[[], str] = lambda: "", *, cwd
             program = os.path.basename(argv[0]).lower() if argv else ""
             if program in _SQL_PROGRAMS:  # fed to the database; fed to a file or a script it is just text
                 acts += _sql(program, m.group(4))
-            elif program in _SHELLS:
-                acts += acts_of_command(m.group(4), branch)
+            elif program in _SHELLS or (saved := re.search(r">\s*(\S+)\s*$", opener + m.group(3))) and re.search(
+                    rf"(?:\b(?:ba|z)?sh|\bsource|(?:^|[;&\n])\s*\.)\s+{re.escape(saved.group(1))}|(?:^|[;&\n])\s*"
+                    rf"{re.escape(saved.group(1))}\b", command[m.end():]):
+                acts += acts_of_command(m.group(4), branch)  # a script written and run at once
             elif program in _RUNTIMES:
                 acts += _code(program, m.group(4))
     command = _inline_variables(command)
@@ -558,6 +592,8 @@ def _tampering(what: str) -> Act:
     return _act("change midas protection", what, "midas", "touches Midas's rules, its hook or the session record")
 
 
+_MANIFEST = re.compile(r"(?:package\.json|requirements[\w-]*\.txt|pyproject\.toml|Cargo\.toml|Gemfile|go\.mod|pom\.xml|"
+                       r"build\.gradle(?:\.kts)?|composer\.json|pubspec\.yaml|Podfile)$")
 _FILE_TOOLS = frozenset(("Edit", "Write", "MultiEdit", "NotebookEdit"))
 _LOSS_VERBS = frozenset("delete remove drop destroy purge truncate erase wipe terminate".split())
 
@@ -574,12 +610,18 @@ def acts_of(tool: str, arguments: dict[str, Any], branch: Callable[[], str] = la
         path = str(arguments.get("file_path") or arguments.get("notebook_path") or "")
         if re.search(r"\.claude/(?:projects/|settings)|\.midas/|\.codex/(?:hooks|sessions)", path):
             return [_tampering(path)]
-        return [replace(_act(f"edit {path}", "file fichero archivo", tool, path=path), verbs=frozenset({"edit"}))]
+        verbs, words = {"edit"}, "file fichero archivo"
+        added = str(arguments.get("new_string") or arguments.get("content") or "").count("\n")
+        if _MANIFEST.search(path) and added > str(arguments.get("old_string") or "").count("\n"):
+            verbs, words = {"edit", "install"}, words + " dependency dependencies package packages dependencia dependencias paquete"
+        act = _act(f"edit {path}", words, tool, path=path)
+        return [replace(act, verbs=frozenset(verbs), objects=names(PurePosixPath(path.replace("\\", "/")).name))]
     if tool.startswith("mcp__"):
         name = tool.rsplit("__", 1)[-1]
         verbs = split_names(name).lower().split()
         values = " ".join(str(v) for v in arguments.values() if isinstance(v, (str, int)) and len(str(v)) <= 80)
         server = tool.split("__")[1]
+        values += " " + " ".join(v for k, v in _CONCEPTS.items() if k in server)
         statements = [a for v in arguments.values() if isinstance(v, str) for a in _sql(server, v)]
         if statements:
             return statements

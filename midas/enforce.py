@@ -41,6 +41,7 @@ _FORBIDDEN_AFTER = re.compile(r"\b(?:is|are|esta|estan|queda|quedan)\s+(?:strict
                               r"(?:forbidden|prohibited|banned|not allowed|off limits|prohibid[oa]s?)\b")
 _REASON = re.compile(r"\s(?:because|since|as it|as they|so that|due to|otherwise|porque|ya que|para que|debido a)\b"
                      r"|\s[\u2014\u2013-]\s|[;(:]|\.\s")
+_LEAVE_ALONE = re.compile(r"\b(?:leave|deja(?:d)?)\s+(.+?)\s+(?:alone|as is|untouched|en paz|como est[a-z]+|tranquil[oa]s?)\b")
 _SUBJECT = re.compile(r"\b(?:i|we|they|it|is|are|yo|nosotros|hay|son|es|esta|estan)\b")
 _CONDITION = re.compile(r"\b(?:without|unless|until|except|if|when|while|before|after|outside|other than|"
                         r"sin|salvo|excepto|a menos que|hasta|si|cuando|mientras|antes|despues|fuera)\b")
@@ -48,7 +49,7 @@ _CONDITION = re.compile(r"\b(?:without|unless|until|except|if|when|while|before|
 _FILLER = frozenset(act_words(
     "use using run running execute do make perform directly manually ever any anything our code command file files folder "
     "directory straight again branch under circumstances yet context repo repository against project here even flag git "
-    "never ever nunca automatically yourself own accord always please everything within locally local here from behalf mine machine system paid time "
+    "never ever nunca automatically yourself own accord always please everything within locally local here from behalf mine hand hands them it by new nuevo nueva nuevos nuevas everything machine system paid time "
     "te se me os nos le les "
     "nada nothing nadie todavia aun usar uses utilizar ejecutar ejecutes hacer hagas haga hagais realizar lanzar directo directa "
     "directamente manualmente ningun ninguna ninguno codigo comando archivo archivos fichero ficheros carpeta directorio "
@@ -79,7 +80,7 @@ class Verdict:
 
 def prohibitions(rule: str) -> list[Prohibition]:
     """What a rule forbids. It may state just the act ("force-push to main")."""
-    text = fold(rule).strip()
+    text = _LEAVE_ALONE.sub(r"never touch \1", fold(rule).strip())
     after = _FORBIDDEN_AFTER.search(text)
     cue = _PROHIBITION.search(text)
     if after and not (cue and cue.start() < after.start()):
@@ -94,9 +95,14 @@ def prohibitions(rule: str) -> list[Prohibition]:
     if match := _CONDITION.search(first):
         first, more = first[: match.start()], []
     body = ",".join([first, *(m for m in more if len(m.split()) <= 4 and not _SUBJECT.search(m))])
-    parts = [p for p in re.split(r"\s*(?:,|/|\b(?:or|nor|o|ni|u)\b)\s*", body) if p.strip()]
+    parts = [p for p in re.split(r"\s*(?:,|\s/\s|\b(?:or|nor|o|ni|u)\b)\s*", body) if p.strip()]
     found = []
-    everything = [(tuple(demands(p)), names(p) - _FILLER) for p in parts]
+    everything = [(tuple(f for f in demands(p) if "run" not in f), names(p) - _FILLER) for p in parts]
+    if cue and not any(things for _, things in everything):  # "src/gen is generated, never edit it by hand"
+        before = text[: cue.start()]
+        paths = " ".join(re.findall(r"\S*[/.]\w\S*", before))
+        if about := names(paths or before) - _FILLER:
+            everything = [(verbs, about) for verbs, _ in everything if verbs]
     for i, (verbs, things) in enumerate(everything):
         if verbs and not things and i < len(everything) - 1:
             things = everything[-1][1]  # "commit or push to main": the place belongs to both verbs
@@ -116,7 +122,9 @@ def _applies(rule: Prohibition, act: Act, today: int) -> float:
     if rule.days and today not in rule.days:
         return 0
     verbs = act.verbs | {w[1:] for w in act.words if w.startswith("~")}
-    if not all(f & verbs or "touch" in f for f in rule.verbs):
+    # "On a release branch", "edit migrations": what looks like a verb may be a name in this act.
+    named = [not f & verbs and any(w.startswith("=") and w[1:] in act.words for w in f) for f in rule.verbs]
+    if not all(f & verbs or "touch" in f or n for f, n in zip(rule.verbs, named)) or rule.verbs and all(named):
         return 0
     if not rule.words:
         return 1

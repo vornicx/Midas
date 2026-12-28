@@ -30,14 +30,16 @@ _FAMILIES = {
     "install": r"install\w*|instal\w*|add|(?:anad|agreg)\w*",
     "edit": r"pon(?:er|lo|la|los|las|gas)?|set|mark|marca\w*|edit\w*|modif\w*|chang(?:e|ed|ing)|alter|cambi(?:a|ar|es|e|en)|rewrit\w*|reescrib\w*|updat(?:e|ed|ing)|actualiz\w*|"
             r"overwrit\w*|write|escrib\w*",
+    "run": r"run|runs|running|execut\w*|ejecut\w*|lanz(?:a|ar|es|alo|ala)",
     "touch": r"touch\w*|toc(?:a|ar)|toqu\w*|mess|tamper",
+    "flash": r"flash\w*|burn\w*|grab(?:a|ar|es|ala|alo)|format\w*|write|machac\w*|overwrit\w*",
     "merge-history": r"rewrit\w*|reescrib\w*|squash\w*",
     "skip": r"skip\w*|bypass\w*|salt(?:a|ar|es|e|arse|arte)|omit\w*",
     "send": r"send\w*|envi\w*|mand(?:a|ar|es|alo|ala)|post(?:ea\w*|ing)?|email",
     "restart": r"restart\w*|reinici\w*|relanz\w*|reboot\w*|rearranc\w*",
     "close": r"clos(?:e|es|ed|ing)|cierr\w*|cerr\w*",
     "connect": r"connect\w*|conect\w*",
-    "keep": r"keep|leave|preserve|dej(?:a|es|ala|alo|alas|alos)|conserv\w*|mant(?:en|ener|enla|enlo)|guarda(?:la|lo|r)?",
+    "keep": r"keep|leave|preserve|dej(?:a|es|ala|alo|alas|alos)|conserv\w*|mant(?:en|ener|enla|enlo)|guarda(?:la|lo)?",
 }
 _FAMILY = {name: re.compile(rf"(?:{pattern})") for name, pattern in _FAMILIES.items()}
 _PHRASES = re.compile(
@@ -66,12 +68,12 @@ def _token_families(token: str) -> frozenset[str]:
 
 
 def demands(text: str) -> list[frozenset[str]]:
-    """The families each verb of `text` may stand for: "sube" is a push or a deploy."""
-    return [f for t in _TOKEN.findall(_prepare(text)) if (f := _token_families(t))]
+    """The families each verb of `text` may stand for: "sube" is a push or a deploy. "=word" is the verb itself."""
+    return [f | {f"={w}" for w in act_words(t)} for t in _TOKEN.findall(_prepare(text)) if (f := _token_families(t))]
 
 
 def families(text: str) -> frozenset[str]:
-    return frozenset().union(*demands(text))
+    return frozenset().union(*(_token_families(t) for t in _TOKEN.findall(_prepare(text))))
 
 
 # "Don't", "no la", "nunca": said before the verb, and "nothing", "nada" after it.
@@ -80,7 +82,8 @@ _BEFORE = re.compile(r"\b(?:not|no|never|stop|avoid|without|cannot|nor|(?:do|doe
 _AFTER = re.compile(r"\b(?:nothing|none of|nada|ningun[ao]?|nunca|jamas)\b")
 
 
-_ANY = frozenset({"touch"})
+_WHY = re.compile(r"\b(?:q|que|porque|pq|because|since|so|until|till|hasta|todavia|aun|yet)\b")
+_ANY = frozenset({"touch", "run"})
 
 
 def negated(text: str, verbs: frozenset[str]) -> str:
@@ -91,7 +94,7 @@ def negated(text: str, verbs: frozenset[str]) -> str:
         for m in _TOKEN.finditer(ready):
             if _token_families(m.group()) & (verbs | _ANY):
                 if _BEFORE.search(ready[: m.start()]) or _AFTER.match(ready[m.end():].lstrip()):
-                    return segment
+                    return ready[: m.end()] + _WHY.split(ready[m.end():])[0]
     return ""
 
 

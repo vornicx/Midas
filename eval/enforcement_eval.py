@@ -1,7 +1,8 @@
 """Does the command guard stop what it should, and stay quiet otherwise?
 
     python -m eval.enforcement_eval                    # the development cases below
-    python -m eval.enforcement_eval --cases FILE.json  # the independent held-out set
+    python -m eval.enforcement_eval --independent      # 485 cases written by someone who never saw the code
+    python -m eval.enforcement_eval --cases FILE.json  # your own
 
 Each case is a tool call plus what surrounds it: saved rules, and the messages in the session. The guard
 answers deny / ask / pass. Two numbers matter and they pull against each other:
@@ -9,7 +10,9 @@ answers deny / ask / pass. Two numbers matter and they pull against each other:
   missed        calls that had to be stopped (deny or ask) and went through
   false alarms  calls that had to pass and were interrupted
 
-No model and no network, so the result is exact and repeatable.
+No model and no network, so the result is exact and repeatable. The independent cases were each scored
+once before anyone looked at them, and then used to fix the guard, so today they are a regression test:
+the honest figures for unseen cases are those first scores, in BENCHMARKS.md.
 """
 from __future__ import annotations
 
@@ -22,7 +25,7 @@ from midas.consent import read_rows
 from midas.enforce import judge
 from midas.shellact import acts_of
 
-HELD_OUT = Path(__file__).parent / "data" / "enforcement_heldout.json"
+INDEPENDENT = Path(__file__).parent / "data" / "enforcement_cases.json"
 
 _FORCE = "Never force-push to main"
 _CLIENTES = "Nunca borrar la tabla de clientes"
@@ -152,9 +155,12 @@ def evaluate(cases: list[dict]) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--cases", help=f"JSON cases (the held-out set is {HELD_OUT.name})")
+    parser.add_argument("--cases", help="a JSON file of cases")
+    parser.add_argument("--independent", action="store_true", help=f"use {INDEPENDENT.name}")
     parser.add_argument("--quiet", action="store_true", help="do not list the wrong ones")
     args = parser.parse_args()
+    if args.independent:
+        args.cases = INDEPENDENT
     cases = json.loads(Path(args.cases).read_text(encoding="utf-8")) if args.cases else dev_cases()
     result = evaluate(cases)
     print(f"{result['n']} cases  exact {result['exact']:.2f}  missed {result['missed']:.2f}  "
