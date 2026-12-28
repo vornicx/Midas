@@ -22,6 +22,8 @@ from typing import Protocol, runtime_checkable
 from .policy import env_int
 
 _WORD = re.compile(r"\w+", re.UNICODE)
+_DEFAULT_MODEL = "BAAI/bge-base-en-v1.5"
+_MULTILINGUAL_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
 
 def tokenize(text: str) -> list[str]:
@@ -321,7 +323,7 @@ class LocalEmbedder:
 
     def __init__(
         self,
-        model_name: str = "BAAI/bge-base-en-v1.5",
+        model_name: str = _DEFAULT_MODEL,
         *,
         cache_dir: str | Path | None = None,
         batch_size: int = 32,
@@ -399,6 +401,22 @@ class LocalReranker:
             return [-math.inf] * len(docs)
 
 
+def describe_embedder(choice: str) -> dict[str, object]:
+    """What a `MIDAS_MCP_EMBEDDER` value stands for, without loading or downloading anything:
+    `dim`, and for a model its `model` name and whether its files are already on this machine."""
+    if choice.lower() == "hashing":
+        return {"model": None, "dim": 256, "ready": True}
+    model = {"multilingual": _MULTILINGUAL_MODEL}.get(choice.lower(), choice if "/" in choice else _DEFAULT_MODEL)
+    from fastembed import TextEmbedding
+
+    known = next((m for m in TextEmbedding.list_supported_models() if m["model"] == model), None)
+    if known is None:
+        return {"model": model, "dim": None, "ready": False}
+    folder = "models--" + (known["sources"].get("hf") or model).replace("/", "--")
+    cache = _default_cache_root() / "fastembed" / folder / "snapshots"
+    return {"model": model, "dim": int(known["dim"]), "ready": any(cache.rglob("*.onnx"))}
+
+
 def mcp_embeddings(*, with_reranker: bool = True) -> tuple[Embedder, LocalReranker | None]:
     """Select the same model for MCP capture and offline CLI imports."""
     choice = os.getenv("MIDAS_MCP_EMBEDDER", "local")
@@ -408,7 +426,7 @@ def mcp_embeddings(*, with_reranker: bool = True) -> tuple[Embedder, LocalRerank
     threads = max(1, env_int("MIDAS_MCP_MODEL_THREADS", 2))
     try:
         if name == "multilingual":
-            choice = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+            choice = _MULTILINGUAL_MODEL
         if "/" in choice:
             return LocalEmbedder(model_name=choice, threads=threads), None
         embedder = LocalEmbedder(threads=threads)

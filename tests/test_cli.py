@@ -14,7 +14,11 @@ def test_merge_mcp_json_adds_then_updates(tmp_path) -> None:
     assert "add" in msg1 and p.exists()
     assert json.loads(p.read_text())["mcpServers"]["midas"]["command"] == "midas-mcp"
 
-    msg2 = cli._merge_mcp_json(p, cli._STDIO_BLOCK, dry=False)
+    assert "already configured" in cli._merge_mcp_json(p, cli._STDIO_BLOCK, dry=False)
+    assert not (tmp_path / "mcp.json.midas-bak").exists()  # nothing changed, nothing to back up
+
+    block = {**cli._STDIO_BLOCK, "env": {"MIDAS_MCP_EMBEDDER": "hashing"}}
+    msg2 = cli._merge_mcp_json(p, block, dry=False, explicit=("MIDAS_MCP_EMBEDDER",))
     assert "update" in msg2
     assert (tmp_path / "mcp.json.midas-bak").exists()  # backed up before the second (existing) write
     assert list(json.loads(p.read_text())["mcpServers"]) == ["midas"]  # no duplicate entry

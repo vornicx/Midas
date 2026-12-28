@@ -3,7 +3,7 @@
 `midas inspect` starts a tiny local web server (stdlib only) that reads your SQLite store and shows what
 your agent actually remembers: the verbatim records, their provenance and source, the belief-revision
 history (with time-travel), the current project state, what changed since a date, and the governance/
-audit view — and lets you correct, pin, or forget. It runs on localhost over your own file: **zero
+audit view — and lets you correct a memory, forget it, or close an open loop. It runs on localhost over your own file: **zero
 egress, no LLM, no account.** This is the differentiator competitors can't offer — their memory is
 LLM-rewritten facts with nothing to show; Midas's is source-traceable and governed.
 
@@ -14,12 +14,13 @@ from __future__ import annotations
 
 import argparse
 import heapq
+import ipaddress
 import json
-import os
+import secrets
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .audit import audit_completeness, audit_record, audit_use, belief_history, forgetting_receipt
 from .coding import project_state
@@ -28,22 +29,36 @@ from .projects import list_projects, project_governance, project_of, project_ove
 from .state import memory_diff
 
 if TYPE_CHECKING:
+    from .embeddings import Embedder
     from .memory import Memory
+    from .types import MemoryRecord
 
 
 # --- API (pure, SDK-only — the testable core) --------------------------------------------------
 
-def api_records(mem: "Memory", *, q: str = "", kind: str = "", limit: int = 200) -> list[dict[str, Any]]:
-    """Browse memory: a relevance-ranked search when `q` is given, else newest-first; optional kind
-    filter. Returns verbatim, source-traceable records (no embeddings)."""
+def _view(r: "MemoryRecord") -> dict[str, Any]:
+    metadata = r.metadata or {}
+    return {**audit_record(r), "project": metadata.get("project_scope_name") or metadata.get("project")}
+
+
+def api_records(mem: "Memory", *, q: str = "", kind: str = "", provenance: str = "", sort: str = "",
+                limit: int = 200, offset: int = 0) -> list[dict[str, Any]]:
+    """Browse memory: a relevance-ranked search when `q` is given, else newest-first; `sort` ("old",
+    "imp") overrides either order. Filters and order apply to the whole store, then one page is cut.
+    Returns verbatim, source-traceable records (no embeddings)."""
+    def wanted(r: "MemoryRecord") -> bool:
+        return (not kind or r.kind == kind) and (not provenance or r.provenance == provenance)
+
+    order = {"old": lambda r: -r.updated_at, "imp": lambda r: (r.importance, r.updated_at)}.get(sort)
+    end = offset + limit
     if q:
-        recs = [h.record for h in mem.recall(q, limit=limit, min_relevance_ratio=0.0)]
+        recs = [h.record for h in mem.recall(q, limit=max(end, 1000), min_relevance_ratio=0.0)
+                if wanted(h.record)]
+        recs = sorted(recs, key=order, reverse=True) if order else recs
     else:
-        recs = heapq.nlargest(limit, (r for r in scan_records(mem.store) if not kind or r.kind == kind),
-                              key=lambda r: r.updated_at)
-    if kind:
-        recs = [r for r in recs if r.kind == kind]
-    return [audit_record(r) for r in recs[:limit]]
+        recs = heapq.nlargest(end, filter(wanted, scan_records(mem.store)),
+                              key=order or (lambda r: r.updated_at))
+    return [_view(r) for r in recs[offset:end]]
 
 
 def api_record(mem: "Memory", record_id: str) -> dict[str, Any] | None:
@@ -51,12 +66,12 @@ def api_record(mem: "Memory", record_id: str) -> dict[str, Any] | None:
     rec = mem.store.get(record_id)
     if rec is None:
         return None
-    return {"record": audit_record(rec), "history": [audit_record(h) for h in belief_history(mem, record_id, embeddings=False)]}
+    return {"record": _view(rec), "history": [_view(h) for h in belief_history(mem, record_id, embeddings=False)]}
 
 
 def api_project_state(mem: "Memory", project: str) -> dict[str, list[dict[str, Any]]]:
     """The live code-state of a project, grouped by code_kind (decisions / bugs / forbidden / …)."""
-    return {k: [audit_record(r) for r in recs] for k, recs in project_state(mem, project).items()}
+    return {k: [_view(r) for r in recs] for k, recs in project_state(mem, project).items()}
 
 
 def api_projects(mem: "Memory") -> list[dict[str, Any]]:
@@ -73,14 +88,14 @@ def api_project(mem: "Memory", name: str) -> dict[str, Any]:
     return {
         "overview": project_overview(mem, name),
         "governance": {
-            "forbidden": [audit_record(r) for r in gov["forbidden"]],
+            "forbidden": [_view(r) for r in gov["forbidden"]],
             "by_provenance": gov["by_provenance"],
             "by_actor": gov["by_actor"],
             "confirmations": gov["confirmations"],
             "revisions": gov["revisions"],
         },
-        "state": {k: [audit_record(r) for r in v] for k, v in project_state(mem, name).items()},
-        "recent": [audit_record(r) for r in recs[:12]],
+        "state": {k: [_view(r) for r in v] for k, v in project_state(mem, name).items()},
+        "recent": [_view(r) for r in recs[:12]],
     }
 
 
@@ -88,14 +103,30 @@ def api_diff(mem: "Memory", *, hours: float = 24.0) -> dict[str, Any]:
     """What was added or revised in the last `hours` — the 'what changed since last session' view."""
     diff = memory_diff(mem, time.time() - hours * 3600.0, embeddings=False)
     return {
-        "added": [audit_record(r) for r in diff.added],
-        "revised": [{"old": audit_record(o), "new": audit_record(n)} for o, n in diff.revised],
+        "added": [_view(r) for r in diff.added],
+        "revised": [{"old": _view(o), "new": _view(n)} for o, n in diff.revised],
     }
 
 
 def api_audit(mem: "Memory", query: str, use: str = "external_action") -> dict[str, Any]:
     """The governance/audit artifact: would memory authorize this use, and why — with full provenance."""
     return audit_use(mem, query, use)
+
+
+def api_correct(mem: "Memory", record_id: str, content: str) -> dict[str, Any]:
+    """Replace what a memory says. The old wording stays in its history as a retired version, and the
+    correction carries no more authority than the original had."""
+    rec = mem.store.get(record_id)
+    if rec is None:
+        return {"ok": False, "error": "not found"}
+    metadata = {k: v for k, v in rec.metadata.items() if k != "superseded_at"}
+    try:
+        new = mem.remember(content, kind=rec.kind, importance=rec.importance, source=rec.source,
+                           provenance=rec.provenance, actor="inspector", metadata=metadata,
+                           supersedes=record_id)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": True, "record": _view(new)}
 
 
 def api_forget(mem: "Memory", record_id: str) -> dict[str, Any]:
@@ -123,7 +154,7 @@ def api_conflicts(mem: "Memory", *, limit: int = 20) -> list[dict[str, Any]]:
 
     return [
         {"signal": c.signal, "similarity": round(c.similarity, 3),
-         "a": audit_record(c.a), "b": audit_record(c.b)}
+         "a": _view(c.a), "b": _view(c.b)}
         for c in memory_conflicts(mem, limit=limit)
     ]
 
@@ -132,7 +163,7 @@ def api_loops(mem: "Memory") -> list[dict[str, Any]]:
     """Open commitments (promised work never closed), oldest — most overdue — first."""
     from .continuity import open_loops
 
-    return [audit_record(r) for r in open_loops(mem, embeddings=False)]
+    return [_view(r) for r in open_loops(mem, embeddings=False)]
 
 
 def api_close_loop(mem: "Memory", loop_id: str, resolution: str) -> dict[str, Any]:
@@ -143,7 +174,7 @@ def api_close_loop(mem: "Memory", loop_id: str, resolution: str) -> dict[str, An
         rec = close_loop(mem, loop_id, resolution or "closed via inspector", actor="inspector")
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
-    return {"ok": True, "closed_by": audit_record(rec)}
+    return {"ok": True, "closed_by": _view(rec)}
 
 
 def api_audit_chain(mem: "Memory", *, limit: int = 50) -> dict[str, Any]:
@@ -405,7 +436,7 @@ h3.grp .n{font-variant-numeric:tabular-nums;color:var(--muted);font-weight:500;t
 .back:hover{color:var(--gold)}.back svg{width:13px;height:13px}
 @media(max-width:900px){.ogrid{grid-template-columns:1fr}}
 .bar{display:flex;align-items:center;gap:11px;margin:9px 0;position:relative}
-.bar .bk{width:132px;flex-shrink:0;font-size:12.5px;color:var(--steel);line-height:1.25;display:flex;align-items:center;gap:7px}
+.bar .bk{width:132px;flex-shrink:0;font-size:12.5px;color:var(--steel);line-height:1.25;overflow-wrap:anywhere;min-width:0;display:flex;align-items:center;gap:7px}
 .bar .bt{flex:1;height:9px;background:var(--surf3);border-radius:999px;overflow:hidden;cursor:default}
 .bar .bt i{display:block;height:100%;border-radius:999px;transition:width .5s cubic-bezier(.16,1,.3,1)}
 .bar .bv{width:40px;text-align:right;font-size:12.5px;color:var(--text);font-variant-numeric:tabular-nums;font-weight:500}
@@ -415,9 +446,9 @@ h3.grp .n{font-variant-numeric:tabular-nums;color:var(--muted);font-weight:500;t
 .stacklegend span{display:inline-flex;align-items:center;gap:6px}
 .cpair{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
 .conflict-head{display:flex;align-items:center;gap:9px;margin-bottom:4px;flex-wrap:wrap}
-@media(max-width:760px){.cpair{grid-template-columns:1fr}.app{grid-template-columns:1fr}
+@media(max-width:760px){.cpair{grid-template-columns:1fr}.app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
 .side{position:static;height:auto;flex-direction:column}.side>.nav,.side>.navlbl{display:none}
-.side{padding:14px}.brand{padding-bottom:10px}
+.side{padding:14px;border-right:0}.brand{padding-bottom:10px}
 .mobnav{display:flex!important}
 .foot{display:none}.main{padding:22px 18px}.vhead{flex-direction:column;gap:8px}.vhead .side-stat{text-align:left}}
 .mobnav{display:none;gap:6px;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch}
@@ -510,12 +541,16 @@ overflow:hidden;animation:pop .16s cubic-bezier(.16,1,.3,1) both}
 <script>
 const main=document.getElementById('main');
 let tab='overview';
-const esc=s=>(s==null?'':String(s)).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const esc=s=>(s==null?'':String(s)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ago=t=>{if(!t)return'';const s=(Date.now()/1000)-t;const d=s/86400;
  return d>=1?Math.round(d)+'d ago':s>=3600?Math.round(s/3600)+'h ago':Math.max(1,Math.round(s/60))+'m ago'};
-const fmtDate=t=>t?new Date(t*1000).toISOString().replace('T',' ').slice(0,16)+' UTC':'';
-const get=async u=>(await fetch(u)).json();
-const post=async(u,b)=>(await fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)})).json();
+const fmtDate=t=>{const d=new Date(t*1000);return t&&!isNaN(d)?d.toISOString().replace('T',' ').slice(0,16)+' UTC':''};
+const read=async r=>{const d=await r.json();if(!r.ok)throw new Error(d.error||'HTTP '+r.status);return d;};
+const get=async u=>read(await fetch(u));
+const post=async(u,b)=>read(await fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}));
+window.addEventListener('unhandledrejection',e=>toast('Midas Inspector is not responding as expected','err',e.reason&&e.reason.message||''));
+const act=(name,id,label)=>`<button class="btn ghost sm" data-act="${name}" data-id="${esc(id)}">${label}</button>`;
+document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b)ACTIONS[b.dataset.act](b.dataset.id);});
 
 // ---- icons ----
 const ICON_CHECK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6 9 17l-5-5"/></svg>';
@@ -540,15 +575,15 @@ function provTag(p){
 // ---- shared card renderer ----
 function card(r,acts=''){
  const sup=r.superseded_by?'<span class="tag status-critical">superseded</span>':'';
- const proj=(r.metadata&&r.metadata.project)?`<span class="tag proj">${esc(r.metadata.project)}</span>`:'';
+ const proj=r.project?`<span class="tag proj">${esc(r.project)}</span>`:'';
  const impCls=r.importance>=4?'tag imp imp-hi':'tag imp';
  return `<div class="card${r.superseded_by?' dim':''}"><div class="meta-row">
-  ${kindTag(r.kind)}<span class="${impCls}" title="importance ${r.importance} of 5">imp ${r.importance}</span>
+  ${kindTag(r.kind)}<span class="${impCls}" title="importance ${esc(r.importance)} of 5">imp ${esc(r.importance)}</span>
   ${provTag(r.provenance)}${proj}${sup}
   <span class="when" title="${fmtDate(r.created_at)}">${ago(r.created_at)}</span></div>
   <div class="content">${esc(r.content)}</div>
   ${(r.actor||r.source)?`<div class="src">${esc(r.actor||'')}${r.source?' &middot; '+esc(r.source):''}</div>`:''}
-  ${acts?`<div class="acts">${acts}</div><div id="d-${r.id}"></div>`:''}</div>`;
+  ${acts?`<div class="acts">${acts}</div><div id="d-${esc(r.id)}"></div>`:''}</div>`;
 }
 function head(t,d){return `<div class="vhead"><div><h1>${t}</h1><p>${d}</p></div></div>`;}
 
@@ -628,11 +663,11 @@ function toast(msg,kind='ok',sub=''){
 }
 
 // ---- modal (replaces confirm()/prompt()) ----
-function modal({title,body,confirmLabel='Confirm',cancelLabel='Cancel',danger=false,withTextarea=false,placeholder=''}){
+function modal({title,body,confirmLabel='Confirm',cancelLabel='Cancel',danger=false,withTextarea=false,placeholder='',value=''}){
  return new Promise(resolve=>{
   const wrap=document.getElementById('modalwrap'),m=document.getElementById('modal');
   m.innerHTML=`<h3>${esc(title)}</h3><p>${body}</p>`
-   +(withTextarea?`<textarea id="modaltext" placeholder="${esc(placeholder)}"></textarea>`:'')
+   +(withTextarea?`<textarea id="modaltext" placeholder="${esc(placeholder)}">${esc(value)}</textarea>`:'')
    +`<div class="mbtns"><button class="btn ghost" id="mcancel">${esc(cancelLabel)}</button>
       <button class="btn ${danger?'danger':''}" id="mok">${esc(confirmLabel)}</button></div>`;
   wrap.classList.add('on');
@@ -652,8 +687,18 @@ async function forgetPrompt(id){
   confirmLabel:'Forget',danger:true});
  if(!ok)return;
  const res=await post('/api/forget',{id});
- if(res.ok)toast('Memory forgotten','ok',res.receipt&&res.receipt.items[0]?'sha '+res.receipt.items[0].content_sha256.slice(0,16)+'&hellip;':'');
+ if(res.ok)toast('Memory forgotten','ok',res.receipt&&res.receipt.items[0]?'sha '+res.receipt.items[0].content_sha256.slice(0,16)+'\u2026':'');
  else toast(res.error||'Could not forget that memory','err');
+ loadFoot(); if(V[tab])V[tab]();
+}
+async function correctPrompt(id){
+ const d=await get('/api/record/'+encodeURIComponent(id));
+ const text=await modal({title:'Correct this memory',
+  body:'The new wording becomes the current version. The old one stays in its history.',
+  withTextarea:true,value:d.record.content,confirmLabel:'Save'});
+ if(text===null||!text.trim()||text.trim()===d.record.content)return;
+ const out=await post('/api/correct',{id,content:text});
+ if(out.ok)toast('Memory corrected'); else toast(out.error||'Could not correct that memory','err');
  loadFoot(); if(V[tab])V[tab]();
 }
 async function closeLoopPrompt(id){
@@ -687,13 +732,17 @@ async function loadFoot(){
 async function hist(id){
  const el=document.getElementById('d-'+id); if(!el)return;
  if(el.innerHTML){el.innerHTML='';return;}
- const d=await get('/api/record/'+id); const last=d.history.length-1;
+ const d=await get('/api/record/'+encodeURIComponent(id)); const last=d.history.length-1;
  el.innerHTML=`<div class="tl">`+d.history.map((h,i)=>`<div class="ev${i===last?' cur':''}">
   <div class="t">${fmtDate(h.created_at)}${i===last?' &middot; current':''} ${provTag(h.provenance)}</div>
   <div>${esc(h.content)}</div></div>`).join('')+`</div>`;
 }
 
+const ACTIONS={hist,correct:correctPrompt,forget:forgetPrompt,close:closeLoopPrompt};
+
 // ---- views ----
+const PAGE=200;
+let filters={q:'',kind:'',prov:'',sort:''};  // survives a redraw after correcting or forgetting
 const V={
  async overview(){
   const [o,recent,ts]=await Promise.all([get('/api/overview'),get('/api/records?limit=8'),get('/api/timeseries?days=30')]);
@@ -716,16 +765,22 @@ const V={
    +`<div class="controls"><input id="q" class="search" placeholder="Search your memory&hellip; (press / to focus)">
      <select id="kind"><option value="">all kinds</option>${['note','chat','mission','fact','preference','constraint','commitment'].map(k=>`<option>${k}</option>`).join('')}</select>
      <select id="prov"><option value="">all provenance</option>${['observation','planning','action','user_confirmation'].map(p=>`<option>${p}</option>`).join('')}</select>
-     <select id="sort"><option value="new">newest</option><option value="old">oldest</option><option value="imp">importance</option></select>
+     <select id="sort"><option value="">best match / newest</option><option value="old">oldest</option><option value="imp">importance</option></select>
      <button class="btn" id="go">Search</button></div><div id="list"></div>`;
+  for(const k in filters)document.getElementById(k).value=filters[k];
   const run=async()=>{
-   let recs=await get('/api/records?q='+encodeURIComponent(q.value)+'&kind='+encodeURIComponent(kind.value)+'&limit=200');
-   if(prov.value)recs=recs.filter(r=>r.provenance===prov.value);
-   if(sort.value==='old')recs=recs.slice().reverse();
-   else if(sort.value==='imp')recs=recs.slice().sort((a,b)=>b.importance-a.importance);
-   document.getElementById('list').innerHTML=recs.length?recs.map(r=>card(r,
-    `<button class="btn ghost sm" onclick="hist('${r.id}')">history</button>
-     <button class="btn ghost sm" onclick="forgetPrompt('${r.id}')">forget</button>`)).join(''):emptyState('No memories match.');
+   filters={q:q.value,kind:kind.value,prov:prov.value,sort:sort.value};
+   const list=document.getElementById('list'),query=new URLSearchParams({q:q.value,kind:kind.value,provenance:prov.value,sort:sort.value,limit:PAGE});
+   const page=async offset=>{
+    const recs=await get('/api/records?'+query+'&offset='+offset);
+    const more=document.getElementById('more'); if(more)more.remove();
+    if(!offset)list.innerHTML=recs.length?'':emptyState('No memories match.');
+    list.insertAdjacentHTML('beforeend',recs.map(r=>card(r,act('hist',r.id,'history')
+     +(r.superseded_by?'':act('correct',r.id,'correct'))+act('forget',r.id,'forget'))).join('')
+     +(recs.length===PAGE?'<button class="btn ghost" id="more">Show more</button>':''));
+    const next=document.getElementById('more'); if(next)next.onclick=()=>page(offset+PAGE);
+   };
+   await page(0);
   };
   document.getElementById('go').onclick=run;
   document.getElementById('q').onkeydown=e=>{if(e.key==='Enter')run()};
@@ -777,7 +832,7 @@ const V={
     <div class="r">${esc(a.reason)}</div>
     <div class="r">attributable evidence: <b>${pct}%</b><div class="meter"><i style="width:${pct}%"></i></div></div></div></div>
     <h3 class="grp">Evidence <span class="n">${a.evidence.length}</span></h3>`
-    +(a.evidence.length?a.evidence.map(e=>card(e,`<button class="btn ghost sm" onclick="hist('${e.id}')">history</button>`)).join(''):emptyState('No supporting memory.'));
+    +(a.evidence.length?a.evidence.map(e=>card(e,act('hist',e.id,'history'))).join(''):emptyState('No supporting memory.'));
   };
   document.getElementById('go').onclick=run;
   document.getElementById('q').onkeydown=e=>{if(e.key==='Enter')run()};
@@ -787,13 +842,13 @@ const V={
   const cs=await get('/api/conflicts');
   main.innerHTML+=cs.length?cs.map(c=>`<div class="card"><div class="conflict-head">
     <span class="tag status-warning">${esc(c.signal)}</span><span class="tag" title="cosine similarity">${Math.round(c.similarity*100)}% similar</span></div>
-    <div class="cpair">${[c.a,c.b].map(r=>card(r,`<button class="btn ghost sm" onclick="forgetPrompt('${r.id}')">forget this one</button>`)).join('')}</div></div>`).join('')
+    <div class="cpair">${[c.a,c.b].map(r=>card(r,act('forget',r.id,'forget this one'))).join('')}</div></div>`).join('')
    :emptyState('No unresolved conflicts &mdash; every live belief agrees. &#10003;');
  },
  async loops(){
   main.innerHTML=head('Open loops','Promised work that was never closed &mdash; oldest (most overdue) first.');
   const ls=await get('/api/loops');
-  main.innerHTML+=ls.length?ls.map(r=>card(r,`<button class="btn ghost sm" onclick="closeLoopPrompt('${r.id}')">close loop</button>`)).join('')
+  main.innerHTML+=ls.length?ls.map(r=>card(r,act('close',r.id,'close loop'))).join('')
    :emptyState('No open loops &mdash; every commitment is closed. &#10003;');
  },
  async auditlog(){
@@ -916,11 +971,30 @@ route();
 
 # --- HTTP layer (thin router) ------------------------------------------------------------------
 
+def _is_own_host(header: str, bound: str) -> bool:
+    name = (urlparse(f"//{header}").hostname or "").lower()
+    if name in ("localhost", "127.0.0.1", "::1", bound.lower()):
+        return True
+    if bound in ("0.0.0.0", "::"):  # opened to the network on purpose: an address, never a domain name
+        try:
+            ipaddress.ip_address(name)
+            return True
+        except ValueError:
+            pass
+    return False
+
+
 def _make_handler(mem: "Memory", *, db: str = "", embedder_name: str = ""):
     class Handler(BaseHTTPRequestHandler):
-        def _send(self, body: bytes, ctype: str, code: int = 200) -> None:
+        def _send(self, body: bytes, ctype: str, code: int = 200, nonce: str = "") -> None:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Security-Policy", (
+                f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; "
+                "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; "
+                "frame-ancestors 'none'") if nonce else "default-src 'none'; frame-ancestors 'none'")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -928,20 +1002,54 @@ def _make_handler(mem: "Memory", *, db: str = "", embedder_name: str = ""):
         def _json(self, obj: Any, code: int = 200) -> None:
             self._send(json.dumps(obj).encode(), "application/json", code)
 
+        def _refused(self) -> bool:
+            """Any web page can send requests to localhost. A foreign `Host` is DNS rebinding, which
+            would let it read the answers; a write must be JSON from our own page, which browsers do
+            not let another site send without asking us first."""
+            host = self.headers.get("Host", "")
+            if not _is_own_host(host, self.server.server_address[0]):
+                self._json({"error": "unexpected Host header"}, 403)
+                return True
+            if self.command == "POST":
+                origin = self.headers.get("Origin")
+                if (self.headers.get_content_type() != "application/json"
+                        or (origin is not None and origin != f"http://{host}")):
+                    self._json({"error": "cross-site request refused"}, 403)
+                    return True
+            return False
+
+        def _answer(self, route: Any) -> None:
+            if self._refused():
+                return
+            try:
+                route()
+            except (ValueError, KeyError, TypeError) as exc:
+                self._json({"error": f"bad request: {exc}"}, 400)
+
         def do_GET(self) -> None:  # noqa: N802
+            self._answer(self._get)
+
+        def do_POST(self) -> None:  # noqa: N802
+            self._answer(self._post)
+
+        def _get(self) -> None:
             u = urlparse(self.path)
             qs = {k: v[0] for k, v in parse_qs(u.query).items()}
             if u.path in ("/", "/index.html"):
-                return self._send(INDEX_HTML.encode(), "text/html; charset=utf-8")
+                nonce = secrets.token_urlsafe(16)
+                return self._send(INDEX_HTML.replace("<script>", f'<script nonce="{nonce}">').encode(),
+                                  "text/html; charset=utf-8", nonce=nonce)
             if u.path == "/api/stats":
                 return self._json(api_stats(mem))
             if u.path == "/api/overview":
                 return self._json(api_overview(mem))
             if u.path == "/api/records":
-                return self._json(api_records(mem, q=qs.get("q", ""), kind=qs.get("kind", ""),
-                                              limit=int(qs.get("limit", 200))))
+                return self._json(api_records(
+                    mem, q=qs.get("q", ""), kind=qs.get("kind", ""), provenance=qs.get("provenance", ""),
+                    sort=qs.get("sort", ""), limit=max(0, int(qs.get("limit", 200))),
+                    offset=max(0, int(qs.get("offset", 0)))))
             if u.path.startswith("/api/record/"):
-                rec = api_record(mem, u.path.rsplit("/", 1)[1])
+                rec = api_record(mem, unquote(u.path.removeprefix("/api/record/")))
                 return self._json(rec) if rec else self._json({"error": "not found"}, 404)
             if u.path == "/api/project_state":
                 return self._json(api_project_state(mem, qs.get("project", "")))
@@ -965,9 +1073,13 @@ def _make_handler(mem: "Memory", *, db: str = "", embedder_name: str = ""):
                 return self._json(api_meta(mem, db=db, embedder_name=embedder_name))
             self._json({"error": "not found"}, 404)
 
-        def do_POST(self) -> None:  # noqa: N802
+        def _post(self) -> None:
             u = urlparse(self.path)
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            if not isinstance(body, dict) or not all(isinstance(v, str) for v in body.values()):
+                raise ValueError("expected an object of text fields")
+            if u.path == "/api/correct":
+                return self._json(api_correct(mem, body.get("id", ""), body.get("content", "")))
             if u.path == "/api/forget":
                 return self._json(api_forget(mem, body.get("id", "")))
             if u.path == "/api/close_loop":
@@ -980,31 +1092,19 @@ def _make_handler(mem: "Memory", *, db: str = "", embedder_name: str = ""):
     return Handler
 
 
-def serve(db: str, *, host: str = "127.0.0.1", port: int = 7777, embedder: str = "local",
-          open_browser: bool = True) -> None:
+def serve(db: str, *, host: str = "127.0.0.1", port: int = 7777, embedder: "Embedder",
+          open_browser: bool = True) -> int:
     from .memory import Memory
     from .sqlite_store import SQLiteStore
 
-    embedder_name = "hashing"
-    if embedder == "local":
-        try:
-            from .embeddings import LocalEmbedder
-
-            emb = LocalEmbedder()
-            embedder_name = "local"
-        except Exception:
-            from .embeddings import HashingEmbedder
-
-            emb = HashingEmbedder()
-    else:
-        from .embeddings import HashingEmbedder
-
-        emb = HashingEmbedder()
-
-    mem = Memory(store=SQLiteStore(db), embedder=emb)
-    httpd = ThreadingHTTPServer((host, port), _make_handler(mem, db=db, embedder_name=embedder_name))
-    url = f"http://{host}:{port}"
-    print(f"Midas Inspector — {db}\n  → {url}  (local only, zero egress; Ctrl-C to stop)")
+    mem = Memory(store=SQLiteStore(db), embedder=embedder)
+    name = getattr(embedder, "model_name", "hashing").rsplit("/", 1)[-1]
+    httpd = ThreadingHTTPServer((host, port), _make_handler(mem, db=db, embedder_name=name))
+    url = f"http://{host}:{httpd.server_address[1]}"
+    print(f"Midas Inspector — {db}\n  → {url}  (local only, zero egress; Ctrl-C to stop)", flush=True)
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        print("  ⚠  reachable from the network, without a password: anyone who can connect can read and "
+              "delete this memory", flush=True)
     if open_browser:
         import webbrowser
 
@@ -1016,18 +1116,21 @@ def serve(db: str, *, host: str = "127.0.0.1", port: int = 7777, embedder: str =
         httpd.serve_forever()
     except KeyboardInterrupt:
         print("\nstopped.")
+    finally:
+        httpd.server_close()
+    return 0
 
 
 def main() -> None:
+    from . import cli
+
     ap = argparse.ArgumentParser(prog="midas inspect", description="Local glass-box UI over your memory.")
-    ap.add_argument("--db", default=os.environ.get("MIDAS_MCP_DB") or os.path.expanduser("~/.midas/memory.sqlite3"),
-                    help="path to the SQLite store (default: $MIDAS_MCP_DB or ~/.midas/memory.sqlite3)")
+    ap.add_argument("--db", help="path to the SQLite store (default: $MIDAS_MCP_DB or ~/.midas/memory.sqlite3)")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=7777)
-    ap.add_argument("--embedder", choices=("local", "hashing"), default="local")
+    ap.add_argument("--embedder", help="default: the one your MCP clients use")
     ap.add_argument("--no-browser", action="store_true")
-    args = ap.parse_args()
-    serve(args.db, host=args.host, port=args.port, embedder=args.embedder, open_browser=not args.no_browser)
+    raise SystemExit(cli.cmd_inspect(ap.parse_args()))
 
 
 if __name__ == "__main__":

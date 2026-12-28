@@ -258,7 +258,53 @@ class SQLiteStore(InMemoryStore):
         """Insert a deterministic import ID once, even across concurrent imports."""
         return self._put(record, replace=False)
 
+    def put_many(self, records: list[MemoryRecord]) -> None:
+        """Write a batch in one transaction: all of it lands, or none."""
+        with self._lock:
+            self._refresh_if_stale()
+            with self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                for record in records:
+                    self._write(record, replace=True)
+            if self._ann_threshold is not None:
+                for record in records:
+                    super().put(record)
+            else:
+                self.version += 1
+
+    def set_embeddings(self, vectors: list[tuple[str, str, list[float]]]) -> int:
+        """Replace the vectors of `(id, content, vector)` items, leaving content, dates and links alone.
+        A record whose content changed since it was read is skipped: the vector no longer fits it."""
+        with self._lock:
+            with self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                changed = sum(self._conn.execute(
+                    "UPDATE memories SET embedding = ? WHERE id = ? AND content = ?",
+                    (struct.pack(f"<{len(vector)}f", *vector), record_id, content),
+                ).rowcount for record_id, content, vector in vectors)
+                if changed and self._audit_enabled:
+                    self._audit("reindex", "*", _AUDIT_GENESIS)
+            if self._ann_threshold is not None:
+                super().clear()
+                self._load()
+            else:
+                self.version += 1
+            return changed
+
     def _put(self, record: MemoryRecord, *, replace: bool) -> bool:
+        with self._lock:
+            self._refresh_if_stale()
+            with self._conn:
+                changed = self._write(record, replace=replace)
+            if changed:
+                if self._ann_threshold is not None:
+                    super().put(record)
+                else:
+                    self.version += 1
+            return changed
+
+    def _write(self, record: MemoryRecord, *, replace: bool) -> bool:
+        """Insert or update one row and its audit entry (caller holds the lock and the transaction)."""
         emb_blob = (struct.pack(f"<{len(record.embedding)}f", *record.embedding)
                     if record.embedding is not None else None)
         conflict = (
@@ -270,25 +316,17 @@ class SQLiteStore(InMemoryStore):
                 embedding=excluded.embedding"""
             if replace else "DO NOTHING"
         )
-        with self._lock:
-            self._refresh_if_stale()
-            with self._conn:
-                cursor = self._conn.execute(
-                    f"INSERT INTO memories ({_COLUMNS}, embedding) "
-                    f"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) {conflict}",
-                    (record.id, record.content, record.kind, record.importance, record.source,
-                     record.provenance, record.actor, json.dumps(record.metadata or {}),
-                     record.created_at, record.updated_at, record.superseded_by, emb_blob),
-                )
-                changed = cursor.rowcount > 0
-                if changed and self._audit_enabled:
-                    self._audit("put", record.id, _content_sha(record))
-            if changed:
-                if self._ann_threshold is not None:
-                    super().put(record)
-                else:
-                    self.version += 1
-            return changed
+        cursor = self._conn.execute(
+            f"INSERT INTO memories ({_COLUMNS}, embedding) "
+            f"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) {conflict}",
+            (record.id, record.content, record.kind, record.importance, record.source,
+             record.provenance, record.actor, json.dumps(record.metadata or {}),
+             record.created_at, record.updated_at, record.superseded_by, emb_blob),
+        )
+        changed = cursor.rowcount > 0
+        if changed and self._audit_enabled:
+            self._audit("put", record.id, _content_sha(record))
+        return changed
 
     def get(self, record_id: str) -> MemoryRecord | None:
         with self._lock:
@@ -509,6 +547,12 @@ class SQLiteStore(InMemoryStore):
                 else:
                     self.version += 1
             return moved
+
+    def __enter__(self) -> "SQLiteStore":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
 
     def close(self) -> None:
         if getattr(self, "_conn", None) is not None:

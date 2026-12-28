@@ -25,6 +25,7 @@ rm -rf build && make
 ## Style
 
 1. Use `ruff` with line-length 100.
+
 ok
 """
 

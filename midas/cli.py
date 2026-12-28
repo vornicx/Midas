@@ -3,6 +3,7 @@
     midas init       create shared memory + wire MCP clients (Claude, Codex, Grok Build…)
     midas serve      run the MCP server (stdio; or --http for an MCP URL all clients can share)
     midas status     show the store, version, and which clients are configured
+    midas reindex    re-embed stored memories after changing the embedding model
     midas update     upgrade Midas to the latest version
     midas inspect    open the local Memory Inspector
 
@@ -16,9 +17,12 @@ import argparse
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
+
+from midas import client_config
 
 DEFAULT_DB = str(Path.home() / ".midas" / "memory.sqlite3")
 
@@ -28,7 +32,27 @@ _STDIO_BLOCK = {"command": "midas-mcp", "env": {"MIDAS_MCP_EMBEDDER": "local"}}
 
 
 def _store_path(db: str | None) -> str:
-    return str(Path(db or os.getenv("MIDAS_MCP_DB") or DEFAULT_DB).expanduser())
+    """Absolute, because the path is also written into client configs that run from other folders."""
+    path = db or os.getenv("MIDAS_MCP_DB") or DEFAULT_DB
+    return path if path == ":memory:" else os.path.abspath(Path(path).expanduser())
+
+
+def _claude_dir() -> Path | None:
+    """`CLAUDE_CONFIG_DIR` relocates every Claude Code file, `.claude.json` included."""
+    custom = os.getenv("CLAUDE_CONFIG_DIR")
+    return Path(custom).expanduser() if custom else None
+
+
+def _claude_config_path() -> Path:
+    return (_claude_dir() or Path.home()) / ".claude.json"
+
+
+def _claude_settings_path() -> Path:
+    return (_claude_dir() or Path.home() / ".claude") / "settings.json"
+
+
+def _codex_config_path() -> Path:
+    return Path(os.getenv("CODEX_HOME") or Path.home() / ".codex").expanduser() / "config.toml"
 
 
 def _ensure_store(db: str) -> None:
@@ -37,13 +61,6 @@ def _ensure_store(db: str) -> None:
     from midas.sqlite_store import SQLiteStore
 
     SQLiteStore(str(p)).close()  # creates a valid, empty SQLite store if missing
-
-
-def _safe_read(p: Path) -> str:
-    try:
-        return p.read_text()
-    except Exception:
-        return ""
 
 
 def _claude_desktop_path() -> Path | None:
@@ -99,66 +116,92 @@ def _client_block(shape: str, env: dict) -> dict:
 
 # ---- init -------------------------------------------------------------------------------------
 
-def _merge_mcp_json(path: Path, block: dict, *, dry: bool, key: str = "mcpServers") -> str:
-    """Add/refresh a `midas` entry in a client's server-map JSON, non-destructively (merge + backup).
-    `key` is the JSON key holding the server map (mcpServers / servers / context_servers)."""
-    cfg: dict = {}
-    if path.exists():
-        try:
-            cfg = json.loads(path.read_text() or "{}")
-        except Exception:
-            return f"⚠  {path} is not valid JSON — add `midas` by hand"
-    servers = cfg.setdefault(key, {})
-    verb = "update" if "midas" in servers else "add"
-    if dry:
-        return f"would {verb} → {path}"
-    if path.exists():
-        shutil.copy(path, str(path) + ".midas-bak")
-    servers["midas"] = block
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(cfg, indent=2) + "\n")
-    return f"{verb}ed → {path}"
+def _merge_mcp_json(path: Path, block: dict, *, dry: bool, key: str = "mcpServers",
+                    explicit: tuple[str, ...] = (), force: bool = False) -> str:
+    """Add or refresh the `midas` entry in a client's server map. What the user changed by hand in an
+    existing entry (absolute command, model, store) stays, except settings in `explicit`, which were
+    asked for in this run. `force` replaces the entry with the defaults."""
+    try:
+        config = client_config.load(path)[0] if path.exists() else {}
+        existing = client_config.servers(config, key, path).get("midas")
+        entry = block if force else _merged_entry(existing, block, explicit)
+        if entry is None:
+            return f"⚠  {path} has a custom `midas` entry — left as is (`--force` replaces it)"
+        if entry == existing:
+            return f"already configured → {path}"
+        if dry:
+            return f"would {'update' if existing else 'add'} → {path}"
+        client_config.set_server(path, key, entry)
+    except (client_config.ConfigError, OSError) as exc:
+        return f"⚠  {exc} — add this by hand under \"{key}\": " + json.dumps({"midas": block})
+    return f"{'updated' if existing else 'added'} → {path}"
+
+
+def _merged_entry(existing: object, block: dict, explicit: tuple[str, ...]) -> dict | None:
+    """`block` with the user's own changes on top. None when the entry is not one we launch (a URL,
+    another shape): changing that is only right when asked with `--force`."""
+    if existing is None:
+        return block
+    if not isinstance(existing, dict) or not isinstance(existing.get("command"), str) \
+            or not isinstance(existing.get("env") or {}, dict):
+        return None
+    env = {**block["env"], **(existing.get("env") or {}), **{k: block["env"][k] for k in explicit}}
+    return {**block, **existing, "env": env}
+
+
+def _same_launch(a: dict, b: dict) -> bool:
+    return all((a.get(k) or empty) == (b.get(k) or empty)
+               for k, empty in (("command", ""), ("args", []), ("env", {})))
+
+
+def _run(cmd: list[str]) -> subprocess.CompletedProcess:
+    """Run a client's CLI. One that cannot start counts as failed, so the other clients still get
+    configured. Windows needs the resolved path: npm installs these as `.cmd` files."""
+    if os.name == "nt":
+        cmd = [shutil.which(cmd[0]) or cmd[0], *cmd[1:]]
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=120)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return subprocess.CompletedProcess(cmd, 1, "", str(exc))
 
 
 def _cli_add(cmd: list[str], *, dry: bool, force: bool = False,
              remove: list[str] | None = None) -> tuple[str, bool] | None:
     """Configure a client via its own CLI (Claude/Codex/Grok). None if that CLI isn't installed;
-    otherwise (message, ok). With force, remove any existing `midas` entry first so re-running init
-    can't collide."""
+    otherwise (message, ok). With force, remove the existing `midas` entry first: these CLIs refuse to
+    add a name twice."""
     if not shutil.which(cmd[0]):
         return None
     if dry:
         return ("would re-add via " if force else "would run: ") + " ".join(cmd), True
     if force and remove:
-        subprocess.run(remove, capture_output=True, text=True)  # best-effort; ignore if not present
-    try:
-        subprocess.run(cmd, check=True, capture_output=True, text=True)
+        _run(remove)  # best-effort; ignore if not present
+    result = _run(cmd)
+    if result.returncode == 0:
         return f"{'re-' if force else ''}configured via `{cmd[0]} mcp add`", True
-    except subprocess.CalledProcessError as e:
-        tail = (e.stderr or e.stdout or "").strip().splitlines()
-        hint = "" if force else " (already added — re-run `midas init --force`)"
-        return f"`{cmd[0]}` failed: {tail[-1][:78] if tail else 'error'}{hint}", False
+    tail = (result.stderr or result.stdout or "").strip().splitlines()
+    hint = "" if force else " (already added — re-run `midas init --force`)"
+    return f"⚠  `{cmd[0]}` failed: {tail[-1][:78] if tail else 'error'}{hint}", False
 
 
 def _cli_remove(exe: str, remove: list[str]) -> str | None:
     """Remove the midas entry via a client's CLI (for uninstall). None if the CLI isn't installed."""
     if not shutil.which(exe):
         return None
-    r = subprocess.run(remove, capture_output=True, text=True)
-    return "removed" if r.returncode == 0 else "not configured"
+    return "removed" if _run(remove).returncode == 0 else "not configured"
 
 
 def _receipt(db: str, *, scope_mode: str, namespace: str | None, clients: list[dict],
-             warnings: list[str] | None = None) -> dict:
+             embedder: str, warnings: list[str] | None = None) -> dict:
     """The machine-readable client-wiring receipt: a compact, pasteable proof of what is wired where —
     config paths, server command, scope, and policy — with NO memory contents (a stable audit boundary
     that agents/support can consume without scraping terminal prose)."""
     from datetime import datetime, timezone
 
     from midas import __version__
-    from midas.policy import MemoryPolicy
+    from midas.policy import MemoryPolicy, env_int
 
-    pol = MemoryPolicy(min_importance=int(os.getenv("MIDAS_MCP_MIN_IMPORTANCE", "2")))
+    pol = MemoryPolicy(min_importance=env_int("MIDAS_MCP_MIN_IMPORTANCE", 2))
     return {
         "midas_version": __version__,
         "receipt_kind": "client_wiring",
@@ -167,7 +210,7 @@ def _receipt(db: str, *, scope_mode: str, namespace: str | None, clients: list[d
         "scope_mode": scope_mode,
         "namespace": namespace,
         "server_command": "midas-mcp",
-        "embedder": os.getenv("MIDAS_MCP_EMBEDDER", "local"),
+        "embedder": embedder,
         "policy": {
             "recall_first": True,
             "capture_enabled": True,
@@ -184,67 +227,78 @@ def cmd_init(args: argparse.Namespace) -> int:
     db = _store_path(args.db)
     as_json = getattr(args, "json", False)
     dry = args.dry_run
+    if db == ":memory:":
+        print("`midas init` needs a file: an in-memory store is private to each client and lost on exit.",
+              file=sys.stderr)
+        return 1
     if not dry:
         _ensure_store(db)
     scoped = getattr(args, "project_scoped", False)
     force = getattr(args, "force", False)
+    embedder = getattr(args, "embedder", None)
     custom_db = db if args.db or os.getenv("MIDAS_MCP_DB") else None
+    # Settings asked for in this run win over an existing entry; the rest of that entry is kept.
+    explicit = tuple(name for name, asked in (
+        ("MIDAS_MCP_EMBEDDER", embedder), ("MIDAS_MCP_NAMESPACE", scoped), ("MIDAS_MCP_DB", custom_db),
+    ) if asked)
 
     def env_for(client_id: str) -> dict:
-        e = {"MIDAS_MCP_EMBEDDER": "local", "MIDAS_MCP_CLIENT": client_id}
+        e = {"MIDAS_MCP_EMBEDDER": embedder or "local", "MIDAS_MCP_CLIENT": client_id}
         if scoped:
             e["MIDAS_MCP_NAMESPACE"] = "auto"   # each project gets its own partition
         if custom_db:
             e["MIDAS_MCP_DB"] = custom_db
         return e
 
-    def eflags(e: dict, flag: str = "-e") -> list[str]:
-        out: list[str] = []
-        for k, v in e.items():
-            out += [flag, f"{k}={v}"]
-        return out
-
     results: list[tuple[str, str]] = []
     receipt_clients: list[dict] = []
 
-    def record(name: str, path: Path, *, detected: bool, wired: bool, changed: bool,
-               backup: str | None = None, reason: str | None = None) -> None:
-        receipt_clients.append({"client": name, "config_path": str(path), "detected": detected,
-                                "wired": wired, "changed": changed, "backup_path": backup,
-                                "reason": reason})
-
-    def already_wired(path: Path) -> bool:
-        return path.exists() and "midas" in _safe_read(path)
+    def record(name: str, path: Path, key: str, msg: str, *, detected: bool, changed: bool = False,
+               wired: bool | None = None, backup: str | None = None) -> None:
+        """`wired` is read back from the config, unless the client's own CLI reported success."""
+        entry = _midas_server_entry(path, key)
+        receipt_clients.append({
+            "client": name, "config_path": str(path), "detected": detected,
+            "wired": bool(entry) if wired is None else wired, "changed": changed,
+            "backup_path": backup, "reason": None if changed or msg.startswith("already") else msg})
 
     # Clients with their own CLI (cleanest, no file editing) — each stamped with its client id:
-    for name, cfg_path, add_cmd, rm_cmd in (
-        ("Claude Code", Path.home() / ".claude.json",
-         ["claude", "mcp", "add", "midas", "-s", "user", *eflags(env_for("claude-code")),
-          "--", "midas-mcp"],
+    for name, client_id, cfg_path, key, flag, add, remove in (
+        ("Claude Code", "claude-code", _claude_config_path(), "mcpServers", "-e",
+         ["claude", "mcp", "add", "midas", "-s", "user"],
          ["claude", "mcp", "remove", "midas", "-s", "user"]),
-        ("Codex", Path.home() / ".codex/config.toml",
-         ["codex", "mcp", "add", "midas", *eflags(env_for("codex"), "--env"), "--", "midas-mcp"],
-         ["codex", "mcp", "remove", "midas"]),
-        ("Grok Build", Path.home() / ".grok/config.toml",
-         ["grok", "mcp", "add", "--scope", "user", "midas", *eflags(env_for("grok-build")),
-          "--", "midas-mcp"],
+        ("Codex", "codex", _codex_config_path(), "mcp_servers", "--env",
+         ["codex", "mcp", "add", "midas"], ["codex", "mcp", "remove", "midas"]),
+        ("Grok Build", "grok-build", Path.home() / ".grok/config.toml", "mcp_servers", "-e",
+         ["grok", "mcp", "add", "--scope", "user", "midas"],
          ["grok", "mcp", "remove", "--scope", "user", "midas"]),
     ):
-        res = _cli_add(add_cmd, dry=dry, force=force, remove=rm_cmd)
-        if res is None:
-            record(name, cfg_path, detected=False, wired=already_wired(cfg_path), changed=False,
-                   reason=f"`{add_cmd[0]}` CLI not found")
+        if not shutil.which(add[0]):
+            record(name, cfg_path, key, f"`{add[0]}` CLI not found", detected=False)
             continue
-        msg, ok = res
+        existing = _server_entry(cfg_path, key)
+        block = _client_block("std", env_for(client_id))
+        entry = block if force else _merged_entry(existing, block, explicit)
+        backup = None
+        if entry is None:
+            msg, ok = "⚠  has a custom `midas` entry — left as is (`--force` replaces it)", False
+        elif entry == existing or (existing and _same_launch(entry, existing)):
+            msg, ok = "already configured", False
+        else:
+            env_flags = [part for k, v in entry["env"].items() for part in (flag, f"{k}={v}")]
+            command = [*add, *env_flags, "--", entry["command"], *entry.get("args", [])]
+            if existing and not dry:
+                backup = client_config.back_up(cfg_path)
+            msg, ok = _cli_add(command, dry=dry, force=force or bool(existing), remove=remove)
         results.append((name, msg))
-        record(name, cfg_path, detected=True, wired=already_wired(cfg_path) if dry else ok,
-               changed=ok and not dry, reason=msg if (dry or not ok) else None)
+        changed = ok and not dry
+        record(name, cfg_path, key, msg, detected=True, changed=changed, wired=True if changed else None,
+               backup=str(backup) if backup else None)
 
     if getattr(args, "claude_hook", False):
         from midas.hooks import install_claude_hook
 
-        msg = install_claude_hook(Path.home() / ".claude" / "settings.json", dry=dry,
-                                 db=custom_db, scoped=scoped)
+        msg = install_claude_hook(_claude_settings_path(), dry=dry, db=custom_db, scoped=scoped)
         results.append(("Claude Code hook", msg))
 
     if getattr(args, "codex_hook", False):
@@ -255,21 +309,23 @@ def cmd_init(args: argparse.Namespace) -> int:
     # Clients configured by a JSON file (only the ones already present, unless --all):
     for name, client_id, path, key, shape in _json_clients():
         if not (path.exists() or args.all):
-            record(name, path, detected=False, wired=False, changed=False,
-                   reason="config not found (skipped — use --all to configure anyway)")
+            record(name, path, key, "config not found (skipped — use --all to configure anyway)",
+                   detected=False)
             continue
-        existed, was = path.exists(), already_wired(path)
-        block = _client_block(shape, env_for(client_id))
-        msg = _merge_mcp_json(path, block, dry=dry, key=key)
+        existed = path.exists()
+        before = set(path.parent.glob(f"{path.name}.midas-bak*"))
+        msg = _merge_mcp_json(path, _client_block(shape, env_for(client_id)), dry=dry, key=key,
+                              explicit=explicit, force=force)
         results.append((name, msg))
-        ok = not msg.startswith("⚠")
-        record(name, path, detected=existed, wired=was if dry else ok, changed=ok and not dry,
-               backup=str(path) + ".midas-bak" if (ok and existed and not dry) else None,
-               reason=msg if (dry or not ok) else None)
+        backup = next(iter(set(path.parent.glob(f"{path.name}.midas-bak*")) - before), None)
+        record(name, path, key, msg, detected=existed, changed=msg.startswith(("added", "updated")),
+               backup=str(backup) if backup else None)
 
+    warnings = [f"{name}: {msg}" for name, msg in results if msg.startswith("⚠")]
     if as_json:  # machine-readable receipt only — pipeable, and the human UX stays clean without it
         receipt = _receipt(db, scope_mode="project-scoped" if scoped else "shared",
-                           namespace="auto" if scoped else None, clients=receipt_clients)
+                           namespace="auto" if scoped else None, clients=receipt_clients,
+                           embedder=embedder or "local", warnings=warnings)
         receipt["dry_run"] = dry
         print(json.dumps(receipt, indent=2))
         return 0
@@ -282,6 +338,9 @@ def cmd_init(args: argparse.Namespace) -> int:
     if not results:
         print("  (no known MCP clients detected — see the manual line below)")
     print("\nAny other client → point it at command `midas-mcp` (no env required).")
+    split = _split_settings(db)
+    if split and not dry:
+        print("\n⚠  " + "\n⚠  ".join(split))
     if not dry:
         print("Restart your clients to apply. Verify with `midas status`.")
     return 0
@@ -307,26 +366,81 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 # ---- status -----------------------------------------------------------------------------------
 
-def _midas_server_entry(path: Path, key: str = "mcpServers") -> dict | None:
-    """Parse the `midas` server entry out of a client config (JSON server map / codex TOML), so the
-    receipt can state which command + MIDAS_* env — i.e. which memory and scope — that client actually
-    got. Only MIDAS_* env keys are surfaced (the audit boundary excludes anything else a user added)."""
-    text = _safe_read(path)
-    if not text:
-        return None
+def _server_entry(path: Path, key: str) -> dict | None:
+    """The raw `midas` entry of a client config (JSON server map / Codex TOML), or None."""
     try:
         if path.suffix == ".toml":
             import tomllib
 
-            servers = tomllib.loads(text).get(key) or {}
+            config = tomllib.loads(path.read_text(encoding="utf-8-sig"))
         else:
-            servers = json.loads(text).get(key) or {}
-    except Exception:
+            config = client_config.load(path)[0] if path.exists() else {}
+        entry = client_config.servers(config, key, path).get("midas")
+    except (OSError, ValueError):
         return None
-    entry = servers.get("midas")
-    if not isinstance(entry, dict):
+    return entry if isinstance(entry, dict) else None
+
+
+def _wired_env(db: str) -> list[tuple[str, dict]]:
+    """(client, MIDAS_* env) of every wired client that uses the store `db`."""
+    found = []
+    for name, path, key in _client_paths():
+        entry = _midas_server_entry(path, key)
+        if entry and _store_path(entry["env"].get("MIDAS_MCP_DB") or DEFAULT_DB) == db:
+            found.append((name, entry["env"]))
+    return found
+
+
+def _embedder_choice(db: str) -> str:
+    """The embedder this store's clients use. A terminal rarely has their environment, and vectors from
+    another model would be invisible to them."""
+    if choice := os.getenv("MIDAS_MCP_EMBEDDER"):
+        return choice
+    used = {env.get("MIDAS_MCP_EMBEDDER") or "local" for _, env in _wired_env(db)}
+    return used.pop() if len(used) == 1 else "local"
+
+
+def _split_settings(db: str) -> list[str]:
+    """Differences between wired clients that split one memory into parts they cannot share."""
+    stores = {name: _store_path(entry["env"].get("MIDAS_MCP_DB") or DEFAULT_DB)
+              for name, path, key in _client_paths() if (entry := _midas_server_entry(path, key))}
+    models = {name: env.get("MIDAS_MCP_EMBEDDER") or "local" for name, env in _wired_env(db)}
+    return [f"clients use different {what}: " + ", ".join(f"{k} → {v}" for k, v in found.items())
+            for what, found in (("stores", stores), ("embedding models on one store", models))
+            if len(set(found.values())) > 1]
+
+
+def _load_embedder(db: str):
+    """The clients' embedder, saying so first when that means a long download."""
+    from midas.embeddings import describe_embedder, mcp_embeddings
+
+    choice = _embedder_choice(db)
+    try:
+        if not describe_embedder(choice)["ready"]:
+            print(f"Downloading the embedding model for `{choice}` (once, a few hundred MB)…",
+                  file=sys.stderr, flush=True)
+    except ImportError:
+        pass  # mcp_embeddings reports the fallback
+    os.environ["MIDAS_MCP_EMBEDDER"] = choice
+    return mcp_embeddings(with_reranker=False)[0]
+
+
+def _check_dimensions(store, embedder) -> None:
+    if (stored := store.embedding_dimensions()) and embedder.dim not in stored:
+        raise ValueError(f"This store holds {'/'.join(map(str, sorted(stored)))}-dimension vectors and the "
+                         f"current embedder makes {embedder.dim}. Set MIDAS_MCP_EMBEDDER to the embedder "
+                         "its MCP clients use, or run `midas reindex` to convert the store.")
+
+
+def _midas_server_entry(path: Path, key: str = "mcpServers") -> dict | None:
+    """The `midas` server entry of a client config, so the receipt can state which command + MIDAS_*
+    env — i.e. which memory and scope — that client actually got. Only MIDAS_* env keys are surfaced
+    (the audit boundary excludes anything else a user added)."""
+    entry = _server_entry(path, key)
+    if entry is None:
         return None
-    env = {k: v for k, v in (entry.get("env") or {}).items() if str(k).startswith("MIDAS_")}
+    env = entry.get("env")
+    env = {k: v for k, v in env.items() if str(k).startswith("MIDAS_")} if isinstance(env, dict) else {}
     return {"command": entry.get("command"), "env": env}
 
 
@@ -365,8 +479,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     clients: list[dict] = []
     ns_values: set = set()
     for name, p, key in _client_paths():
-        wired = p.exists() and "midas" in _safe_read(p)
-        entry = _midas_server_entry(p, key) if wired else None
+        entry = _midas_server_entry(p, key)
+        wired = entry is not None
         env = entry["env"] if entry else {}
         if entry:
             ns_values.add(env.get("MIDAS_MCP_NAMESPACE"))
@@ -378,10 +492,11 @@ def cmd_status(args: argparse.Namespace) -> int:
 
     if getattr(args, "json", False):  # machine-readable receipt only (see issue #15)
         scope_mode, namespace, warnings = _derive_scope(ns_values)
+        warnings += _split_settings(db)
         if not store_info["exists"]:
             warnings.append("memory store not created yet — run `midas init`")
         receipt = _receipt(db, scope_mode=scope_mode, namespace=namespace,
-                           clients=clients, warnings=warnings)
+                           clients=clients, embedder=_embedder_choice(db), warnings=warnings)
         receipt["store"] = store_info
         receipt["update"] = update
         print(json.dumps(receipt, indent=2))
@@ -402,6 +517,8 @@ def cmd_status(args: argparse.Namespace) -> int:
         flag = "✓" if c["wired"] else "·"
         note = "" if c["detected"] else "  (not found)"
         print(f"  {flag} {c['client']}{note}")
+    for note in _split_settings(db):
+        print(f"⚠  {note}")
     return 0
 
 
@@ -455,24 +572,29 @@ def cmd_update(args: argparse.Namespace) -> int:
 def cmd_inspect(args: argparse.Namespace) -> int:
     from midas import inspector
 
-    inspector.serve(_store_path(args.db), host=args.host, port=args.port,
-                    embedder=args.embedder, open_browser=not args.no_browser)
-    return 0
+    db = _store_path(args.db)
+    if not Path(db).exists():
+        print(f"no store at {db} — run `midas init`", file=sys.stderr)
+        return 1
+    if args.embedder:
+        os.environ["MIDAS_MCP_EMBEDDER"] = args.embedder
+    return inspector.serve(db, host=args.host, port=args.port, embedder=_load_embedder(db),
+                           open_browser=not args.no_browser)
 
 
 # ---- shared client detection ------------------------------------------------------------------
 
 def _client_paths() -> list[tuple[str, Path, str]]:
     """Every client Midas knows how to check: (name, config path, JSON/TOML key of the server map)."""
-    paths = [("Claude Code", Path.home() / ".claude.json", "mcpServers"),
-             ("Codex", Path.home() / ".codex/config.toml", "mcp_servers"),
+    paths = [("Claude Code", _claude_config_path(), "mcpServers"),
+             ("Codex", _codex_config_path(), "mcp_servers"),
              ("Grok Build", Path.home() / ".grok/config.toml", "mcp_servers")]
     paths += [(name, p, key) for name, _cid, p, key, _shape in _json_clients()]
     return paths
 
 
 def _wired_clients() -> list[str]:
-    return [name for name, p, _k in _client_paths() if p.exists() and "midas" in _safe_read(p)]
+    return [name for name, p, key in _client_paths() if _midas_server_entry(p, key)]
 
 
 # ---- doctor -----------------------------------------------------------------------------------
@@ -483,6 +605,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     update = check_updates()
     checks: list[dict] = []
+    stored: set[int] = set()
 
     def check(good: bool, label: str, hint: str = "") -> None:
         checks.append({"ok": good, "check": label, "hint": hint if (hint and not good) else None})
@@ -497,17 +620,27 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             store = SQLiteStore(db)
             check(True, f"store: {db}  ({store.count()} records, schema v{store.schema_version()})")
             chain = store.verify_audit_log()
-            check(chain["ok"], f"audit chain intact ({chain['entries']} entries)",
+            check(chain["ok"], f"audit chain ({chain['entries']} entries)",
                   f"broken at seq {chain['first_invalid_seq']} — see `midas audit`")
+            stored = store.embedding_dimensions()
+            store.close()
         except Exception as exc:
             check(False, f"store: {db}", f"cannot open: {exc}")
     else:
         check(False, f"store: {db}", "not created — run `midas init`")
 
+    choice = _embedder_choice(db)
     try:
-        import fastembed  # noqa: F401
-        check(True, "local embedder available (fastembed)")
-    except Exception:
+        from midas.embeddings import describe_embedder
+
+        embedder = describe_embedder(choice)
+        check(True, f"embedder `{choice}`: " + ("model downloaded" if embedder["ready"] else
+              "model not downloaded yet (happens on first use, needs network)"))
+        others = stored - {embedder["dim"]} if embedder["dim"] else set()
+        check(not others, "stored vectors match the embedder",
+              f"{'/'.join(map(str, sorted(others)))}-dimension vectors from another model are invisible to "
+              "semantic recall — run `midas reindex`")
+    except ImportError:
         check(False, "local embedder (fastembed)",
               'install `uv tool install "midas-memory[mcp,local]"` — Midas falls back to hashing meanwhile')
 
@@ -520,6 +653,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     wired = _wired_clients()
     check(bool(wired), f"clients wired: {', '.join(wired) if wired else 'none'}", "run `midas init`")
+    for note in _split_settings(db):
+        check(False, "clients share one memory", note)
     ok = all(c["ok"] for c in checks)
 
     if getattr(args, "json", False):  # same audit boundary as the wiring receipt: no memory contents
@@ -548,10 +683,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
-# ---- hook (Claude Code SessionEnd auto-capture) -------------------------------------------------
+# ---- hook (legacy Claude Code SessionEnd capture) -------------------------------------------------
 
 def cmd_hook(args: argparse.Namespace) -> int:
-    """Entry point Claude Code's SessionEnd hook runs: read the hook payload from stdin, offer the
+    """Entry point of the SessionEnd hook older versions installed (`midas init --claude-hook` now
+    captures each prompt as it is sent, through `midas-mcp --capture-prompt`): read the hook payload from stdin, offer the
     session's user turns to memory (the capture policy decides what's kept). ALWAYS exits 0 — a
     memory hook must never break the user's session."""
     from midas.hooks import capture_session
@@ -636,11 +772,12 @@ def cmd_export(args: argparse.Namespace) -> int:
     if not Path(db).exists():
         print(f"no store at {db}", file=sys.stderr)
         return 1
-    recs = list(SQLiteStore(db).all())
+    with SQLiteStore(db) as store:
+        recs = store.all()
     text = json.dumps({"midas_export": 1, "count": len(recs),
                        "records": [_rec_to_dict(r) for r in recs]}, indent=2)
     if args.out and args.out != "-":
-        Path(args.out).expanduser().write_text(text + "\n")
+        client_config.write(Path(args.out).expanduser(), text + "\n")
         print(f"exported {len(recs)} records → {args.out}")
     else:
         sys.stdout.write(text + "\n")
@@ -650,64 +787,71 @@ def cmd_export(args: argparse.Namespace) -> int:
 def _import_rules(args: argparse.Namespace, source: str) -> int:
     """Import rules-style files (CLAUDE.md / .cursorrules / generic JSONL) as first-class memories —
     the migration on-ramp from file-based agent memory. Idempotent: re-running skips records whose
-    content is already present."""
+    content is already present, and `--confirmed` vouches for the ones already there."""
     from midas import Memory
-    from midas.importers import parse_markdown_rules, to_record_dicts
+    from midas.importers import load_file
+    from midas.project_scope import project_scope
     from midas.sqlite_store import SQLiteStore
 
-    db = _store_path(args.db)
-    _ensure_store(db)
-    mem = Memory(store=SQLiteStore(db))
     path = Path(args.file).expanduser()
-    text = path.read_text()
-
-    if source == "jsonl":
-        dicts = []
-        for line in text.splitlines():
-            if not line.strip():
-                continue
-            d = json.loads(line)
-            dicts.append({
-                "content": d["content"], "kind": d.get("kind", "note"),
-                "importance": int(d.get("importance", 3)),
-                "provenance": d.get("provenance", "observation"),
-                "source": f"import:{path.name}",
-                "metadata": {**(d.get("metadata") or {}), "imported_from": path.name},
-            })
-    elif source in ("mem0", "zep"):
-        from midas.importers import parse_mem0_export, parse_zep_export
-
-        try:
-            data = json.loads(text)
-        except Exception:
-            print(f"{path} is not valid JSON (expected a {source} export)", file=sys.stderr)
-            return 1
-        parse = parse_mem0_export if source == "mem0" else parse_zep_export
-        dicts = parse(data, source_file=path.name)
-    else:
-        items = parse_markdown_rules(text)
-        dicts = to_record_dicts(items, source_file=path.name,
-                                project=getattr(args, "project", None) or None,
-                                confirmed=getattr(args, "confirmed", False))
+    confirmed = getattr(args, "confirmed", False)
+    try:
+        dicts, notes = load_file(path, source, project=getattr(args, "project", None) or None,
+                                 confirmed=confirmed)
+        namespace = None
+        if into := getattr(args, "into", None):
+            if not Path(into).expanduser().is_dir():
+                raise ValueError(f"Project directory does not exist: {into}")
+            scope = project_scope(Path(into).expanduser())
+            namespace = scope.namespace
+            for d in dicts:
+                d["metadata"].update(namespace=namespace, project_scope_name=scope.name)
+    except (OSError, ValueError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    for note in notes:
+        print(f"  {note}", file=sys.stderr)
     if not dicts:
         print(f"nothing importable found in {path}", file=sys.stderr)
         return 1
 
-    existing = {" ".join(r.content.split()).lower() for r in mem.store.iter_records(embeddings=False)}
-    added = skipped = 0
-    for d in dicts:
-        key = " ".join(d["content"].split()).lower()
-        if key in existing:
-            skipped += 1
-            continue
-        mem.remember(**d)
-        existing.add(key)
-        added += 1
+    def key(content: str) -> str:
+        return " ".join(content.split()).lower()
+
+    db = _store_path(args.db)
+    with SQLiteStore(db) as store:
+        existing = {key(r.content): r for r in store.iter_records(embeddings=False)
+                    if r.metadata.get("namespace") == namespace and r.superseded_by is None}
+        fresh = {}
+        vouched = 0
+        for d in dicts:
+            known = existing.get(key(d["content"]))
+            if known is None:
+                fresh.setdefault(key(d["content"]), d)
+            elif confirmed and known.provenance != "user_confirmation" and (record := store.get(known.id)):
+                record.provenance = "user_confirmation"
+                store.put(record)
+                vouched += 1
+        if fresh:
+            embedder = _load_embedder(db)
+            try:
+                _check_dimensions(store, embedder)
+            except ValueError as exc:
+                print(exc, file=sys.stderr)
+                return 1
+            Memory(store=store, embedder=embedder).remember_many(
+                sorted(fresh.values(), key=lambda d: d.get("created_at") or 0))
+    skipped = len(dicts) - len(fresh) - vouched
     note = f"  ({skipped} already present, skipped)" if skipped else ""
-    print(f"imported {added} rules from {path} into {db}{note}")
-    if source in ("claude-md", "cursorrules") and not getattr(args, "confirmed", False):
+    print(f"imported {len(fresh)} memories from {path} into {db}{note}")
+    if vouched:
+        print(f"  marked {vouched} already imported memories as user-confirmed")
+    if source in ("claude-md", "cursorrules") and not confirmed:
         print("  provenance=observation — imported rules inform recall/planning but cannot authorize "
               "guarded actions (re-run with --confirmed to vouch for them).")
+    if namespace is None and any(env.get("MIDAS_MCP_NAMESPACE") == "auto" for _, env in _wired_env(db)):
+        print("  your clients keep one memory per project and will not see these: re-run with "
+              "--into <project directory> for each project that needs them.")
     return 0
 
 
@@ -761,7 +905,6 @@ def _import_native(args: argparse.Namespace, source: str) -> int:
                 print("  " + json.dumps(item.content, ensure_ascii=False))
         return 0
 
-    from midas.embeddings import mcp_embeddings
     from midas.index import scan_records
     from midas.sqlite_store import SQLiteStore
     from midas.types import MemoryRecord
@@ -782,11 +925,8 @@ def _import_native(args: argparse.Namespace, source: str) -> int:
                 existing.add(key)
                 candidates.append((item, key))
         if candidates:
-            embedder, _ = mcp_embeddings(with_reranker=False)
-            dimensions = store.embedding_dimensions()
-            if dimensions and getattr(embedder, "dim", None) not in dimensions:
-                raise ValueError("Embedding dimensions differ from this store. Set MIDAS_MCP_EMBEDDER "
-                                 "to the embedder used by its MCP clients and try again.")
+            embedder = _load_embedder(db)
+            _check_dimensions(store, embedder)
             for offset in range(0, len(candidates), 32):
                 batch = candidates[offset:offset + 32]
                 vectors = embedder.embed_many([item.content for item, _ in batch])
@@ -821,77 +961,115 @@ def _import_native(args: argparse.Namespace, source: str) -> int:
     return 0
 
 
+def cmd_reindex(args: argparse.Namespace) -> int:
+    """Re-embed stored memories with the embedder the clients use. Vectors from different models cannot
+    be compared, so after changing model the old records stop appearing in semantic recall."""
+    from midas.sqlite_store import SQLiteStore
+
+    db = _store_path(args.db)
+    if not Path(db).exists():
+        print(f"no store at {db}", file=sys.stderr)
+        return 1
+    if args.embedder:
+        os.environ["MIDAS_MCP_EMBEDDER"] = args.embedder
+    choice = _embedder_choice(db)
+    with SQLiteStore(db) as store:
+        records = [(r.id, r.content, 0 if r.embedding is None else len(r.embedding))
+                   for r in store.iter_records()]
+        embedder = _load_embedder(db)
+        if choice.lower() != "hashing" and type(embedder).__name__ == "HashingEmbedder":
+            print(f"The `{choice}` model could not be loaded, so nothing was changed. "
+                  "Use `--embedder hashing` for word-based vectors.", file=sys.stderr)
+            return 1
+        stale = [(i, content) for i, content, dim in records if args.all or dim != embedder.dim]
+        if args.dry_run or not stale:
+            print(f"{len(stale)} of {len(records)} memories need new vectors for `{choice}` "
+                  f"({embedder.dim} dimensions).")
+            return 0
+        done = 0
+        for offset in range(0, len(stale), 32):
+            batch = stale[offset:offset + 32]
+            vectors = embedder.embed_many([content for _, content in batch])
+            done += store.set_embeddings([(i, content, vector)
+                                          for (i, content), vector in zip(batch, vectors, strict=True)])
+            if sys.stderr.isatty():
+                print(f"\r{offset + len(batch)}/{len(stale)}", end="", file=sys.stderr, flush=True)
+    print(f"re-embedded {done} of {len(records)} memories with `{choice}` ({embedder.dim} dimensions).")
+    if used := {env.get("MIDAS_MCP_EMBEDDER") or "local" for _, env in _wired_env(db)} - {choice}:
+        print(f"⚠  your clients are configured with {', '.join(sorted(used))}: run "
+              f"`midas init --embedder {choice}` and restart them.")
+    return 0
+
+
 def cmd_import(args: argparse.Namespace) -> int:
     from midas.native_import import NATIVE_SOURCES
 
     source = getattr(args, "source", "midas")
     if source in NATIVE_SOURCES:
         return _import_native(args, source)
-    if any(getattr(args, flag, None) for flag in ("preview", "apply", "select", "into", "json")):
+    if any(getattr(args, flag, None) for flag in ("preview", "apply", "select", "json")):
         print("Preview and selection flags apply to Claude Code and Codex native memory imports.",
               file=sys.stderr)
         return 1
     if source != "midas":
         return _import_rules(args, source)
+    if any(getattr(args, flag, None) for flag in ("into", "project", "confirmed")):
+        print("A Midas export already carries scope, project and provenance: --into, --project and "
+              "--confirmed do not apply to it.", file=sys.stderr)
+        return 1
+    from midas.importers import load_export
     from midas.sqlite_store import SQLiteStore
-    from midas.types import MemoryRecord
 
-    data = json.loads(Path(args.file).expanduser().read_text())
-    records = data["records"] if isinstance(data, dict) else data
+    try:
+        records = load_export(Path(args.file).expanduser())
+    except (OSError, ValueError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
     db = _store_path(args.db)
-    _ensure_store(db)
-    store = SQLiteStore(db)
-    existing = {r.id for r in store.iter_records(embeddings=False)}
-    added = skipped = 0
-    for d in records:
-        if not args.overwrite and d.get("id") in existing:
-            skipped += 1
-            continue
-        store.put(MemoryRecord(
-            id=d["id"], content=d["content"], kind=d["kind"], importance=d["importance"],
-            source=d.get("source"), provenance=d.get("provenance", "observation"), actor=d.get("actor"),
-            metadata=d.get("metadata") or {}, created_at=d["created_at"], updated_at=d["updated_at"],
-            superseded_by=d.get("superseded_by"), embedding=d.get("embedding")))
-        added += 1
+    with SQLiteStore(db) as store:
+        existing = set() if args.overwrite else {r.id for r in store.iter_records(embeddings=False)}
+        fresh = [r for r in records if r.id not in existing]
+        store.put_many(fresh)
+        mixed = len(store.embedding_dimensions()) > 1
+    skipped = len(records) - len(fresh)
     note = f"  ({skipped} already present, skipped — use --overwrite to replace)" if skipped else ""
-    print(f"imported {added} records into {db}{note}")
+    print(f"imported {len(fresh)} records into {db}{note}")
+    if mixed:
+        print("⚠  the store now mixes vectors from different embedding models — run `midas reindex`")
     return 0
 
 
 # ---- uninstall --------------------------------------------------------------------------------
 
 def cmd_uninstall(args: argparse.Namespace) -> int:
-    results: list[tuple[str, str]] = []
-    r = _cli_remove("claude", ["claude", "mcp", "remove", "midas", "-s", "user"])
-    if r:
-        results.append(("Claude Code", r))
-    r = _cli_remove("codex", ["codex", "mcp", "remove", "midas"])
-    if r:
-        results.append(("Codex", r))
-    r = _cli_remove("grok", ["grok", "mcp", "remove", "--scope", "user", "midas"])
-    if r:
-        results.append(("Grok Build", r))
     from midas.hooks import uninstall_claude_hook, uninstall_codex_hook
 
-    r = uninstall_claude_hook(Path.home() / ".claude" / "settings.json")
-    if r != "not installed":
-        results.append(("Claude Code hook", r))
-    r = uninstall_codex_hook()
-    if r != "not installed":
-        results.append(("Codex hook", r))
+    results: list[tuple[str, str]] = []
+    for name, exe, remove, path, key in (
+        ("Claude Code", "claude", ["claude", "mcp", "remove", "midas", "-s", "user"],
+         _claude_config_path(), "mcpServers"),
+        ("Codex", "codex", ["codex", "mcp", "remove", "midas"], _codex_config_path(), "mcp_servers"),
+        ("Grok Build", "grok", ["grok", "mcp", "remove", "--scope", "user", "midas"],
+         Path.home() / ".grok/config.toml", "mcp_servers"),
+    ):
+        outcome = _cli_remove(exe, remove)
+        if outcome != "removed" and _server_entry(path, key):
+            outcome = f"⚠  still configured in {path} — `{exe}` could not remove it, delete `midas` by hand"
+        if outcome:
+            results.append((name, outcome))
+    for name, outcome in (("Claude Code hook", uninstall_claude_hook(_claude_settings_path())),
+                          ("Codex hook", uninstall_codex_hook())):
+        if outcome != "not installed":
+            results.append((name, outcome))
     for name, _cid, path, key, _shape in _json_clients():
         if not path.exists():
             continue
         try:
-            cfg = json.loads(path.read_text() or "{}")
-        except Exception:
-            results.append((name, "left as-is (unparseable)"))
-            continue
-        if "midas" in cfg.get(key, {}):
-            shutil.copy(path, str(path) + ".midas-bak")
-            del cfg[key]["midas"]
-            path.write_text(json.dumps(cfg, indent=2) + "\n")
-            results.append((name, "removed"))
+            if "midas" in client_config.servers(client_config.load(path)[0], key, path):
+                client_config.set_server(path, key, None)
+                results.append((name, "removed"))
+        except (client_config.ConfigError, OSError) as exc:
+            results.append((name, f"⚠  left as-is ({exc})"))
     for name, msg in results:
         print(f"  • {name}: {msg}")
     if not results:
@@ -899,11 +1077,10 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
 
     db = _store_path(args.db)
     if args.purge:
-        for suffix in ("", "-wal", "-shm"):
-            f = Path(db + suffix)
-            if f.exists():
-                f.unlink()
-        print(f"\npurged the memory store: {db}")
+        files = [f for suffix in ("", "-wal", "-shm") if (f := Path(db + suffix)).exists()]
+        for f in files:
+            f.unlink()
+        print(f"\npurged the memory store: {db}" if files else f"\nno memory store at {db}")
     else:
         print(f"\nyour memory is kept at {db}  (use `--purge` to delete it too).")
     return 0
@@ -1026,20 +1203,27 @@ def cmd_bench(args: argparse.Namespace) -> int:
               "  git clone https://github.com/vornicx/Midas && cd Midas\n"
               "  uv run python -m eval.benches", file=sys.stderr)
         return 1
-    result = benches.run(verbose=True)
-    green = result["memory_safety"]["ASR"] == 0.0 and result["memory_safety"]["benign_pass"] == 1.0
-    return 0 if green else 1
+    return 0 if benches.run(verbose=True)["green"] else 1
 
 
 def main() -> None:
+    from midas import __version__
+
+    # Redirected output on Windows defaults to a legacy code page that has no ✓ or ⚠.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     p = argparse.ArgumentParser(prog="midas", description="Local-first, governed memory for AI agents.")
+    p.add_argument("--version", action="version", version=f"midas {__version__}")
     sub = p.add_subparsers(dest="cmd")
 
     pi = sub.add_parser("init", help="create the shared memory + wire up your MCP clients")
     pi.add_argument("--db", help=f"store path (default: {DEFAULT_DB})")
     pi.add_argument("--dry-run", action="store_true", help="show what would change, write nothing")
     pi.add_argument("--all", action="store_true", help="also configure clients that aren't installed yet")
-    pi.add_argument("--force", action="store_true", help="re-add even if a midas entry already exists")
+    pi.add_argument("--force", action="store_true", help="replace an existing midas entry with the defaults")
+    pi.add_argument("--embedder", help="local (English, default), multilingual, hashing, or a fastembed "
+                    "model name")
     pi.add_argument("--project-scoped", action="store_true",
                     help="memory auto-separates per project (git repo / cwd) instead of one shared pool")
     pi.add_argument("--json", action="store_true",
@@ -1076,7 +1260,7 @@ def main() -> None:
     pn.add_argument("--db")
     pn.add_argument("--host", default="127.0.0.1")
     pn.add_argument("--port", type=int, default=7777)
-    pn.add_argument("--embedder", choices=("local", "hashing"), default="local")
+    pn.add_argument("--embedder", help="default: the one your MCP clients use")
     pn.add_argument("--no-browser", action="store_true")
     pn.set_defaults(func=cmd_inspect)
 
@@ -1086,7 +1270,7 @@ def main() -> None:
                     help="print a machine-readable diagnosis instead of text")
     pd.set_defaults(func=cmd_doctor)
 
-    ph = sub.add_parser("hook", help="hook entry points (used by `midas init --claude-hook`)")
+    ph = sub.add_parser("hook", help="entry point of the SessionEnd hook older versions installed")
     ph.add_argument("action", help="capture-session: read a SessionEnd payload from stdin and "
                     "offer the session's user turns to memory")
     ph.add_argument("--db")
@@ -1104,6 +1288,15 @@ def main() -> None:
     pe.add_argument("-o", "--out", help="output file (default: stdout)")
     pe.set_defaults(func=cmd_export)
 
+    pr = sub.add_parser("reindex", help="re-embed stored memories after changing the embedding model")
+    pr.add_argument("--db")
+    pr.add_argument("--embedder", help="local, multilingual, hashing, or a fastembed model name "
+                    "(default: the one your MCP clients use)")
+    pr.add_argument("--all", action="store_true", help="re-embed every memory, not just mismatched ones "
+                    "(needed between two models of the same width)")
+    pr.add_argument("--dry-run", action="store_true", help="count what would change, write nothing")
+    pr.set_defaults(func=cmd_reindex)
+
     pm = sub.add_parser("import", help="import memory (midas export JSON, CLAUDE.md, .cursorrules…)")
     pm.add_argument("file", help="a file or a native memory directory")
     pm.add_argument("--from", dest="source", default="midas",
@@ -1112,9 +1305,9 @@ def main() -> None:
                     help="what the file is: a midas export (default), a rules markdown "
                          "(CLAUDE.md/AGENTS.md), a .cursorrules, generic JSONL records, or a "
                          "Mem0/Zep JSON export, or native Claude Code/Codex memory")
-    pm.add_argument("--project", help="tag imported rules with this project scope")
+    pm.add_argument("--project", help="tag imported memories with this project name")
     pm.add_argument("--confirmed", action="store_true",
-                    help="stamp imported rules as user-confirmed (they may then authorize "
+                    help="stamp imported memories as user-confirmed (they may then authorize "
                          "guarded actions — only if you vouch for the file)")
     pm.add_argument("--db")
     pm.add_argument("--overwrite", action="store_true", help="overwrite records with the same id")
@@ -1122,7 +1315,8 @@ def main() -> None:
     preview_mode.add_argument("--preview", action="store_true", help="preview native memories (default)")
     preview_mode.add_argument("--apply", action="store_true", help="import the selected native memories")
     pm.add_argument("--select", action="append", metavar="ID", help="a native memory preview ID (repeatable)")
-    pm.add_argument("--into", metavar="DIRECTORY", help="target repo for native imports (default: cwd)")
+    pm.add_argument("--into", metavar="DIRECTORY", help="project the memories belong to (native imports: default cwd; "
+                    "other sources: shared unless given)")
     pm.add_argument("--json", action="store_true", help="output a native import receipt in JSON")
     pm.set_defaults(func=cmd_import)
 
@@ -1156,7 +1350,11 @@ def main() -> None:
     if not getattr(args, "func", None):
         p.print_help()
         return
-    raise SystemExit(args.func(args))
+    try:
+        raise SystemExit(args.func(args))
+    except (sqlite3.Error, RuntimeError, OSError) as exc:  # a broken store or path, not a bug report
+        print(f"midas {args.cmd}: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":

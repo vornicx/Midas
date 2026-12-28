@@ -44,14 +44,14 @@
     "db_path": {
       "type": "string",
       "title": "Memory database file",
-      "description": "Path to the local SQLite file Midas persists memories in (created if missing). Leave the default to keep memory across restarts.",
+      "description": "Path to the local SQLite file Midas persists memories in (created if missing). The default is the store every other Midas client uses, so they share one memory.",
       "required": false,
-      "default": "${HOME}/.midas/memory.db"
+      "default": "${HOME}/.midas/memory.sqlite3"
     },
     "embedder": {
       "type": "string",
       "title": "Embedding backend",
-      "description": "'local' = offline semantic embeddings (BGE ONNX; one-time model download on first run). 'hashing' = pure-stdlib, zero download, lexical.",
+      "description": "'local' = offline semantic embeddings, English (BGE ONNX; one-time model download on first run). 'multilingual' = the same for ~50 languages. 'hashing' = pure-stdlib, zero download, lexical.",
       "required": false,
       "default": "local"
     },
@@ -76,9 +76,20 @@
   "tools": [
     { "name": "remember", "description": "Store a memory (fact, decision, preference, or conversation turn) for later recall." },
     { "name": "capture", "description": "Offer a turn to memory; Midas decides (no LLM) whether it is durable enough to keep." },
+    { "name": "remember_code", "description": "Capture a CODE memory tagged by category + project, for the coding-agent views." },
     { "name": "recall", "description": "Retrieve relevant memories with source-traceable score/provenance evidence." },
     { "name": "inspect_memory", "description": "Inspect one stored memory by id without search, mutation, or embedding exposure." },
     { "name": "build_context", "description": "Assemble a budgeted, prompt-ready context block from memory for a query." },
+    { "name": "memory_state", "description": "The CURRENT durable state of a project/scope: the live (non-superseded) decisions, constraints, facts, and preferences, newest first." },
+    { "name": "memory_diff", "description": "What CHANGED in memory in the last `hours`: beliefs newly added, and beliefs revised (old -> new)." },
+    { "name": "resume", "description": "START OF SESSION: everything needed to pick up where the last session left off, in ONE call — pinned standing directives, live forbidden rules, what changed in the last `hours` (default: a week), the current durable state, open commitments, and unresolved memory conflicts." },
+    { "name": "memory_conflicts", "description": "Live beliefs that CONTRADICT each other with neither superseding the other — the multi-agent failure mode where two clients wrote opposite facts into the shared memory and both stayed live." },
+    { "name": "open_loops", "description": "Unresolved commitments — work someone said WOULD be done and never closed — oldest (most overdue) first." },
+    { "name": "remember_commitment", "description": "Record a commitment (an OPEN LOOP): work you or the user said WILL be done — a promised fix, a follow-up, a migration to finish." },
+    { "name": "close_loop", "description": "Close an open commitment: records the resolution and supersedes the open loop with it, so `open_loops` stops returning it while the promise -> resolution history stays auditable." },
+    { "name": "project_state", "description": "The current code-state of a project for a coding agent, grouped by code_kind (architecture_decision, bug_fixed, convention, forbidden_action, dependency_choice, ...)." },
+    { "name": "check_forbidden_action", "description": "Before a code action, check it against the project's live `forbidden_action` rules." },
+    { "name": "audit_use", "description": "The compliance audit artifact for a memory-justified use: the guard decision + the full provenance and belief-revision history of every supporting memory + an attributability score (fraction of evidence with both a source and an actor)." },
     { "name": "memory_policy", "description": "Return the exact MCP-injected memory policy text and guard parameters." },
     { "name": "check_memory_use", "description": "Decide whether recalled memory may justify a planning, answer, external, or destructive use." },
     { "name": "forget", "description": "Delete a single memory by id (supersession chains are relinked, not orphaned)." },
