@@ -95,3 +95,20 @@ def test_ram_saving_returned_hits_carry_embeddings(tmp_path):
     assert all(h[1].embedding is not None for h in hits)
     assert s._records["r0"].embedding is None
 
+
+
+@pytest.mark.parametrize("on_disk", [False, True])
+def test_memory_with_revision_on_turbovec(tmp_path, on_disk):
+    """The first search has nothing in scope, and retiring a memory puts an indexed id again."""
+    from midas import HashingEmbedder, Memory
+    from midas.vector_source import SQLiteVectorSource
+
+    source = SQLiteVectorSource(tmp_path / "v.db") if on_disk else None
+    mem = Memory(store=TurboVecStore(dim=256, vector_source=source), embedder=HashingEmbedder(), supersede=True)
+    old = mem.remember("The primary database is PostgreSQL", kind="fact")
+    mem.remember("The office is in Madrid", kind="fact")
+    new = mem.remember("The primary database is now MySQL", kind="fact")
+    assert mem.store.get(old.id).superseded_by == new.id
+    assert [h.record.id for h in mem.recall("primary database")] == [new.id]
+    mem.forget(old.id)
+    assert [h.record.id for h in mem.recall("primary database")] == [new.id]

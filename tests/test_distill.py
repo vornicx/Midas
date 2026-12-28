@@ -73,3 +73,12 @@ def test_default_and_agent_tiers_never_touch_a_distiller():
     mem.remember("Deploy target is staging.", kind="constraint")  # raw / agent-distilled fact
     mem.capture("My API key rotates on 2027-01-01.", kind="fact")
     assert len(mem.store.all()) == 2
+
+
+def test_parsing_facts_keeps_their_values() -> None:
+    from midas.distill import _parse_facts
+
+    out = "Facts:\n1. The launch is on March 14\n- Budget is 2000.\n2) 3.5 GB is the limit\n2024 was the first year"
+    assert _parse_facts(out) == [
+        "The launch is on March 14", "Budget is 2000.", "3.5 GB is the limit", "2024 was the first year"
+    ]

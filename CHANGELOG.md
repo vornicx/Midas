@@ -24,6 +24,11 @@ breaking changes only land in a major. Format loosely follows
   storing anything. Markdown bullets that wrap stay one rule; Mem0 and Zep dates are kept.
 - Inspector: rejects requests from other sites and spoofed hosts, escapes attribute values, filters and
   pages on the server, and answers bad input with 400.
+- LangGraph `MidasStore`: items survive a restart (keys were kept only in memory, so `get` found nothing and
+  `put` duplicated), searches reach namespaces that rank low, and filter operators, nested `index` paths,
+  `index=False` and namespace patterns work.
+- `TurboVecStore` failed on the first memory when belief revision was on, and when a memory was put again.
+- Distilled facts keep a number at the end ("… on March 14").
 - MCP tools reject unknown kinds and out-of-range values with a clear message.
 - The desktop bundle uses the shared store and lists all 23 tools.
 - `eval.runner`, `eval.multiday` and `eval.retention` without `--local` used the bge model when it was

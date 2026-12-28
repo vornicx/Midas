@@ -92,7 +92,7 @@ class TurboVecStore:
         from .turbovec_index import TurboVecIndex
 
         ids = [
-            i for i in self._pending
+            i for i in dict.fromkeys(self._pending)  # one put may follow another before a search
             if self._records.get(i) is not None and self._records[i].embedding is not None
         ]
         self._pending = []

@@ -46,10 +46,13 @@ class TurboVecIndex:
         import numpy as np
 
         ids = list(ids)
+        known = [s for s in dict.fromkeys(ids) if s in self._to_uint]
         uids = np.array([self._uint_for(s) for s in ids], dtype=np.uint64)
         vecs = np.ascontiguousarray(vectors, dtype=np.float32)
         if vecs.ndim != 2 or vecs.shape[1] != self.dim or vecs.shape[0] != len(ids):
             raise ValueError(f"expected ({len(ids)}, {self.dim}) vectors, got {vecs.shape}")
+        for sid in known:  # the index refuses an id it already has; a re-put replaces its vector
+            self._idx.remove(self._to_uint[sid])
         self._idx.add_with_ids(vecs, uids)
         self._needs_prepare = True
 
@@ -77,6 +80,8 @@ class TurboVecIndex:
             allow = np.array(
                 [self._to_uint[s] for s in allowlist if s in self._to_uint], dtype=np.uint64
             )
+            if not allow.size:  # nothing in scope; the kernel raises on an empty allowlist
+                return [], []
             scores, uids = self._idx.search(q, k, allowlist=allow)
         else:
             scores, uids = self._idx.search(q, k)
