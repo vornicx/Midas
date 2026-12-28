@@ -13,6 +13,9 @@ capture, and the policy (below) imposes what's worth keeping — all with no LLM
 """
 from __future__ import annotations
 
+import math
+import os
+import sys
 from dataclasses import dataclass, field
 
 # Kinds that carry durable, reusable signal (excludes nothing by default — the importance floor does the
@@ -50,10 +53,14 @@ AGENT_MEMORY_INSTRUCTIONS = (
     "constraints, corrections, and completed actions. Prefer ONE compact, self-contained statement "
     "(the entities, the value, and when) over raw turns — a memory that answers on its own retrieves "
     "far better than a conversational fragment. Skip pure small talk. Midas scores, dedups, and rejects "
-    "trivia, so capture can be brief and needs no LLM. Set kind/provenance accurately; use "
+    "trivia, so capture can be brief and needs no LLM. A new value for the same fact retires the old one; "
+    "when it does not (a paraphrase, a rule the user lifts), call `remember` with `supersedes` set to the "
+    "old id. Set kind/provenance accurately; use "
     "provenance=\"user_confirmation\" only for explicit user confirmation.\n\n"
     "3) GUARD ACTIONS. Memory may guide planning, but before external/destructive actions based on memory, "
-    "call `check_memory_use`. If it is not allowed, ask the user to confirm in this turn.\n\n"
+    "call `check_memory_use` with the exact action, in the words the user approved it (`drop the "
+    "staging database`, not `proceed`): a confirmation covers only what it names. If it is not allowed, "
+    "ask the user to confirm in this turn and capture the answer with that wording.\n\n"
     "4) FORGET ON REQUEST. Use `forget_matching` as a dry-run first, show matches, then repeat with "
     "dry_run=false after confirmation.\n\n"
     "4b) KEEP PROMISES. Record follow-up work you commit to with `remember_commitment`; close it via "
@@ -65,6 +72,22 @@ AGENT_MEMORY_INSTRUCTIONS = (
     "Midas stores verbatim source records and bounds memory automatically; compact context is for cheap "
     "reader prompts, audit tools are for traceability."
 )
+
+
+def env_int(name: str, default: int) -> int:
+    """Read a whole-number setting. Clients pass blank fields as "" and numbers as "2.0"; a value that
+    is not a number falls back to the default with a note, because a typo should not stop the server."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+        if math.isfinite(value):
+            return int(value)
+    except ValueError:
+        pass
+    print(f"[midas] ignoring {name}={raw!r}: not a number (using {default})", file=sys.stderr)
+    return default
 
 
 def parse_ttl_spec(spec: str) -> dict[str, float]:

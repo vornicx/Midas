@@ -19,6 +19,8 @@ import threading
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+from .policy import env_int
+
 _WORD = re.compile(r"\w+", re.UNICODE)
 
 
@@ -403,7 +405,7 @@ def mcp_embeddings(*, with_reranker: bool = True) -> tuple[Embedder, LocalRerank
     name = choice.lower()
     if name == "hashing":
         return HashingEmbedder(), None
-    threads = max(1, int(os.getenv("MIDAS_MCP_MODEL_THREADS", "2")))
+    threads = max(1, env_int("MIDAS_MCP_MODEL_THREADS", 2))
     try:
         if name == "multilingual":
             choice = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
@@ -430,5 +432,8 @@ def l2_normalize(vec: list[float]) -> list[float]:
 
 
 def cosine(a: list[float], b: list[float]) -> float:
-    """Cosine similarity. Inputs assumed L2-normalized; result clamped to [-1, 1]."""
+    """Cosine similarity. Inputs assumed L2-normalized; result clamped to [-1, 1]. Vectors of different
+    widths come from different models and are not comparable, so they score 0."""
+    if len(a) != len(b):
+        return 0.0
     return max(-1.0, min(1.0, sum(x * y for x, y in zip(a, b))))

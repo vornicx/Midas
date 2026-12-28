@@ -14,54 +14,27 @@ Three primitives that similarity search cannot express, all deterministic and LL
                           current state, what changed since last time, open loops, and unresolved
                           conflicts — token-budgeted and prompt-ready.
 
-Conflict detection composes the same gates belief revision uses (embedding similarity + topical anchor
-+ entity overlap) with a contradiction signal: the local NLI model when available, else a same-slot/
+Conflict detection composes the same gates belief revision uses (embedding similarity + the same-slot
+test in `textmatch`) with a contradiction signal: the local NLI model when available, else a same-slot/
 different-value heuristic (numbers disagree, or one side negates the other). Approximate by design —
 it returns *candidates to resolve*, ranked, never auto-deletes anything.
 """
 from __future__ import annotations
 
 import heapq
-import re
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from .index import scan_records
 from .store import InMemoryStore
-from .memory import _content_words, _fmt_date, _proper_entities, approx_tokens, format_record
+from .memory import _ADDITIVE_CODE_KINDS, _fmt_date, approx_tokens, format_record
 from .state import DURABLE_KINDS, MemoryDiff, _scope_match, memory_diff, memory_state
+from .textmatch import disagreement, restates, words
 from .types import MemoryRecord
 
 if TYPE_CHECKING:
     from .memory import Memory
-
-_NUM_RE = re.compile(r"\d+(?:[.,:]\d+)*")
-_NEG_RE = re.compile(
-    r"\b(?:not|no longer|never|don'?t|doesn'?t|isn'?t|aren'?t|won'?t|can'?t|cannot|"
-    r"shouldn'?t|stop(?:ped)?|forbidden|banned|disallowed|deprecated)\b",
-    re.IGNORECASE,
-)
-# Sentence-initial capitalised function/cue words that _proper_entities picks up as noise ("The
-# launch…", "Update: …"). Harmless for supersession (a negative guard), fatal here — they make every
-# pair look like it names different things — so the conflict detector strips them.
-_ENTITY_NOISE = frozenset(
-    "the a an this that these those we i you it they he she update updated now note reminder new "
-    "also actually however meanwhile today yesterday tomorrow from after before once finally".split()
-)
-
-
-def _entities(text: str) -> set[str]:
-    return _proper_entities(text) - _ENTITY_NOISE
-
-
-def _numbers(text: str) -> set[str]:
-    return set(_NUM_RE.findall(text))
-
-
-def _norm(text: str) -> str:
-    return " ".join(text.split()).lower()
-
 
 @dataclass(frozen=True)
 class Conflict:
@@ -79,38 +52,16 @@ class Conflict:
 def _contradiction(mem: "Memory", a: MemoryRecord, b: MemoryRecord, similarity: float,
                    nli: Any, nli_threshold: float) -> tuple[str, float] | None:
     """The contradiction signal for a same-topic candidate pair, or None if they merely relate."""
-    if _norm(a.content) == _norm(b.content):
-        return None  # restatements agree — that's consolidation work, not a conflict
-    # Topical anchor (the supersession gate): the pair must share salient words at all.
-    shared = _content_words(a.content) & _content_words(b.content)
-    if len(shared) < 2:
-        return None
     if nli is not None:
+        # Topical anchor: the pair must share salient words at all.
+        if len(set(words(a.content)) & set(words(b.content))) < 2 or restates(a.content, b.content):
+            return None
         # Contradiction is not symmetric in NLI models; take the stronger direction.
         score = max(nli.contradiction(a.content, b.content), nli.contradiction(b.content, a.content))
         return ("nli", score) if score >= nli_threshold else None
-    # Heuristic fallback — "same slot, different value", three ways to disagree. `da`/`db` are the
-    # named things each side mentions that the other does not (shared entities cancel out).
-    na, nb = _numbers(a.content), _numbers(b.content)
-    ea, eb = _entities(a.content), _entities(b.content)
-    da, db = ea - eb, eb - ea
-    # 1) the frame (content words minus the named value) matches but ONE named entity differs per
-    #    side: "the primary database is PostgreSQL" vs "... is MySQL". Restricted to agreeing numbers
-    #    — several differing names AND differing numbers means two facts about two subjects
-    #    (Apollo launches May 3 / Artemis launches June 9), not one slot with two values.
-    frame_a, frame_b = _content_words(a.content) - ea - na, _content_words(b.content) - eb - nb
-    if len(da) == 1 and len(db) == 1 and na == nb and len(frame_a & frame_b) >= 2:
-        return ("value", similarity)
-    # For the remaining signals, each side naming its own thing means different facts, not a conflict.
-    if da and db:
-        return None
-    # 2) same topic, different numbers: "launch is Sept 14" vs "launch is Sept 20".
-    if na and nb and na != nb:
-        return ("numeric", similarity)
-    # 3) exactly one side negates: "we support X" vs "we no longer support X".
-    if bool(_NEG_RE.search(a.content)) != bool(_NEG_RE.search(b.content)):
-        return ("negation", similarity)
-    return None
+    # Heuristic fallback — "same slot, different value", judged by the same gate belief revision uses.
+    signal = disagreement(a.content, b.content)
+    return (signal, similarity) if signal else None
 
 
 def memory_conflicts(
@@ -134,6 +85,7 @@ def memory_conflicts(
     candidates = (
         r for r in scan_records(mem.store, embedded_only=True)
         if r.superseded_by is None and (kinds is None or r.kind in kinds) and _scope_match(r, scope)
+        and r.metadata.get("code_kind") not in _ADDITIVE_CODE_KINDS  # rules accumulate, they don't compete
     )
     newest = heapq.nlargest(pool, candidates, key=lambda r: r.updated_at)
     cohort = InMemoryStore()
@@ -148,7 +100,9 @@ def memory_conflicts(
     for record in cohort.all():
         near = cohort.search(
             record.embedding, limit=neighbors,
-            predicate=lambda r: r.id != record.id,
+            # Two projects may disagree; namespaces are the caller's `scope` to narrow.
+            predicate=lambda r: r.id != record.id and all(
+                r.metadata.get(key) == record.metadata.get(key) for key in ("project", "code_kind")),
         )
         for score, other in near:
             if score < min_similarity:
@@ -216,6 +170,8 @@ def close_loop(mem: "Memory", loop_id: str, resolution: str, *, actor: str | Non
     target = mem.store.get(loop_id)
     if target is None or target.kind != "commitment":
         raise ValueError(f"no open commitment with id '{loop_id}'")
+    if target.superseded_by is not None or target.metadata.get("closes"):
+        raise ValueError(f"commitment '{loop_id}' is already closed")
     closing = mem.remember(
         f"Done: {resolution}", kind="commitment", importance=2, provenance="action", actor=actor,
         metadata={k: v for k, v in target.metadata.items() if k in ("project", "namespace")}
@@ -268,8 +224,10 @@ def resume(
         nonlocal used, truncated
         if not rows:
             return
-        block = [header] + rows
-        for line in block:
+        if used + approx_tokens(header) + approx_tokens(rows[0]) > token_budget:
+            truncated = True  # a header with nothing under it only misleads the reader
+            return
+        for line in [header, *rows]:
             cost = approx_tokens(line)
             if used + cost > token_budget:
                 truncated = True

@@ -384,11 +384,15 @@ class SQLiteStore(InMemoryStore):
     def _scored_records(self, embedding, predicate, allowed_ids, namespace):
         allowed = set(allowed_ids) if allowed_ids is not None else None
         fields = _COLUMNS if predicate is not None else "id"
-        sql = f"SELECT {fields}, embedding FROM memories WHERE embedding IS NOT NULL"
-        params = []
+        # Vectors of another width came from a different model and cannot be compared with this query.
+        sql = (f"SELECT {fields}, embedding FROM memories "
+               "WHERE embedding IS NOT NULL AND length(embedding) = ?")
+        params: list = [4 * len(embedding)]
         if namespace is not None:
             sql += f" AND {_NAMESPACE_SQL} = ?"
             params.append(namespace)
+        if not len(embedding):
+            return
         if allowed is not None and len(allowed) <= _SQL_VARIABLE_LIMIT:
             sql += " AND id IN (" + ",".join("?" for _ in allowed) + ")"
             params.extend(allowed)
@@ -410,19 +414,16 @@ class SQLiteStore(InMemoryStore):
                             candidates.append((record, row[-1]))
                 if not candidates:
                     continue
-                dimension = len(query)
-                if np is not None and dimension and all(len(blob) == 4 * dimension for _, blob in candidates):
+                if np is not None:
                     matrix = np.frombuffer(b"".join(blob for _, blob in candidates), dtype="<f4")
-                    matrix = matrix.reshape(-1, dimension)
+                    matrix = matrix.reshape(-1, len(query))
                     scores = np.clip(np.einsum("ij,j->i", matrix, query), -1.0, 1.0)
                     yield from ((float(score), target) for score, (target, _) in zip(scores, candidates))
                 else:
-                    # Older databases can contain mixed dimensions from different embedders.
                     for target, blob in candidates:
                         yield cosine(embedding, struct.unpack(f"<{len(blob) // 4}f", blob)), target
         finally:
             cursor.close()
-
 
     def delete(self, record_id: str) -> bool:
         with self._lock:

@@ -101,11 +101,11 @@ def test_forget_decayed_keeps_supersession_chain_intact() -> None:
         dim = 2
 
         def embed(self, text: str) -> list[float]:
-            return {"old launch": [1.0, 0.0], "new launch": [1.0, 0.0], "unrelated topic": [0.0, 1.0]}[text]
+            return {"the launch is in September": [1.0, 0.0], "the launch is now in October": [1.0, 0.0], "unrelated topic": [0.0, 1.0]}[text]
 
     m = Memory(embedder=FixedEmbedder(), supersede=True, now=lambda: NOW)
-    old = m.remember("old launch", kind="fact", importance=1, created_at=NOW - 90 * DAY)
-    new = m.remember("new launch", kind="fact", importance=1, created_at=NOW - 89 * DAY)
+    old = m.remember("the launch is in September", kind="fact", importance=1, created_at=NOW - 90 * DAY)
+    new = m.remember("the launch is now in October", kind="fact", importance=1, created_at=NOW - 89 * DAY)
     assert old.superseded_by == new.id  # the chain formed
     unrelated = m.remember("unrelated topic", kind="fact", importance=1, created_at=NOW - 90 * DAY)
 
@@ -114,7 +114,7 @@ def test_forget_decayed_keeps_supersession_chain_intact() -> None:
     assert old.id not in forgotten and new.id not in forgotten  # whole chain kept
     assert unrelated.id in forgotten  # a non-chain low-value fact still goes
     # The chain still resolves: a query phrased like the OLD value reaches the CURRENT head.
-    hits = m.recall("old launch", limit=5)
+    hits = m.recall("the launch is in September", limit=5)
     assert hits and hits[0].record.id == new.id
 
 

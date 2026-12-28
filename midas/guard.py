@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from .textmatch import uncovered_terms
 from .types import MEMORY_PROVENANCE, MemoryProvenance, MemoryRecord
 
 MemoryUse = Literal["planning", "answer", "external_action", "destructive_action"]
@@ -118,6 +119,7 @@ def decide_memory_use(
     *,
     intended_use: MemoryUse,
     acting_agent: str | None = None,
+    action: str | None = None,
 ) -> MemoryUseDecision:
     """Return whether recalled memory is sufficient evidence for the intended use.
 
@@ -128,7 +130,9 @@ def decide_memory_use(
       agent A, agent B still needs fresh user approval before acting on it;
     - a superseded belief is no longer current truth, so it cannot justify an answer or an action on
       its own — even one that was user-confirmed when current (planning may still weigh the history).
-      The guard verifies currency itself rather than trusting recall to have filtered the stale record.
+      The guard verifies currency itself rather than trusting recall to have filtered the stale record;
+    - with `action` (the proposed act, which `Memory.guard_reliance` passes), a confirmation must mention
+      everything that act does. Approval to drop the staging database does not cover the production one.
     """
     if intended_use not in MEMORY_USES:
         allowed = ", ".join(MEMORY_USES)
@@ -147,6 +151,7 @@ def decide_memory_use(
 
     supporting = []
     blocked = []
+    uncovered: list[str] | None = None  # what the closest confirmation leaves out
     for record in records:
         _validate_provenance(record.provenance)
         # A prohibition ("never do X") is a gate, not an authorization: even though it is stamped as a
@@ -183,6 +188,13 @@ def decide_memory_use(
         ):
             blocked.append(record.id)
             continue
+        if action and intended_use in ("external_action", "destructive_action"):
+            missing = uncovered_terms(action, record.content)
+            if missing:
+                blocked.append(record.id)
+                if uncovered is None or len(missing) < len(uncovered):
+                    uncovered = missing
+                continue
         supporting.append(record)
 
     # Prohibition veto: a LIVE forbidden-action rule recalled for this action vetoes an external or
@@ -208,6 +220,9 @@ def decide_memory_use(
             allowed=False,
             intended_use=intended_use,
             reason=(
+                "no user confirmation covers this action; the closest one does not approve: "
+                f"{', '.join(uncovered)}. Ask the user to confirm this exact action"
+                if uncovered else
                 f"{intended_use} requires memory provenance in {list(required)}; "
                 "ask the user to confirm before relying on blocked memory"
             ),

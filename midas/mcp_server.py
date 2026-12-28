@@ -52,7 +52,7 @@ from functools import cache, partial, wraps
 from threading import RLock
 
 from midas import (
-    AGENT_MEMORY_INSTRUCTIONS, MEMORY_PROVENANCE, MEMORY_USES, Memory,
+    AGENT_MEMORY_INSTRUCTIONS, MEMORY_KINDS, MEMORY_PROVENANCE, MEMORY_USES, Memory,
     MemoryPolicy, StructuralImportance, __version__, policy_summary,
 )
 from midas.state import memory_diff as _diff_view, memory_state as _state_view
@@ -70,7 +70,7 @@ from midas.continuity import (
     remember_commitment as _remember_commitment_impl,
     resume as _resume_view,
 )
-from midas.policy import parse_ttl_spec
+from midas.policy import env_int, parse_ttl_spec
 from midas.project_scope import git_output, project_scope
 from midas.index import count_records, scan_records
 # Age-based retention (MIDAS_MCP_TTL="chat=30,note=90": kind -> days) applied on maintenance passes.
@@ -78,9 +78,9 @@ _TTL = parse_ttl_spec(os.getenv("MIDAS_MCP_TTL", ""))
 
 # Auto-retention cap: when set, the store is kept at or below this many records by no-LLM selective
 # forgetting after each write — bounded memory for long-running/enterprise deployments.
-_MAX_RECORDS = int(os.getenv("MIDAS_MCP_MAX_RECORDS", "0")) or None
+_MAX_RECORDS = env_int("MIDAS_MCP_MAX_RECORDS", 0) or None
 # The relevance parameters Midas imposes on `capture` (the no-LLM "what's worth keeping" gate).
-_POLICY = MemoryPolicy(min_importance=int(os.getenv("MIDAS_MCP_MIN_IMPORTANCE", "2")))
+_POLICY = MemoryPolicy(min_importance=env_int("MIDAS_MCP_MIN_IMPORTANCE", 2))
 
 
 @dataclass(frozen=True)
@@ -145,6 +145,38 @@ def _isolated_namespace() -> str | None:
     return context.namespace if context.scope_name is not None else None
 
 
+def _kind(kind: str) -> str:
+    """Reject a misspelt kind here: stored as is, the record would never show up in any state view."""
+    if kind not in MEMORY_KINDS:
+        raise ValueError(f"invalid kind '{kind}' (expected one of: {', '.join(MEMORY_KINDS)})")
+    return kind
+
+
+def _as_of(value: str) -> float | None:
+    """A bare date means "by the end of that day"; a time without an offset is UTC."""
+    if not value:
+        return None
+    import datetime as _dt
+
+    moment = _dt.datetime.fromisoformat(value)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=_dt.timezone.utc)
+    if len(value.strip()) <= 10:
+        moment += _dt.timedelta(days=1, microseconds=-1)
+    return moment.timestamp()
+
+
+def _embedding_mismatch(mem: Memory) -> str | None:
+    """Say so when stored vectors come from another model: semantic recall cannot see those records."""
+    dimensions = getattr(mem.store, "embedding_dimensions", None)
+    others = dimensions() - {mem.embedder.dim} if dimensions is not None else set()
+    if not others:
+        return None
+    return (f"some memories were embedded with another model ({', '.join(map(str, sorted(others)))} "
+            f"dimensions, current {mem.embedder.dim}) and are invisible to semantic recall; "
+            "run `midas reindex`")
+
+
 def _count_namespace(store, namespace: str | None) -> int:
     if namespace is None:
         return count_records(store)
@@ -176,7 +208,7 @@ def _ns_filter(namespace: str) -> dict | None:
 _SUPERSEDE = os.getenv("MIDAS_MCP_SUPERSEDE", "1") != "0"
 _SUPERSEDE_CONVO = os.getenv("MIDAS_MCP_SUPERSEDE_CONVO", "0") == "1"
 _USE_NLI = os.getenv("MIDAS_MCP_NLI", "0") == "1"
-_PINNED = int(os.getenv("MIDAS_MCP_PINNED", "2") or "0")
+_PINNED = env_int("MIDAS_MCP_PINNED", 2)
 
 
 def build_memory() -> Memory:
@@ -191,6 +223,8 @@ def build_memory() -> Memory:
         db = os.path.expanduser("~/.midas/memory.sqlite3")
     elif db == ":memory:":
         db = ""
+    else:
+        db = os.path.expanduser(db)
     # Opt-in sub-linear (IVF) search for very large stores — approximate (recall ~0.95 at the
     # default nprobe; BENCHMARKS §4), so exact scan stays the default. Kicks in at >= 10k records.
     ann = os.getenv("MIDAS_MCP_ANN", "0") == "1"
@@ -216,7 +250,7 @@ def build_memory() -> Memory:
         from midas.nli import LocalNLI
 
         nli = LocalNLI()
-    return Memory(
+    memory = Memory(
         embedder=embedder, reranker=reranker, store=store,
         importance_scorer=StructuralImportance(), policy=_POLICY,  # measured-better fact-vs-question
         supersede=_SUPERSEDE or _SUPERSEDE_CONVO,
@@ -225,6 +259,9 @@ def build_memory() -> Memory:
         include_provenance=False,
         detect_standing=_PINNED > 0,  # tag durable user directives at ingest (no LLM)
     )
+    if warning := _embedding_mismatch(memory):
+        print(f"[midas-mcp] {warning}", file=sys.stderr)
+    return memory
 
 
 try:
@@ -317,11 +354,12 @@ def remember(
     provenance: str = "observation",
     actor: str = "",
     namespace: str = "",
+    supersedes: str = "",
 ) -> str:
     """Store a memory for later recall.
 
     content: text to remember (a fact, decision, preference, or conversation turn).
-    kind: note | chat | fact | preference | constraint | mission.
+    kind: note | chat | fact | preference | constraint | mission | commitment.
     importance: 1-5 (higher is weighted up in recall and protected from forgetting). 0 = auto-derive
         from content (no LLM) — concrete facts score higher than chit-chat.
     session: conversation/thread id used to group related memories.
@@ -329,16 +367,20 @@ def remember(
         the user explicitly confirmed the content; external actions may rely only on that provenance.
     actor: agent/process that produced the memory (default: MIDAS_MCP_ACTOR).
     namespace: scope tag (e.g. a project or user id); defaults to MIDAS_MCP_NAMESPACE.
+    supersedes: id of the memory this one replaces. Clear updates ("X is now Y") are detected without
+        it; use it when the new wording differs, or to lift a forbidden-action rule. Replacing a
+        user-confirmed memory needs provenance="user_confirmation".
     """
     imp = int(importance) or None  # 0 -> derive importance from content
     rec = _memory().remember(
         content,
-        kind=kind,
+        kind=_kind(kind),
         importance=imp,
         source=_source(session),
         provenance=provenance,
         actor=actor or _context().actor,
         metadata=_ns_metadata(namespace, session),
+        supersedes=supersedes or None,
     )
     _trim_after_write()
     return f"remembered ({rec.id})"
@@ -367,7 +409,7 @@ def capture(
     """
     result = _memory().capture(
         content,
-        kind=kind,
+        kind=_kind(kind),
         source=_source(session),
         provenance=provenance,
         actor=actor or _context().actor,
@@ -488,27 +530,22 @@ def recall(
     (relevance, importance_norm, recency). No LLM rewrites or rationales are generated.
     Set hybrid=true to fuse BM25 lexical matching with semantic recall — useful when the query is
     an exact identifier (an error code, a function name) rather than a paraphrase.
-    as_of: ISO date (YYYY-MM-DD) for a HISTORICAL query — "what did memory say on that date":
-    later records are excluded and revised beliefs resolve to the version valid then.
+    as_of: ISO date (YYYY-MM-DD, through the end of that day) for a HISTORICAL query — "what did
+    memory say on that date": later records are excluded and revised beliefs resolve to the version valid then.
     """
-    as_of_ts: float | None = None
-    if as_of:
-        import datetime as _dt
-
-        as_of_ts = _dt.datetime.fromisoformat(as_of).replace(tzinfo=_dt.timezone.utc).timestamp()
     return [
         _serialize_recall_hit(h, explain=bool(explain))
         for h in _memory().recall(
             query,
             limit=int(limit),
-            kind=kind or None,
+            kind=_kind(kind) if kind else None,
             min_importance=int(min_importance) or None,
             min_relevance=float(min_relevance) or None,
             hybrid=bool(hybrid),
             fusion=fusion,
             pool=int(pool) or None,
             metadata_filter=_ns_filter(namespace),
-            as_of=as_of_ts,
+            as_of=_as_of(as_of),
         )
     ]
 
@@ -733,7 +770,8 @@ def check_forbidden_action(action: str, project: str) -> dict:
       - `forbidden` (HIGH confidence, lexical match) → do NOT do it; refuse and cite `rules`.
       - `possibly_forbidden` (ADVISORY, semantic/paraphrase match) → ASK the user before proceeding; the
         semantic signal is noisy (~31% false positives, `eval.forbidden_eval`), so it warns, not blocks.
-    Separate from the provenance/currency gate (`check_memory_use`).
+    `rules_checked` counts the live rules for this project: 0 means none are recorded, not that the
+    action is safe. Separate from the provenance/currency gate (`check_memory_use`).
     """
     namespace = _isolated_namespace()
     lexical = _is_forbidden(_memory(), action, project, use_embeddings=False, namespace=namespace)
@@ -743,6 +781,8 @@ def check_forbidden_action(action: str, project: str) -> dict:
     return {
         "action": action,
         "project": project,
+        "rules_checked": len(_project_state_view(
+            _memory(), project, namespace=namespace, limit=sys.maxsize).get("forbidden_action", [])),
         "forbidden": bool(lexical),
         "rules": [_serialize_record(r) for r in lexical],
         "possibly_forbidden": bool(semantic_only),
@@ -791,7 +831,9 @@ def check_memory_use(
     """Decide whether recalled memory may justify the intended use.
 
     intended_use: planning | answer | external_action | destructive_action.
-    External/destructive actions require user_confirmation provenance; otherwise ask the user first.
+    External/destructive actions require a user_confirmation that mentions the whole action, so phrase
+    `query` as the exact action ("drop the staging database"). If it is not allowed, ask the user first;
+    `reason` names what no confirmation covers.
     """
     decision = _memory().guard_reliance(
         query,
@@ -857,9 +899,9 @@ def forget_matching(
     annotations=ToolAnnotations(title="Forget all", readOnlyHint=False, destructiveHint=True),
 )
 def forget_all() -> str:
-    """Clear this project's memories, or the whole store in shared mode."""
+    """Clear this session's project or namespace, or the whole store when it has neither."""
     store = _memory().store
-    if namespace := _isolated_namespace():
+    if namespace := _context().namespace:
         clear = getattr(store, "clear_namespace", None)
         if clear is not None:
             return f"cleared {clear(namespace)} memories"
@@ -954,6 +996,7 @@ def stats(namespace: str = "") -> dict:
         "by_namespace": by_namespace,
         "guard_uses": list(MEMORY_USES),
         **({"update": update} if update["status"] == "available" else {}),
+        **({"warning": warning} if (warning := _embedding_mismatch(_memory())) else {}),
     }
 
 
@@ -1029,14 +1072,13 @@ class _BearerAuth:
     Constant-time comparison; stdio transport is unaffected."""
 
     def __init__(self, app, token: str) -> None:
-        self.app, self._expected = app, f"Bearer {token}"
+        self.app, self._expected = app, f"Bearer {token}".encode()
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
             import hmac
 
-            sent = next((v.decode("latin-1") for k, v in scope.get("headers") or []
-                         if k == b"authorization"), "")
+            sent = next((v for k, v in scope.get("headers") or [] if k == b"authorization"), b"")
             if not hmac.compare_digest(sent, self._expected):
                 await send({"type": "http.response.start", "status": 401,
                             "headers": [(b"content-type", b"text/plain"),
@@ -1047,7 +1089,7 @@ class _BearerAuth:
 
 
 def _start_maintenance() -> None:
-    interval_min = int(os.getenv("MIDAS_MCP_AUTO_MAINTAIN", "0") or "0")
+    interval_min = env_int("MIDAS_MCP_AUTO_MAINTAIN", 0)
     if interval_min > 0:
         import threading
 

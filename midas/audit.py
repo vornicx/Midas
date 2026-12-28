@@ -76,24 +76,24 @@ def belief_history(mem: "Memory", record_id: str, *, embeddings: bool = True) ->
     by_id = {r.id: r for r in scan_records(mem.store) if r.metadata.get("namespace") == namespace}
     if record_id not in by_id:
         return []
-    # superseded_by points at the NEWER record; map newer_id -> the record it replaced (older).
-    replaced_by_new = {r.superseded_by: r.id for r in by_id.values() if r.superseded_by}
+    # superseded_by points at the NEWER record, and one update can replace several older ones.
+    replaced: dict[str, list[str]] = {}
+    for r in by_id.values():
+        if r.superseded_by:
+            replaced.setdefault(r.superseded_by, []).append(r.id)
 
-    # Walk back to the oldest ancestor.
-    oldest, seen = record_id, {record_id}
-    while oldest in replaced_by_new and replaced_by_new[oldest] not in seen:
-        oldest = replaced_by_new[oldest]
-        seen.add(oldest)
+    head, seen = record_id, {record_id}
+    while (newer := by_id[head].superseded_by) in by_id and newer not in seen:
+        head = newer
+        seen.add(head)
 
-    # Walk forward via superseded_by to the current head, collecting the chain.
-    chain: list[MemoryRecord] = []
-    cur: str | None = oldest
-    walked: set[str] = set()
-    while cur and cur in by_id and cur not in walked:
-        walked.add(cur)
-        rec = by_id[cur]
-        chain.append(rec)
-        cur = rec.superseded_by
+    versions, pending = {head}, [head]
+    while pending:
+        for older in replaced.get(pending.pop(), ()):
+            if older not in versions:
+                versions.add(older)
+                pending.append(older)
+    chain = sorted((by_id[i] for i in versions if i != head), key=lambda r: r.created_at) + [by_id[head]]
     return [mem.store.get(r.id) or r for r in chain] if embeddings else chain
 
 

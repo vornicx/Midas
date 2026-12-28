@@ -80,10 +80,25 @@ def _start_worker(db: str, endpoint: Path) -> subprocess.Popen:
     # Detach from the MCP client and its pipes so other sessions survive that client's exit.
     detach = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} \
         if os.name == "nt" else {"start_new_session": True}
-    return subprocess.Popen(
-        [sys.executable, "-P", "-m", "midas_mcp", str(endpoint)], cwd=endpoint.parent, env=env,
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **detach,
-    )
+    # Keep the last run's diagnostics: a detached worker has no terminal to complain to.
+    with _worker_log(endpoint).open("wb") as log:
+        return subprocess.Popen(
+            [sys.executable, "-P", "-m", "midas_mcp", str(endpoint)], cwd=endpoint.parent, env=env,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log, **detach,
+        )
+
+
+def _worker_log(endpoint: Path) -> Path:
+    return endpoint.with_suffix(".log")
+
+
+def _last_error(endpoint: Path) -> str:
+    """The worker's final line, normally the exception that stopped it."""
+    try:
+        lines = _worker_log(endpoint).read_text(encoding="utf-8", errors="replace").strip().splitlines()
+    except OSError:
+        return ""
+    return f" {lines[-1].strip()} (full log: {_worker_log(endpoint)})" if lines else ""
 
 
 def connect(db: str | None = None, *, capture: bool = False) -> socket.socket:
@@ -119,6 +134,8 @@ def connect(db: str | None = None, *, capture: bool = False) -> socket.socket:
             if sock is not None and not ready:
                 sock.close()
 
+        if worker is not None and worker.poll():
+            break  # It exited with an error; starting it again would only repeat it until the deadline.
         if not capture and (worker is None or worker.poll() is not None):
             # Only the current worker publishes an endpoint. The startup lock prevents a wave of
             # simultaneous clients from spawning Python interpreters while that endpoint appears.
@@ -133,7 +150,7 @@ def connect(db: str | None = None, *, capture: bool = False) -> socket.socket:
                                and not endpoint.exists()):
                             time.sleep(0.05)
         time.sleep(0.05)
-    raise RuntimeError("Midas could not start its local worker.")
+    raise RuntimeError("Midas could not start its local worker." + _last_error(endpoint))
 
 
 def _relay(sock: socket.socket) -> None:

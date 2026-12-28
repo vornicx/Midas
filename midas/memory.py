@@ -8,10 +8,11 @@ lower answer quality via distraction). `build_context()` optionally expands each
 its same-thread neighbours (`window`) and packs the highest-value memories into a budgeted,
 prompt-ready block (critical context first, so it sits at the top of a prompt, not buried).
 
-Supersession (belief revision) uses a dual approach:
-1. Semantic similarity: high cosine similarity indicates related content
-2. Update pattern detection: textual cues like "actually", "instead", "now", "has taken over"
-   indicate a state change, triggering supersession even with lower semantic similarity.
+Supersession (belief revision) takes two steps:
+1. Semantic similarity finds related memories (a change cue such as "now" or "has taken over"
+   lowers the bar, since real updates are often paraphrased).
+2. `textmatch.revises` then requires that the new memory gives a new value for the same thing.
+   Similarity alone would let one fact retire another that is merely about a related subject.
 """
 from __future__ import annotations
 
@@ -28,15 +29,15 @@ from .importance import ContentImportance
 from .index import scan_records
 from .policy import DEFAULT_POLICY, MemoryPolicy
 from .store import InMemoryStore
+from .textmatch import restates, revises
 from .types import MEMORY_PROVENANCE, MemoryKind, MemoryProvenance, MemoryRecord, RecallHit
 
 RECENCY_HALF_LIFE_DAYS = 30.0
 DEFAULT_RECALL_LIMIT = 6
 # Acting in the world needs STRONG evidence, not just a retrieved one: a memory must be at least this
-# relevant to authorize an external/destructive action via the Guard, so a weakly-matched confirmation
-# for a *different* action can't lend its approval (the retrieval-mismatch attack). Planning/answers keep
-# the normal recall. Measured (hashing): a same-topic confirmation lands ≥0.32, cross-action noise ≈0.14,
-# so this sits between them; a real semantic embedder separates the two far more cleanly.
+# relevant to authorize an external/destructive action via the Guard. This is only a prefilter: it
+# separates topics on the hashing embedder, but bge scores unrelated sentences at 0.4-0.6. What stops an
+# approval for a *different* action is `textmatch.uncovered_terms`, applied by `decide_memory_use`.
 GUARD_ACTION_MIN_RELEVANCE = 0.25
 
 
@@ -100,6 +101,15 @@ _UPDATE_PATTERNS = [
     r"\bnot anymore\b",
     r"\bnever\b",
     r"\bwas\b.*\bbut now\b",
+    # Spanish
+    r"\bahora\b",
+    r"\bya no\b",
+    r"\ben realidad\b",
+    r"\bactualmente\b",
+    r"\bnuev[oa]s?\b",
+    r"\bactualiza(?:do|da|ci[oó]n)\b",
+    r"\b(?:ha|han|hemos) (?:cambiado|movido|mudado|pasado|migrado|sustituido|reemplazado|aplazado|retrasado)\b",
+    r"\ben (?:vez|lugar) de\b",
 ]
 
 
@@ -127,28 +137,16 @@ _CONVO_UPDATE_PATTERNS = [
     r"\brenamed\b",
     r"\breplac(?:ed|ing)\b",
     r"\bnow\s+(?:i'?m|it'?s|we'?re|my|the|use|using|prefer|live|living|work|working|have)\b",
+    # Spanish
+    r"\bya no\b",
+    r"\ben realidad\b",
+    r"\bahora (?:uso|usamos|prefiero|vivo|trabajo|tengo|es|mi)\b",
+    r"\b(?:he|hemos|ha|han) (?:cambiado|mudado|pasado|migrado)\b",
+    r"\bme he (?:cambiado|mudado|pasado)\b",
 ]
 _CONVO_UPDATE_RE = re.compile("|".join(_CONVO_UPDATE_PATTERNS), re.IGNORECASE)
 
 
-# Generic stopwords for the domain-agnostic content-word overlap that gates supersession. We keep
-# NO synonym map on purpose: paraphrase detection ("go live" ~ "launch") is the embedder's job via
-# cosine similarity, and a hand-tuned map only overfits one dataset (it previously hardcoded this
-# benchmark's character names and month words). Content-word overlap is just a cheap topical anchor.
-_SUPERSEDE_STOPWORDS = {
-    'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for',
-    'of', 'with', 'by', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
-    'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could',
-    'should', 'may', 'might', 'must', 'can', 'we', 'our', 'us', 'it', 'its',
-    'this', 'that', 'these', 'those', 'i', 'you', 'he', 'she', 'they', 'them',
-}
-_SUPERSEDE_ENTITY_STOPWORDS = {
-    "project", "user", "client", "team", "ticket", "issue", "task", "feature", "release", "launch",
-    "date", "database", "service", "server", "environment",
-    "january", "february", "march", "april", "may", "june", "july", "august", "september",
-    "october", "november", "december",
-}
-_PROPER_ENTITY_RE = re.compile(r"\b[A-Z][A-Za-z0-9_-]{2,}\b")
 _PROVENANCE_RANK = {
     "planning": 0,
     "observation": 1,
@@ -157,27 +155,18 @@ _PROVENANCE_RANK = {
 }
 
 
-def _content_words(text: str) -> set[str]:
-    """Salient (non-stopword, >3-char, alphanumeric) lowercased words — a domain-agnostic topical
-    fingerprint used only to gate medium-similarity supersession. No synonym expansion by design."""
-    return {
-        w.lower()
-        for w in text.split()
-        if len(w) > 3 and w.lower() not in _SUPERSEDE_STOPWORDS and w.isalnum()
-    }
+# Code memories that accumulate instead of replacing each other: every rule and every incident stands on
+# its own. A rule is retired explicitly (`supersedes=`, `forget`), never because a similar one arrived.
+_ADDITIVE_CODE_KINDS = frozenset(
+    {"forbidden_action", "bug_fixed", "recurring_failure", "command_worked", "command_failed"}
+)
 
 
-def _proper_entities(text: str) -> set[str]:
-    """Very cheap named-entity guard for supersession.
-
-    If two otherwise-similar memories are about different named things (Apollo vs Artemis), they are
-    near-duplicates, not updates. We only use this as a negative guard; embeddings still do the recall.
-    """
-    return {
-        w.lower()
-        for w in _PROPER_ENTITY_RE.findall(text)
-        if w.lower() not in _SUPERSEDE_ENTITY_STOPWORDS
-    }
+def _same_scope(a: MemoryRecord | dict[str, Any], b: MemoryRecord) -> bool:
+    """Same namespace, project and code category: the only records that may revise, absorb or stand in
+    for one another. Project A's rule says nothing about project B."""
+    left = a.metadata if isinstance(a, MemoryRecord) else a
+    return all(left.get(key) == b.metadata.get(key) for key in ("namespace", "project", "code_kind"))
 
 
 @runtime_checkable
@@ -297,14 +286,35 @@ class Memory:
         actor: str | None = None,
         metadata: dict[str, Any] | None = None,
         created_at: float | None = None,
+        supersedes: str | None = None,
     ) -> MemoryRecord:
+        """Store one memory. `supersedes` names the record it replaces, for the revisions the automatic
+        rules leave alone: a paraphrased update, or a forbidden-action rule the user lifts. A
+        user-confirmed memory can only be replaced with `provenance="user_confirmation"`."""
         content = (content or "").strip()
         if not content:
             raise ValueError("Memory.remember: `content` is required")
-        return self._remember_embedded(
+        replaced = None
+        if supersedes:
+            replaced = self.store.get(supersedes)
+            if replaced is None:
+                raise ValueError(f"no memory with id '{supersedes}' to supersede")
+            if replaced.superseded_by is not None:
+                raise ValueError(f"memory '{supersedes}' was already replaced by '{replaced.superseded_by}'")
+            if replaced.metadata.get("namespace") != (metadata or {}).get("namespace"):
+                raise ValueError(f"memory '{supersedes}' belongs to another namespace")
+            if replaced.provenance == "user_confirmation" and provenance != "user_confirmation":
+                raise ValueError(
+                    f"memory '{supersedes}' was confirmed by the user; only a user confirmation can replace it"
+                )
+        record = self._remember_embedded(
             content, self.embedder.embed(content), kind=kind, importance=importance, source=source,
             provenance=provenance, actor=actor, metadata=metadata, created_at=created_at,
+            revise=replaced is None,
         )
+        if replaced is not None:
+            self._retire(replaced, record)
+        return record
 
     def _remember_embedded(
         self,
@@ -318,6 +328,7 @@ class Memory:
         actor: str | None,
         metadata: dict[str, Any] | None,
         created_at: float | None,
+        revise: bool = True,
     ) -> MemoryRecord:
         if self._detect_standing:
             from .importance import is_standing_instruction
@@ -350,7 +361,7 @@ class Memory:
             embedding=embedding,
         )
         self.store.put(record)
-        if self._supersede:
+        if self._supersede and revise:
             self._maybe_supersede(record)
         return record
 
@@ -429,9 +440,11 @@ class Memory:
         if embedding is None:
             embedding = self.embedder.embed(content)
         if policy.dedup_threshold and policy.dedup_threshold > 0:
-            near = self._search_in_namespace(embedding, limit=1, namespace=namespace)
-            if near and near[0][0] >= policy.dedup_threshold:
-                existing = near[0][1]
+            existing = self._restated_by(
+                content, embedding, provenance=provenance, metadata=metadata or {},
+                threshold=policy.dedup_threshold,
+            )
+            if existing is not None:
                 upgraded = self._upgrade_provenance(
                     existing,
                     provenance=provenance,
@@ -512,6 +525,25 @@ class Memory:
                 ]
             )
         return records
+
+    def _restated_by(
+        self, content: str, embedding: list[float], *, provenance: MemoryProvenance,
+        metadata: dict[str, Any], threshold: float,
+    ) -> MemoryRecord | None:
+        """The live memory that already says `content`, if any. Similarity only nominates: "port 5432"
+        and "port 5433" embed almost identically, and an outdated belief is no reason to refuse a value
+        that has become true again."""
+        for score, existing in self._search_in_namespace(
+                embedding, limit=10, namespace=metadata.get("namespace")):
+            if score < threshold:
+                break
+            if existing.superseded_by is not None or not _same_scope(metadata, existing):
+                continue
+            # Raising a record's trust to "user confirmed" needs the same statement, not a similar one.
+            upgrades = _PROVENANCE_RANK[_normalize_provenance(provenance)] > _PROVENANCE_RANK[existing.provenance]
+            if restates(content, existing.content, exact=upgrades):
+                return existing
+        return None
 
     def _upgrade_provenance(
         self,
@@ -924,34 +956,51 @@ class Memory:
         """Recall evidence for `query` and decide whether it can justify `intended_use`.
 
         This is the Guard boundary: memory that is fine for planning may still be insufficient for an
-        external action unless it came from explicit user confirmation.
+        external action unless it came from explicit user confirmation *of that action*. For those uses
+        `query` is the proposed action: a confirmation counts only if it mentions everything the action
+        does, and every live forbidden-action rule in scope is checked, not just the ones recalled.
         """
+        from .coding import is_forbidden
         from .guard import decide_memory_use
 
-        # High-stakes uses require strongly-relevant evidence, so a weak (cross-action) match can't lend
-        # authorization. Caller-supplied min_relevance still wins.
-        if intended_use in ("external_action", "destructive_action"):
+        high_stakes = intended_use in ("external_action", "destructive_action")
+        if high_stakes:
             recall_kwargs.setdefault("min_relevance", GUARD_ACTION_MIN_RELEVANCE)
-        hits = self.recall(query, limit=limit, **recall_kwargs)
+        records = [h.record for h in self.recall(query, limit=limit, **recall_kwargs)]
+        if high_stakes:
+            scope = recall_kwargs.get("metadata_filter") or {}
+            rules = is_forbidden(self, query, scope.get("project"), namespace=scope.get("namespace"))
+            applicable = {rule.id for rule in rules}
+            # On a semantic embedder every rule is "recalled" in a small store, related or not. The
+            # hashing embedder only recalls a rule that shares words with the action.
+            lexical_recall = getattr(self.embedder, "min_relevance", 0.0) > 0
+            records = [
+                r for r in records
+                if r.id not in applicable
+                and (lexical_recall or r.metadata.get("code_kind") != "forbidden_action")
+            ] + rules
         return decide_memory_use(
-            [h.record for h in hits],
+            records,
             intended_use=intended_use,
             acting_agent=acting_agent,
+            action=query if high_stakes else None,
         )
 
     def _maybe_supersede(self, new_record: MemoryRecord) -> None:
-        """LLM-free belief revision: when a new memory expresses the same belief as an existing one
-        (high embedding similarity, same kind), mark the old head superseded so recall returns only
-        the current value.
+        """LLM-free belief revision: when a new memory gives a new value for something an existing one
+        describes, mark the old one superseded so recall returns only the current value.
 
-        Paraphrased updates ("we'll go live in October" replacing "launch is September 14") are
-        caught by the *embedder*, not a keyword map: an explicit change cue (_UPDATE_RE: "now",
-        "actually", "instead", "taken over"...) lowers the similarity bar, and a domain-agnostic
-        content-word overlap gates the medium band so a merely-related belief is not revised away.
-        Restricted to durable kinds (never chatter), single best head only (with an ambiguity
-        guard). Approximate by design and measured against the multi-day detector; see the doc.
-        """
+        Embedding similarity finds the candidates; `textmatch.revises` decides. Similarity alone cannot:
+        two independent facts about related things score as high as a real update, and retiring one
+        hides something still true. A missed revision is the cheaper error, because both beliefs stay
+        visible and `memory_conflicts` can report them. Measured by `eval.revision_eval`.
+
+        Rules, incidents and commitments never revise each other (see `_ADDITIVE_CODE_KINDS`).
+        Restatements of the outdated belief are retired together with it."""
         if new_record.embedding is None:
+            return
+        if (new_record.kind == "commitment"
+                or new_record.metadata.get("code_kind") in _ADDITIVE_CODE_KINDS):
             return
         is_chat = new_record.kind == "chat"
         if is_chat and self._supersede_same_kind_only:
@@ -973,12 +1022,14 @@ class Memory:
             # (not the lowered cue-threshold) before revising a chat belief — precision over recall.
             effective_threshold = max(effective_threshold, self._supersede_threshold)
 
-        predicate = lambda r: (
-            r.id != new_record.id
-            and (not self._supersede_same_kind_only or r.kind == new_record.kind)
-        )
         candidates = self._search_in_namespace(
-            new_record.embedding, limit=self._supersede_pool, predicate=predicate,
+            new_record.embedding, limit=self._supersede_pool,
+            predicate=lambda r: (
+                r.id != new_record.id
+                and _same_scope(r, new_record)
+                and r.kind != "commitment"
+                and (not self._supersede_same_kind_only or r.kind == new_record.kind)
+            ),
             namespace=new_record.metadata.get("namespace"),
         )
 
@@ -989,48 +1040,45 @@ class Memory:
             head = self._resolve_head(candidate)
             if head.id == new_record.id or head.superseded_by is not None:
                 continue
-            if " ".join(head.content.split()).lower() == " ".join(new_record.content.split()).lower():
-                continue  # exact duplicates are consolidation/dedup work, not belief revision
-            new_entities = _proper_entities(new_record.content)
-            head_entities = _proper_entities(head.content)
-            if new_entities and head_entities and not (new_entities & head_entities):
+            if head.id in by_head and score <= by_head[head.id][0]:
                 continue
-            # Below the strong threshold the embedder isn't confident it's the SAME belief; require a
-            # shared salient word as a cheap, domain-agnostic topical anchor (no synonym map). Chat is
-            # noisy, so demand the topical anchor for it regardless of score.
-            if (score < self._supersede_threshold or is_chat) and not (
-                _content_words(new_record.content) & _content_words(head.content)
-            ):
+            if not (revises(new_record.content, head.content)
+                    or (head.id != candidate.id and revises(new_record.content, candidate.content))):
                 continue
-            if head.id not in by_head or score > by_head[head.id][0]:
-                by_head[head.id] = (score, head)
+            by_head[head.id] = (score, head)
 
         if not by_head:
             return
         ranked = sorted(by_head.values(), key=lambda item: item[0], reverse=True)
-        # Ambiguity guard: if the two best heads are ~equally similar, don't guess which to revise.
-        if len(ranked) > 1 and ranked[0][0] - ranked[1][0] < self._supersede_margin:
-            return
-        head = ranked[0][1]
+        best_score, best = ranked[0]
+        outdated = [best]
+        for score, head in ranked[1:]:
+            if restates(head.content, best.content) or restates(best.content, head.content):
+                outdated.append(head)
+            elif best_score - score < self._supersede_margin:
+                return  # two different beliefs fit equally well: don't guess which one to revise
         # Provenance integrity: a user-CONFIRMED belief is only revised by another user confirmation —
         # never laundered away by lower-provenance memory. An attacker's observation must not overwrite
         # what the user confirmed (which would also bypass the Guard's currency rule via supersession).
-        if head.provenance == "user_confirmation" and new_record.provenance != "user_confirmation":
+        if new_record.provenance != "user_confirmation" and any(
+                head.provenance == "user_confirmation" for head in outdated):
             return
-        # Precision gate (the principled no-LLM fix): with a local NLI model, only revise a belief the
-        # new record actually CONTRADICTS — not merely one it's similar to. This is what makes
-        # conversational revision safe on diverse data, where "similar + cue" is often a distinct fact.
-        if self._nli is not None:
-            if self._nli.contradiction(new_record.content, head.content) < self._supersede_contradiction_threshold:
-                return
-        head.superseded_by = new_record.id
-        # Bitemporal validity window: a retired belief keeps WHEN it stopped being current
-        # (`superseded_at` = the revising record's event time), so `recall(as_of=…)` can answer
-        # "what did we believe on date X" — the Zep-style historical query, with no LLM and no
-        # graph DB. The `store.put` also fixes a real bug: without it, SQLite-backed stores never
-        # persisted the revision and belief history silently vanished on restart.
-        head.metadata = {**head.metadata, "superseded_at": new_record.created_at}
-        self.store.put(head)
+        # Precision gate: with a local NLI model, only revise a belief the new record actually
+        # CONTRADICTS. This is what makes conversational revision safe on diverse data, where
+        # "similar + cue" is often a distinct fact.
+        if self._nli is not None and (
+                self._nli.contradiction(new_record.content, best.content)
+                < self._supersede_contradiction_threshold):
+            return
+        for head in outdated:
+            self._retire(head, new_record)
+
+    def _retire(self, old: MemoryRecord, new: MemoryRecord) -> None:
+        """Link `old` to the record that replaces it. `superseded_at` keeps WHEN it stopped being
+        current, so `recall(as_of=…)` can answer "what did we believe on date X"."""
+        old.superseded_by = new.id
+        old.metadata = {**old.metadata, "superseded_at": new.created_at}
+        self.store.put(old)
 
     def _resolve_head(self, record: MemoryRecord) -> MemoryRecord:
         seen: set[str] = set()
@@ -1336,6 +1384,7 @@ class Memory:
         **Protections — never forgotten** (the long-term semantic/identity tier is sacred):
           - kind in `protect_kinds` (durable: facts, preferences, constraints);
           - importance >= `protect_importance` (critical);
+          - user-confirmed records, standing directives and open commitments, whatever their importance;
           - with `keep_chains` (default), any record in a supersession chain — it has `superseded_by`
             set, or another record points to it. Dropping one mid-chain would orphan `_resolve_head`
             (a query phrased like the old value would resolve to a deleted record). Compacting stale
@@ -1354,6 +1403,10 @@ class Memory:
 
         def protected(r: MemoryRecord) -> bool:
             if r.kind in protect_kinds or r.importance >= protect_importance:
+                return True
+            if r.provenance == "user_confirmation" or r.metadata.get("standing"):
+                return True
+            if r.kind == "commitment" and not r.metadata.get("closes"):
                 return True
             if keep_chains and (r.superseded_by is not None or r.id in pointed_to):
                 return True
@@ -1422,7 +1475,8 @@ class Memory:
         A record mid-chain may be the `superseded_by` target of older records; deleting it naively
         would make `_resolve_head` dead-end on a missing id (a query phrased like the old value
         resolves to nothing). Relinking those pointers to the deleted record's own successor keeps
-        every chain walkable. Explicit deletion ignores the forgetting protections on purpose —
+        every chain walkable. Deleting the newest version makes the previous one current again, which
+        undoes a wrong revision (`forget_matching` erases all versions instead). Explicit deletion ignores the forgetting protections on purpose —
         "forget this" from a user outranks retention policy."""
         target = self.store.get(record_id)
         if target is None:
@@ -1433,6 +1487,8 @@ class Memory:
             record = self.store.get(predecessor)
             if record is not None:
                 record.superseded_by = target.superseded_by
+                if record.superseded_by is None:
+                    record.metadata = {k: v for k, v in record.metadata.items() if k != "superseded_at"}
                 self.store.put(record)
         return self.store.delete(record_id)
 
@@ -1460,11 +1516,24 @@ class Memory:
             min_relevance=min_relevance,
             metadata_filter=metadata_filter,
         )
-        matched = [h.record for h in hits if h.relevance >= min_relevance]
+        matched = {h.record.id: h.record for h in hits if h.relevance >= min_relevance}
+        # Recall resolves an outdated belief to its current version. Erasing only that version would
+        # leave the older ones in the store and bring the previous one back as current, so an erased
+        # belief takes its earlier versions with it. They are part of the preview too.
+        older: dict[str, list[MemoryRecord]] = {}
+        for record in scan_records(self.store):
+            if record.superseded_by is not None:
+                older.setdefault(record.superseded_by, []).append(record)
+        pending = list(matched)
+        while pending:
+            for record in older.get(pending.pop(), ()):
+                if record.id not in matched:
+                    matched[record.id] = record
+                    pending.append(record.id)
         if not dry_run:
-            for record in matched:
-                self.forget(record.id)
-        return matched
+            for record_id in matched:
+                self.forget(record_id)
+        return list(matched.values())
 
     def consolidate(
         self,
@@ -1486,7 +1555,8 @@ class Memory:
         the zero-LLM-at-ingest wedge holds and every surviving memory keeps its real source/provenance.
         Greedy + conservative (the supersession lesson — over-merging destroys recall): representatives
         are chosen **highest-value first**, only cosine **>= `similarity_threshold`** (very near) is
-        merged, and supersession-chain members are left intact (`keep_chains`). Returns the dropped ids
+        considered and only a true restatement (`textmatch.restates`: same values, scope and polarity) is
+        merged, a user-confirmed copy is always the one kept, and supersession-chain members are left intact (`keep_chains`). Returns the dropped ids
         (audit trail). Run as a periodic maintenance pass; one pass merges clusters up to `pool` wide."""
         now = now if now is not None else self._now()
         records = list(scan_records(self.store, embedded_only=True))
@@ -1495,11 +1565,23 @@ class Memory:
         def in_chain(r: MemoryRecord) -> bool:
             return r.superseded_by is not None or r.id in pointed_to
 
-        # Highest-value first: the copy we keep as the cluster representative.
+        def absorbs(rep: MemoryRecord, other: MemoryRecord) -> bool:
+            """Only a true restatement in the same scope is redundant: near-identical wording can carry
+            a different port, project or approval."""
+            return (
+                _same_scope(rep, other)
+                and (rep.kind == "commitment") == (other.kind == "commitment")
+                and bool(rep.metadata.get("standing")) >= bool(other.metadata.get("standing"))
+                and restates(other.content, rep.content)
+            )
+
+        # A user-confirmed copy outranks any other (dropping it would lose the authorisation), then
+        # highest-value first: the copy we keep as the cluster representative.
         if namespace is not None:
             records = [r for r in records if r.metadata.get("namespace") == namespace]
-        records.sort(key=lambda r: self.memory_value(r, now=now), reverse=True)
-        dropped: set[str] = set()
+        records.sort(key=lambda r: (r.provenance == "user_confirmation", self.memory_value(r, now=now)),
+                     reverse=True)
+        dropped: dict[str, None] = {}
         for rep in records:
             if rep.id in dropped or (keep_chains and in_chain(rep)):
                 continue
@@ -1509,15 +1591,14 @@ class Memory:
             near = self.store.search(
                 stored.embedding,
                 limit=pool,
-                predicate=lambda r: r.id != rep.id and r.id not in dropped
-                and r.metadata.get("namespace") == rep.metadata.get("namespace"),
+                predicate=lambda r: r.id != rep.id and r.id not in dropped and _same_scope(rep, r),
             )
             for sim, other in near:
                 if sim < similarity_threshold:
                     break  # search is sorted by similarity desc
-                if keep_chains and in_chain(other):
+                if (keep_chains and in_chain(other)) or not absorbs(rep, other):
                     continue
-                dropped.add(other.id)
+                dropped[other.id] = None
 
         return [d for d in dropped if self.store.delete(d)]
 
