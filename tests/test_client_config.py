@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import json
 
 import pytest
@@ -136,6 +137,7 @@ def test_clis_reuse_the_existing_entry_and_survive_a_broken_one(home, monkeypatc
     calls = []
 
     def run(cmd, **_):
+        cmd = [Path(cmd[0]).name, *cmd[1:]]  # Windows runs the resolved path
         calls.append(cmd)
         if cmd[0] == "codex":
             raise OSError("cannot execute")

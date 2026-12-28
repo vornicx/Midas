@@ -3,6 +3,7 @@ and status. We never touch real client configs here — only temp files and read
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import json
 
 from midas import cli
@@ -199,7 +200,7 @@ def test_init_wires_grok_build_via_native_cli(tmp_path, capsys, monkeypatch) -> 
     monkeypatch.setattr(cli.shutil, "which", lambda exe: "/fake/grok" if exe == "grok" else None)
 
     def fake_run(cmd, **kwargs):
-        calls.append(cmd)
+        calls.append([Path(cmd[0]).name, *cmd[1:]])  # Windows runs the resolved path
         return argparse.Namespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
@@ -224,7 +225,7 @@ def test_uninstall_removes_grok_build_via_native_cli(tmp_path, capsys, monkeypat
     monkeypatch.setattr(cli.shutil, "which", lambda exe: "/fake/grok" if exe == "grok" else None)
 
     def fake_run(cmd, **kwargs):
-        calls.append(cmd)
+        calls.append([Path(cmd[0]).name, *cmd[1:]])  # Windows runs the resolved path
         return argparse.Namespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(cli.subprocess, "run", fake_run)

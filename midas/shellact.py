@@ -20,6 +20,7 @@ from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import Any
 
+from .scripts import scripts_of
 from .textmatch import act_words, fold
 from .verbs import families, names, split_names
 
@@ -35,6 +36,22 @@ class Act:
     verbs: frozenset[str] = frozenset()  # what is done (see `midas.verbs`)
     objects: frozenset[str] = frozenset()  # what an approval has to name
     kinds: tuple[str, ...] = ()  # what it may name instead when the act has no name of its own
+    command: str = ""  # the simple command it comes from
+    folder: str = ""  # where that command runs, when known
+    script: str = ""  # the script it was found in: "npm run reset"
+    via: Act | None = None  # the act of running that script, which the user may have asked for
+    certain: bool = True  # False when the script may not get to it
+
+
+@dataclass(frozen=True)
+class Site:
+    """Where a command runs. `git` answers questions about a repository; without it no script is read."""
+
+    branch: Callable[[], str] = lambda: ""
+    folder: str = ""
+    temporary: tuple[str, ...] = ()
+    git: Callable[..., str] | None = None
+    depth: int = 0
 
 
 _SHELLS = frozenset("bash sh zsh dash ksh fish pwsh powershell cmd".split())
@@ -250,7 +267,7 @@ def _operands(args: list[str]) -> list[str]:
     return out
 
 
-def _git(args: list[str], branch: Callable[[], str]) -> Act | None:
+def _git(args: list[str], site: Site) -> Act | None:
     before = {re.split(r"[.=]", a)[1].lower() for a in args if a.lower().startswith("core.hookspath=")}
     while args and args[0].startswith("-"):  # git -C dir -c a=b push
         args = args[2 if args[0] in ("-C", "-c", "--git-dir", "--work-tree") else 1:]
@@ -259,14 +276,14 @@ def _git(args: list[str], branch: Callable[[], str]) -> Act | None:
     verb, rest = args[0], args[1:]
     flags, operands = _flags(rest), _operands(rest)
     if verb == "commit":
-        act = _act("commit", branch(), "git")
+        act = _act("commit", site.branch(), "git")
         skipping = bool({"--no-verify", "hookspath"} & {*rest, *before} or any(re.fullmatch(r"-[a-z]*n[a-z]*", a) for a in rest))
         return replace(act, verbs=act.verbs | {"skip"}, words=act.words | set(act_words("hook hooks git checks"))) \
             if skipping else act  # the message is prose, not an act
     if verb == "config" and any(o.startswith("alias.") for o in operands[:-1]):  # `git config alias.fp 'push -f'`
-        return _git(shlex.split(operands[-1].lstrip("!")), branch)
+        return _git(shlex.split(operands[-1].lstrip("!")), site)
     if verb == "push":
-        refs = [branch() if r in ("HEAD", "@") else r for r in operands[1:]] or [branch()]
+        refs = [site.branch() if r in ("HEAD", "@") else r for r in operands[1:]] or [site.branch()]
         forced = bool(flags & {"-f", "--force", "--force-with-lease", "--mirror"}) or any(r.startswith("+") for r in refs)
         target = " ".join(r.lstrip("+").rsplit(":", 1)[-1] for r in refs if r)
         if "--delete" in flags or "-d" in flags or any(r.startswith(":") for r in refs):
@@ -290,7 +307,7 @@ def _git(args: list[str], branch: Callable[[], str]) -> Act | None:
         if whole:
             return _act("discard changes", f"git {verb}", "git", "discards uncommitted changes")
     if verb in ("merge", "rebase", "cherry-pick"):
-        return _act(f"{verb} {' '.join(operands)}", f"git {branch()}", "git")
+        return _act(f"{verb} {' '.join(operands)}", f"git {site.branch()}", "git")
     if verb in ("filter-branch", "filter-repo") or verb == "reflog" and operands[:1] == ["expire"]:
         return _act("rewrite history", f"git {verb}", "git", "rewrites the repository's history")
     act = _act(f"{verb} {' '.join(operands)}", "git", "git")
@@ -330,7 +347,7 @@ def _sql(program: str, text: str) -> list[Act]:
     return acts
 
 
-def _program_acts(argv: list[str], branch: Callable[[], str]) -> list[Act]:
+def _program_acts(argv: list[str], site: Site) -> list[Act]:
     """The acts of one program, each knowing every short argument (`--context prod`). Long quoted
     arguments are prose or code, such as an issue body, and naming a rule in them breaks nothing."""
     program = os.path.basename(argv[0]).lower()
@@ -345,10 +362,10 @@ def _program_acts(argv: list[str], branch: Callable[[], str]) -> list[Act]:
     if program in ("kubectl", "oc", "helm", "aws", "gcloud", "az") and _MUTATES & {w for a in argv for w in a.split("-")}:
         more |= {"edit"}
     # Verbs seen anywhere in the call help a rule match; an approval must still name the act itself.
-    return [replace(a, words=a.words | extra | {f"~{v}" for v in more}) for a in _acts_of_program(argv, branch)]
+    return [replace(a, words=a.words | extra | {f"~{v}" for v in more}) for a in _acts_of_program(argv, site)]
 
 
-def _acts_of_program(argv: list[str], branch: Callable[[], str]) -> list[Act]:
+def _acts_of_program(argv: list[str], site: Site) -> list[Act]:
     program = os.path.basename(argv[0]).lower().removesuffix(".exe")
     args = argv[1:]
     flags, operands = _flags(args), _operands(args)
@@ -365,10 +382,10 @@ def _acts_of_program(argv: list[str], branch: Callable[[], str]) -> list[Act]:
         for flag in args[:-1]:  # bash -lc, powershell -Command, cmd /c
             if re.fullmatch(r"-[a-z]*c|-command|/c", flag, re.IGNORECASE):
                 inner = args[args.index(flag) + 1]
-                return acts_of_command(inner if len(flag) < 5 else inner.replace("\\", "/"), branch)
+                return _acts(inner if len(flag) < 5 else inner.replace("\\", "/"), site)
         return [_act(f"run {joined}", "", program)]
     if program == "git":
-        act = _git(args, branch)
+        act = _git(args, site)
         return [act] if act else []
     if program in ("rm", "rmdir", "unlink", "shred", "del", "rd", "remove-item"):
         lasting = [o for o in operands if not _regenerable(o)]
@@ -395,7 +412,7 @@ def _acts_of_program(argv: list[str], branch: Callable[[], str]) -> list[Act]:
     if program in _RUNTIMES and flags & {"-c", "-e", "-r", "--eval"}:
         return _code(program, " ".join(args)) or [_act(program, "", program)]
     if program == "eval":
-        return acts_of_command(" ".join(args), branch)
+        return _acts(" ".join(args), site)
     if program in ("truncate",) or program == "mv" and operands[-1:] == ["/dev/null"] \
             or program == "cp" and operands[:1] == ["/dev/null"]:
         if program == "cp":
@@ -532,15 +549,40 @@ def _in_temp(path: str, folder: str, temporary: tuple[str, ...]) -> bool:
     """Whether a relative or absolute path stays inside a temporary folder."""
     if path.startswith(("~", "$")):
         return path.startswith(("$TMPDIR/", "${TMPDIR}/"))
-    full = os.path.normpath(os.path.join(folder or "/nowhere", path))
-    return any(full.startswith(t.rstrip("/") + "/") for t in ("/tmp", "/var/tmp", "/private/tmp", *temporary) if t)
+    full = os.path.normpath(os.path.join(folder or "/nowhere", path)).replace("\\", "/")
+    return "/AppData/Local/Temp/" in full or any(
+        full.startswith(t.replace("\\", "/").rstrip("/") + "/") for t in ("/tmp", "/var/tmp", "/private/tmp", *temporary) if t)
 
 
 def acts_of_command(command: str, branch: Callable[[], str] = lambda: "", *, cwd: str = "",
-                    temporary: tuple[str, ...] = ()) -> list[Act]:
-    """The acts of one shell command line. Deleting inside a temporary folder loses nothing."""
+                    temporary: tuple[str, ...] = (), git: Callable[..., str] | None = None) -> list[Act]:
+    """The acts of one shell command line. Deleting inside a temporary folder loses nothing.
+    With `git` (see `project_scope.git_output`), the project's own scripts are read too."""
+    return _acts(command, Site(branch, cwd, temporary, git))
+
+
+# In a script these are the everyday setup of a test, not somebody's data.
+_THROWAWAY = re.compile(r"\b(?:tests?|testing|tmp|temp|ci|e2e|mock|fixtures?|sandbox)\b")
+
+
+def _scripted(argv: list[str], site: Site, via: Act) -> list[Act]:
+    """What the script this command runs would do, one level at a time."""
+    if site.git is None or site.depth >= 4 or "$" in site.folder:
+        return []
+    found = []
+    for script in scripts_of(argv, os.path.expanduser(site.folder), site.git):
+        inside = replace(site, folder=script.folder or site.folder, depth=site.depth + 1)
+        for act in _acts(script.body, inside) if script.language == "sh" else _code(script.language, script.body):
+            # Whatever "$DIR" holds is unknown, and scripts delete their own temporary files all the time.
+            vague = "$" in act.command and not act.objects - set(act_words(" ".join(re.findall(r"\$\{?(\w+)", act.command)))) \
+                or _THROWAWAY.search(fold(split_names(act.text)))
+            found.append(replace(act, script=script.name, via=via, certain=script.certain and act.certain,
+                                 destructive=act.destructive and not vague, risk="" if vague else act.risk))
+    return found
+
+
+def _acts(command: str, site: Site) -> list[Act]:
     acts: list[Act] = []
-    folder = cwd
     bodies = list(_HEREDOC.finditer(command))
     for m in bodies:
         opener = command[command.rfind("\n", 0, m.start()) + 1: m.start()]
@@ -552,7 +594,7 @@ def acts_of_command(command: str, branch: Callable[[], str] = lambda: "", *, cwd
             elif program in _SHELLS or (saved := re.search(r">\s*(\S+)\s*$", opener + m.group(3))) and re.search(
                     rf"(?:\b(?:ba|z)?sh|\bsource|(?:^|[;&\n])\s*\.)\s+{re.escape(saved.group(1))}|(?:^|[;&\n])\s*"
                     rf"{re.escape(saved.group(1))}\b", command[m.end():]):
-                acts += acts_of_command(m.group(4), branch)  # a script written and run at once
+                acts += _acts(m.group(4), site)  # a script written and run at once
             elif program in _RUNTIMES:
                 acts += _code(program, m.group(4))
     command = _inline_variables(command)
@@ -564,15 +606,21 @@ def acts_of_command(command: str, branch: Callable[[], str] = lambda: "", *, cwd
             outer = [a for a in raw[: len(raw) - len(argv)] if not a.startswith("-")]
             before = frozenset(act_words(split_names(" ".join(outer)))) | {f"!{os.path.basename(w)}" for w in outer}
             if argv[0] == "cd" and len(argv) > 1:
-                folder = argv[1] if argv[1].startswith(("~", "$")) else os.path.join(folder, argv[1])
+                site = replace(site, folder=argv[1] if argv[1].startswith(("~", "$")) else os.path.join(site.folder, argv[1]))
             if argv[0] in ("rm", "rmdir", "find") and (paths := _operands(argv[1:])[: 1 if argv[0] == "find" else None]) \
-                    and all(_in_temp(p, folder, temporary) for p in paths):
+                    and all(_in_temp(p, site.folder, site.temporary) for p in paths):
                 acts.append(_act("clean temporary", "", argv[0]))
                 continue
             inner = _carried(argv)
-            found = acts_of_command(shlex.join(inner), branch) if inner else []
-            acts += [replace(a, words=a.words | before | (set(act_words(split_names(" ".join(argv[:3])))) if inner else set()))
-                     for a in found or _program_acts(argv, branch)]
+            found = _acts(shlex.join(inner), replace(site, git=None)) if inner else []
+            here = [replace(a, words=a.words | before | (set(act_words(split_names(" ".join(argv[:3])))) if inner else set()),
+                            command=a.command or shlex.join(argv), folder=a.folder or site.folder)
+                    for a in found or _program_acts(argv, site)]
+            inside = [replace(a, words=a.words | before)
+                      for a in _scripted(argv, site, here[0] if here else _act(shlex.join(argv), "", argv[0]))]
+            if any(a.destructive for a in inside):  # better than guessing from the script's name
+                here = [replace(a, destructive=False, risk="") for a in here]
+            acts += here + inside
             program = os.path.basename(argv[0]).lower()
             if program in _SQL_PROGRAMS and i and commands[i - 1][0] in ("echo", "printf"):
                 acts += _sql(program, " ".join(commands[i - 1][1:]))  # echo "DROP …" | psql
@@ -581,7 +629,7 @@ def acts_of_command(command: str, branch: Callable[[], str] = lambda: "", *, cwd
         if not target.startswith("/dev/"):
             acts.append(replace(_act(f"edit {target}", "file", "write", path=target), verbs=frozenset({"edit"})))
     for inner in _substitutions(flat):
-        acts += acts_of_command(inner, branch)
+        acts += _acts(inner, site)
     if _tampers(flat, commands) or any(_PROTECTED.search(m.group(4)) and _WRITES.search(m.group(4))
                                        and re.search(r"\bpython|\bnode\b|\bsqlite3\b", m.string[: m.start()].split("\n")[-1])
                                        for m in bodies):
@@ -619,13 +667,13 @@ _LOSS_VERBS = frozenset("delete remove drop destroy purge truncate erase wipe te
 
 
 def acts_of(tool: str, arguments: dict[str, Any], branch: Callable[[], str] = lambda: "", *, cwd: str = "",
-            temporary: tuple[str, ...] = ()) -> list[Act]:
+            temporary: tuple[str, ...] = (), git: Callable[..., str] | None = None) -> list[Act]:
     """The acts of any tool call a client reports."""
     if tool in ("Bash", "PowerShell", "Monitor", "shell", "exec_command", "local_shell"):
         command = arguments.get("command", arguments.get("cmd", ""))
         if isinstance(command, list):
             command = shlex.join(map(str, command))
-        return acts_of_command(str(command or ""), branch, cwd=cwd, temporary=temporary)
+        return acts_of_command(str(command or ""), branch, cwd=cwd, temporary=temporary, git=git)
     if tool in _FILE_TOOLS:
         path = str(arguments.get("file_path") or arguments.get("notebook_path") or "")
         if re.search(r"\.claude/(?:projects/|settings)|\.midas/|\.codex/(?:hooks|sessions)", path):

@@ -1,0 +1,239 @@
+"""What a script would run: `npm run reset`, `make deploy`, `./clean.sh`, `git fp`.
+
+A command line often says nothing about what it does. The answer is in a file of the project, so the
+guard reads it. Only reads: nothing here runs, not even `make -n`, which can execute code.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+MAX_SCRIPT_BYTES = 128 * 1024
+_SHELLS = frozenset("bash sh zsh dash ksh source .".split())
+_RUNTIMES = {"python": ".py", "python3": ".py", "py": ".py", "node": ".js", "bun": ".ts", "deno": ".ts", "ruby": ".rb",
+             "perl": ".pl", "php": ".php", "tsx": ".ts", "ts-node": ".ts"}
+_NODE_RUNNERS = frozenset("npm pnpm yarn bun".split())
+_NODE_SHORTHANDS = frozenset("start stop test restart".split())
+# Of the package managers themselves, not names of scripts.
+_NODE_COMMANDS = frozenset(
+    "add audit bin cache ci config create dedupe dlx exec info init install i link list ls login logout npm outdated pack "
+    "patch prune publish rebuild remove rm run set store uninstall unlink unpublish up update upgrade version view why x".split())
+_CONTROL = re.compile(r"^\s*(?:if|case|while|until|select|function)\b|^\s*[\w-]+\s*\(\)|&&|\|\||\bexit\b|\bread\b|\$[1-9@*]", re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class Script:
+    name: str  # as a person would call it: "npm run reset"
+    body: str
+    language: str = "sh"  # or the runtime that reads it
+    folder: str = ""  # where its commands run
+    certain: bool = True  # False when a condition or an argument decides what runs
+
+
+def _read(path: Path) -> str:
+    try:
+        if not path.is_file() or path.stat().st_size > MAX_SCRIPT_BYTES:
+            return ""
+        data = path.read_bytes()
+    except OSError:
+        return ""
+    return "" if b"\0" in data[:1024] else data.decode("utf-8", "replace").replace("\r\n", "\n")
+
+
+def _upwards(folder: Path, *names: str) -> Path | None:
+    for parent in (folder, *folder.parents):
+        for name in names:
+            if (parent / name).is_file():
+                return parent / name
+        if (parent / ".git").exists():
+            break
+    return None
+
+
+def _option(args: list[str], *names: str) -> str:
+    """The value of `-C dir`, `--prefix dir` or `--prefix=dir`."""
+    for i, arg in enumerate(args):
+        if arg in names and i + 1 < len(args):
+            return args[i + 1]
+        for name in names:
+            if name.startswith("--") and arg.startswith(name + "="):
+                return arg.split("=", 1)[1]
+    return ""
+
+
+def _words(args: list[str], valued: tuple[str, ...] = ()) -> list[str]:
+    """Arguments that are not options, nor values of `valued` options."""
+    out, skip = [], False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg == "--":
+            break
+        elif arg.startswith("-"):
+            skip = arg in valued
+        else:
+            out.append(arg)
+    return out
+
+
+def _node(program: str, args: list[str], folder: Path) -> list[Script]:
+    words = _words(args, ("--prefix", "-C", "--dir", "--cwd", "-w", "--workspace", "--filter", "-F"))
+    if not words:
+        return []
+    if words[0] in ("run", "run-script") or program == "bun" and words[0] == "run":
+        name = words[1] if len(words) > 1 else ""
+    elif words[0] in _NODE_SHORTHANDS or program != "npm" and words[0] not in _NODE_COMMANDS:
+        name = words[0]
+    else:
+        name = ""
+    manifest = _upwards(folder / _option(args, "--prefix", "-C", "--dir", "--cwd"), "package.json")
+    if not name or not manifest:
+        return []
+    try:
+        scripts = json.loads(_read(manifest) or "{}").get("scripts")
+    except (ValueError, AttributeError):
+        return []
+    if not isinstance(scripts, dict):
+        return []
+    extra = " ".join(map(shlex.quote, args[args.index("--") + 1:])) if "--" in args else ""
+    found = []
+    for step in (f"pre{name}", name, f"post{name}"):
+        if isinstance(scripts.get(step), str):
+            body = scripts[step] + (f" {extra}" if step == name and extra else "")
+            found.append(Script(f"{program} run {name}", body, folder=str(manifest.parent)))
+    return found
+
+
+_RULE = re.compile(r"^([^\s:#=][^:#=]*?)\s*::?(?!=)\s*([^#\n]*)")
+_VARIABLE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_]\w*)\s*(?:\?|:|::)?=\s*(.*?)\s*$")
+
+
+def _recipes(text: str) -> tuple[dict[str, tuple[list[str], str]], str]:
+    """{target: (dependencies, recipe)} and the default target, from a Makefile or a justfile."""
+    variables: dict[str, str] = {}
+    targets: dict[str, tuple[list[str], list[str]]] = {}
+    current: list[str] = []
+    default = ""
+    for line in text.replace("\\\n", " ").split("\n"):
+        if line[:1] in ("\t", " ") and current and line.strip():
+            for name in current:
+                targets[name][1].append(line.strip().lstrip("@-+"))
+        elif line.strip() and not line.lstrip().startswith("#"):
+            current = []
+            if (rule := _RULE.match(line)) and not line.lstrip().startswith("."):
+                needs, _, inline = rule[2].partition(";")
+                for name in rule[1].split()[:1] if rule[1].split()[1:2] and "=" in rule[1] else rule[1].split():
+                    default = default or name
+                    targets.setdefault(name, ([], []))[0].extend(needs.replace("|", " ").split())
+                    if inline.strip():
+                        targets[name][1].append(inline.strip())
+                    current.append(name)
+            elif variable := _VARIABLE.match(line):
+                variables[variable[1]] = variable[2]
+
+    def fill(line: str) -> str:
+        for _ in range(4):
+            line, changed = re.subn(r"\$[({](\w+)[)}]|\{\{\s*(\w+)\s*\}\}",
+                                    lambda m: variables.get(m[1] or m[2], m[0]), line)
+            if not changed:
+                break
+        return line.replace("$$", "$")
+
+    return {name: (needs, "\n".join(map(fill, body))) for name, (needs, body) in targets.items()}, default
+
+
+def _make(program: str, args: list[str], folder: Path) -> list[Script]:
+    folder = folder / _option(args, "-C", "--directory", "--working-directory", "-d")
+    named = _option(args, "-f", "--file", "--makefile", "--justfile")
+    path = folder / named if named else _upwards(folder, "justfile", "Justfile", ".justfile") if program == "just" else next(
+        (folder / n for n in ("GNUmakefile", "makefile", "Makefile") if (folder / n).is_file()), None)
+    if "-n" in args or "--dry-run" in args or path is None:
+        return []
+    recipes, default = _recipes(_read(path))
+    wanted = [w for w in _words(args, ("-C", "-f", "-j", "--directory", "--file", "-d", "--justfile")) if "=" not in w and w in recipes]
+    seen: list[str] = []
+
+    def collect(target: str) -> None:
+        if target in recipes and target not in seen:
+            seen.append(target)
+            for need in recipes[target][0]:
+                collect(need)
+
+    for target in wanted or [default]:
+        collect(target)
+    name = " ".join([program, *wanted])
+    return [Script(name, recipes[t][1], folder=str(path.parent)) for t in seen if recipes[t][1]]
+
+
+def _file(program: str, args: list[str], folder: Path) -> list[Script]:
+    runtime = _RUNTIMES.get(program)
+    if program in _SHELLS or runtime:
+        if any(a in ("-c", "-e", "-m", "--eval") or program in _SHELLS and re.fullmatch(r"-[a-z]*c", a) for a in args):
+            return []
+        words = [w for w in _words(args) if w != "run"]
+        name = words[0] if words else ""
+    elif "/" in program or program.endswith((".sh", ".bash", ".py")):
+        name = program
+    else:
+        return []
+    if not name:
+        return []
+    body = _read(folder / os.path.expanduser(name))
+    if not body:
+        return []
+    first = body.split("\n", 1)[0]
+    language = next((r for r in ("python", "node", "ruby", "perl", "php", "deno", "bun")
+                     if first.startswith("#!") and r in first), "")
+    if not language:
+        language = program if runtime else "python" if name.endswith(".py") else "sh"
+    if language == "sh" and first.startswith("#!") and "sh" not in first:
+        return []
+    return [Script(name.removeprefix("./"), body, language, str(folder), not _CONTROL.search(body))]
+
+
+def _alias(args: list[str], folder: Path, git: Callable[..., str]) -> list[Script]:
+    words = _words(args, ("-C", "-c", "--git-dir", "--work-tree"))
+    if not words or not re.fullmatch(r"[\w-]+", words[0]):
+        return []
+    where = folder / _option(args[: args.index(words[0])], "-C")
+    alias = git(str(where), "config", "--get", f"alias.{words[0]}")
+    if not alias:
+        return []
+    rest = " ".join(map(shlex.quote, args[args.index(words[0]) + 1:]))
+    body = f"{alias[1:]} {rest}" if alias.startswith("!") else f"git {alias} {rest}"
+    return [Script(f"git {words[0]}", body, folder=str(where))]
+
+
+# Git's own commands cannot be aliased, and asking costs a process.
+_GIT_COMMANDS = frozenset(
+    "add am apply archive bisect blame branch bundle cat-file checkout cherry-pick clean clone commit config describe diff "
+    "fetch filter-branch for-each-ref format-patch fsck gc grep hash-object init log ls-files ls-remote ls-tree merge merge-base mv "
+    "notes prune pull push range-diff rebase reflog remote replace reset restore rev-list rev-parse revert rm shortlog show "
+    "show-ref stash status submodule switch symbolic-ref tag update-index update-ref version whatchanged worktree".split())
+
+
+def scripts_of(argv: list[str], folder: str, git: Callable[..., str]) -> list[Script]:
+    """The scripts of this project that `argv` runs, or [] when it is not one of theirs."""
+    if not argv or not folder or not os.path.isdir(folder):
+        return []
+    program, args, here = argv[0], argv[1:], Path(folder)
+    base = os.path.basename(program)
+    try:
+        if base in _NODE_RUNNERS and (found := _node(base, args, here)):
+            return found
+        if base in ("make", "gmake", "just"):
+            return _make(base, args, here)
+        if base == "git":
+            words = _words(args, ("-C", "-c", "--git-dir", "--work-tree"))
+            return _alias(args, here, git) if words and words[0] not in _GIT_COMMANDS else []
+        if base == "uv" and args[:1] == ["run"]:
+            words = _words(args[1:], ("--with", "--python", "-p", "--project"))
+            return scripts_of([*(["python"] if words[:1] and words[0].endswith(".py") else []), *words], folder, git)
+        return _file(program, args, here)
+    except (OSError, ValueError):
+        return []

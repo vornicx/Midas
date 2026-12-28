@@ -59,7 +59,7 @@ def test_cli_import_claude_md_roundtrip(tmp_path, capsys) -> None:
     from midas.sqlite_store import SQLiteStore
 
     md = tmp_path / "CLAUDE.md"
-    md.write_text(CLAUDE_MD)
+    md.write_text(CLAUDE_MD, encoding="utf-8")
     db = str(tmp_path / "m.sqlite3")
     ns = argparse.Namespace(file=str(md), source="claude-md", db=db, project="apollo",
                             confirmed=False, overwrite=False)

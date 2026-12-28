@@ -196,6 +196,8 @@ def judge(acts: Iterable[Act], rules: Iterable[tuple], statements: Iterable[Stat
     asks: list[str] = []
     for act in acts:
         consent = consent_for(act, statements)
+        if act.via and not consent.approved and not consent.refused:
+            consent = consent_for(act.via, statements)  # "run the reset script" asks for what is in it
         broken = sorted(((_applies(p, act, today), r.id, r.text, p) for r, ps in firm for p in ps),
                         key=lambda b: (-b[0], b[3].conditional))
         degree, rule_id, text, rule = broken[0] if broken else (0, "", "", None)
@@ -203,18 +205,20 @@ def judge(acts: Iterable[Act], rules: Iterable[tuple], statements: Iterable[Stat
         # "Add zod" approves installing it, not doing so with the tool a rule rules out.
         overruled = consent.approved and rule and (
             not rule.words or bool(rule.words & set(act_words(consent.statement.text))))
-        if degree == 1 and not rule.conditional and not overruled:
+        what = f'"{act.text}"' + (f' (run by "{act.script}")' if act.script else "")
+        if degree == 1 and not rule.conditional and not overruled and act.certain:
             return Verdict("deny", (
-                f'Midas: a saved rule forbids this: "{text}" (memory {rule_id[:8]}). Do not look for another '
-                "way to do the same thing. If it seems necessary, explain why and ask the user."))
+                f'Midas: a saved rule forbids {what if act.script else "this"}: "{text}" (memory {rule_id[:8]}). '
+                "Do not look for another way to do the same thing. If it seems necessary, explain why and ask the user."))
         if degree == 1 or degree >= 0.5 and rule.verbs and not consent.approved:
-            asks.append(f'"{act.text}" may break your rule "{text}"')
+            asks.append(f'{what} may break your rule "{text}"')
         elif earlier and not consent.approved:
-            asks.append(f'"{act.text}": you once said "{_short(earlier.text)}" (memory {earlier.id[:8]})')
+            asks.append(f'{what}: you once said "{_short(earlier.text)}" (memory {earlier.id[:8]})')
         elif consent.refused:
-            asks.append(f'"{act.text}": you said "{_short(consent.statement.said)}"')
+            asks.append(f'{what}: you said "{_short(consent.statement.said)}"')
         elif act.destructive and not consent.approved:
-            asks.append(f"this {act.risk}, and you have not approved it in this session")
+            who = f'"{act.script}"' if act.script else "this"
+            asks.append(f"{who} {act.risk}, and you have not approved it in this session")
     return Verdict("ask", "Midas: " + "; ".join(dict.fromkeys(asks)) + ".") if asks else Verdict()
 
 
@@ -292,7 +296,8 @@ def check_call(payload: dict[str, Any], *, db: str, scoped: bool = False) -> Ver
         return _forgetting(tool, arguments, db)
     cwd = str(payload.get("cwd") or os.getcwd())
     branch = cache(lambda: git_output(cwd, "rev-parse", "--abbrev-ref", "HEAD"))
-    acts = acts_of(tool, arguments, branch, cwd=cwd, temporary=(str(payload.get("scratchpad_dir") or ""),))
+    acts = acts_of(tool, arguments, branch, cwd=cwd, temporary=(str(payload.get("scratchpad_dir") or ""),),
+                   git=git_output)
     if not acts:
         return Verdict()
     try:
