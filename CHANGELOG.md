@@ -8,6 +8,42 @@ breaking changes only land in a major. Format loosely follows
 
 ## [Unreleased]
 
+### Fixed
+- **Storing a fact no longer hides a different one.** With the default model, facts about related things
+  were similar enough to replace each other or be merged as duplicates. Held-out facts that survive: 0.40
+  before, 1.00 now, with real updates caught as often as before (0.94). See `eval.revision_eval`.
+- **An approval only authorises its own action.** With the default model, any stored user confirmation
+  passed the guard for any action. The confirmation must now mention everything the action does. A rule
+  that is only similar no longer blocks an approved action; it is named in the reason.
+- `forget_matching` deletes only memories that mention the topic. With a semantic model, 0.5 relevance
+  matched most of a small store. The rest is listed under `related`.
+- `midas init` keeps settings you added to the entry, edits commented JSON in place, never overwrites a
+  backup, honours `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and continues past a broken client file.
+- `midas status` and `doctor` read the real entry instead of looking for the word "midas" in the file.
+- Imports and capture hooks use the clients' embedding model. Imports validate the whole file before
+  storing anything. Markdown bullets that wrap stay one rule; Mem0 and Zep dates are kept.
+- Inspector: rejects requests from other sites and spoofed hosts, escapes attribute values, filters and
+  pages on the server, and answers bad input with 400.
+- MCP tools reject unknown kinds and out-of-range values with a clear message.
+- The desktop bundle uses the shared store and lists all 23 tools.
+- `eval.runner`, `eval.multiday` and `eval.retention` without `--local` used the bge model when it was
+  installed, while reporting "hashing (offline)". They now use hashing.
+- `midas bench` exits with an error when any metric fails.
+
+### Added
+- **`midas reindex`** re-embeds a store after changing models, and **`midas init --embedder`** chooses the
+  model (`multilingual` for anything but English).
+- `supersedes` on `remember`: name the memory being replaced.
+- Correct a memory from the Inspector. `midas --version`. `midas import --into` and `--confirmed` for rules.
+- `eval.revision_eval`, part of `midas bench`. CI also runs the benches, a lint, Python 3.13 and the
+  TypeScript tests.
+
+### Changed
+- If two texts do not clearly describe the same thing, both stay live and `memory_conflicts` can report
+  them. Code that relied on similarity alone to replace a memory should pass `supersedes`.
+- Users of the desktop bundle: it kept its own store in `~/.midas/memory.db`. To bring it over:
+  `midas export --db ~/.midas/memory.db -o memories.jsonl`, then `midas import memories.jsonl`.
+
 ## [1.1.1]
 
 ### Fixed

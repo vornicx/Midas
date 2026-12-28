@@ -57,7 +57,7 @@ def test_distill_keep_raw_retains_the_audit_trail():
     fake = FakeDistiller(["The launch date is September 14."])
     mem = Memory(embedder=HashingEmbedder(), distiller=fake)
     raw = ["user: so when do we ship", "user: let's lock September 14"]
-    recs = mem.distill(raw, keep_raw=True)
+    mem.distill(raw, keep_raw=True)
     contents = [r.content for r in mem.store.all()]
     assert "The launch date is September 14." in contents  # distilled fact
     assert "user: let's lock September 14" in contents      # verbatim source kept

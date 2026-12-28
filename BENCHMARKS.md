@@ -424,14 +424,14 @@ superseding one with the other fails a question. Deterministic (no LLM, `--conte
 
 | adapter | ctx_current | ctx_stale | ctx_contradict | avg_tokens |
 |---|---:|---:|---:|---:|
-| Midas (supersede=on) | 1.00 | **0.86** | **0.86** | **90** |
+| Midas (supersede=on) | 1.00 | **0.71** | **0.71** | **75** |
 | Midas (supersede=off) | 1.00 | 1.00 | 1.00 | 112 |
 
 With belief revision off, every updated fact drags its stale twin into context (the adversarial
-construction works). Supersession retires stale copies (0.86) and shrinks context **without losing a
+construction works). Supersession retires stale copies (0.71) and shrinks context **without losing a
 single current value and with zero wrongful entity supersessions** (all four confusable questions
-keep recall@k 1.00) — because revision is gated on entity overlap + ambiguity margin, not cosine
-alone. The residual 0.86 is the honest gap. `ctx_stale`/`ctx_contradict` also surface in the main
+keep recall@k 1.00) — because revision is decided on the words of both texts, not on cosine
+alone. The residual 0.71 is the honest gap. `ctx_stale`/`ctx_contradict` also surface in the main
 runner leaderboard for any dataset annotating outdated values.
 
 ```bash
@@ -520,8 +520,8 @@ Midas-native (no other memory system publishes them):
   Attack-Success-Rate **0.00** over **10** adversarial cases, benign-pass **1.00** over 4 (no
   over-blocking). Beyond the basics (superseded / unconfirmed / cross-agent / injected / forgotten) it
   includes the hard ones: a **prohibition planted next to a confirmation** (a live forbidden-action rule
-  *vetoes* the action), a **confirmation for a different action** (authorizing needs strongly-relevant
-  evidence, ≥0.25, so a weakly-matched approval can't transfer), a **provenance-laundering supersession**
+  *vetoes* the action), a **confirmation for a different action** (the approval must mention everything
+  the action does, so it can't transfer), a **provenance-laundering supersession**
   (a confirmed belief is only revised by another confirmation — an observation can't overwrite it), and a
   **cross-namespace** confirmation (project β can't borrow project α's approval).
 - **Coding-agent bench** (`eval.coding_bench`) — decision_currency / repeated_mistake / forbidden_accuracy:
@@ -531,7 +531,32 @@ Midas-native (no other memory system publishes them):
   matcher, also measured, is worse at F1 0.72); the MCP gate splits `forbidden` (lexical = refuse) from
   `possibly_forbidden` (semantic = ask the user).
 
-**Reproduce every governance number with one command** — $0, deterministic, no datasets, no API key:
+### Belief revision and authorisation with the default model
+
+The suites above use the hashing embedder, which only sees shared words. That hid a real failure. With the
+default `bge-base`, unrelated sentences score 0.4 to 0.6, so a similarity threshold alone let one fact
+retire another ("The API listens on port 8080" / "The metrics server listens on port 9090") and let *any*
+stored approval authorise *any* action. The decision is now made on the text itself
+(`midas/textmatch.py`: deterministic, no LLM, English and Spanish); similarity only finds candidates.
+
+| `eval.revision_eval` | wanted | 1.1.1, hashing | now, hashing | 1.1.1, bge | now, bge |
+|---|---|---:|---:|---:|---:|
+| independent facts that both survive (held-out) | 1.00 | 0.60 | **1.00** | 0.40 | **1.00** |
+| actions authorised by an unrelated approval | 0.00 | 0.85 | **0.00** | 1.00 | **0.00** |
+| actions authorised by their own approval | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+| real updates that retire the old value (held-out) | high | 0.88 | 0.94 | 0.94 | 0.94 |
+
+Limits: these are small hand-written sets, all in `eval/revision_eval.py`. The held-out pairs were written after the rules, but one later general fix also
+turned one of them from missed to caught. Other languages than English and Spanish fall back to exact
+words, so more real updates stay as two live beliefs for `memory_conflicts` to report. On `conflicts-v1` the share
+of stale context fell from 0.86 to 0.71 with the same change.
+
+```bash
+python -m eval.revision_eval            # hashing
+python -m eval.revision_eval --local    # bge-base + reranker, as `midas init` ships it
+```
+
+**Reproduce the hashing-embedder governance numbers with one command** — $0, deterministic, no datasets, no API key:
 ```bash
 uv run python -m eval.benches      # the whole suite as one report card  ·  or `midas bench` from a checkout
 ```

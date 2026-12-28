@@ -109,7 +109,7 @@ jobs:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
       - run: npm ci
-      - run: npm run build
+      - run: npm test # builds first
       - name: Publish if the version is new
         run: |
           V=$(node -p "require('./package.json').version")

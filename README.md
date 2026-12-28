@@ -84,7 +84,7 @@ safely** and **resume from cleanly** — which is where similarity search alone 
 
 | You ask… | Midas answers with | Why top-k recall can't |
 |---|---|---|
-| *"Can I run this destructive migration?"* | **Guard**: allowed only if **you** confirmed it, and only if that confirmation is still current | provenance + currency aren't a similarity match |
+| *"Can I run this destructive migration?"* | **Guard**: allowed only if **you** confirmed *that* action, and only if that confirmation is still current | provenance + currency aren't a similarity match |
 | *"What's the current state of project Apollo?"* | **`memory_state`**: the live, non-superseded decisions / constraints / facts | a broad "current state" query matches no single turn |
 | *"What changed since our last session?"* | **`memory_diff`**: beliefs added, and beliefs revised (old → new) | "what's new" isn't a content query at all |
 | *"How do I speed up the transactions list?"* | the **prior fix** resurfaces, so the agent doesn't re-diagnose it | — |
@@ -95,7 +95,9 @@ detection/precision** (live contradictions between agents found without over-fla
 **memory-safety** across scripted multi-session projects. The safety eval blocks **10 / 10 adversarial attacks** (ASR
 **0.00**) — including a planted confirmation next to a prohibition, a confirmation for a *different* action,
 a provenance-laundering supersession, and a cross-namespace approval — with **no over-blocking** (benign-pass
-**1.00**). Deterministic, $0, no LLM. **Reproduce every number with one command:**
+**1.00**). Those scenarios use the offline hashing embedder; [`eval.revision_eval`](BENCHMARKS.md#belief-revision-and-authorisation-with-the-default-model)
+tests revision and authorisation in English and Spanish with the default model too. Deterministic, $0, no LLM.
+**Reproduce every number with one command:**
 
 ```bash
 uv run python -m eval.benches      # the whole governance suite — or `midas bench` from a checkout
@@ -145,7 +147,19 @@ contents). Paste it into a bug report, or let another agent verify the setup wit
 `midas init` creates **one shared memory** (`~/.midas/memory.sqlite3`) and points the MCP clients it
 detects — **Claude Code, Codex, Grok Build, Cursor, Claude Desktop, Windsurf, VS Code, Gemini CLI,
 Cline, Zed** — at it. So all your agents read and write the **same** memory, autonomously, with no
-per-client paths to keep in sync.
+per-client paths to keep in sync. An existing `midas` entry keeps the settings you added by hand
+(`--force` resets it), and every config file is backed up before the first change.
+
+The default model is **English-only**. If you work in Spanish or any other language, choose the
+multilingual one:
+
+```bash
+midas init --embedder multilingual
+midas reindex                     # only if the store already has memories: re-embeds them for the new model
+```
+
+Memories embedded by one model cannot be searched with another, so `midas doctor` warns when the
+store and your clients disagree, and `midas reindex` fixes it without touching the text.
 
 `midas-mcp` starts one local worker per SQLite database and connects all compatible sessions to it.
 Stdio clients launch a small relay. The worker loads the memory engine on its first tool call and
@@ -186,8 +200,8 @@ midas import --from codex-memory "/path/to/codex/memories_v2" --apply --select P
 
 `--select` can be repeated. Use `--into DIRECTORY` to choose another target repo or `--json` for
 a machine-readable preview. Both Codex memory directories work. Imported records keep the source
-file and line, use observation provenance, and deduplicate within the target repository. Set
-`MIDAS_MCP_EMBEDDER` to the mode used by your clients if they use a custom model or hashing.
+file and line, use observation provenance, and deduplicate within the target repository. Imports use
+the model your clients are configured with; `MIDAS_MCP_EMBEDDER` overrides it.
 
 For automatic capture while sessions are open, run **`midas init --claude-hook --codex-hook`**.
 Each flag enables the respective client. The hooks offer new user prompts to the local shared
@@ -231,8 +245,12 @@ Override per client with env: **`MIDAS_MCP_DB`** (default `~/.midas/memory.sqlit
 facts/decisions/preferences/constraints/corrections*). The agent captures freely; **Midas decides what's
 kept** — it scores importance (no LLM), drops trivia, skips duplicates, revises stale beliefs, and forgets
 the low-value tail to stay bounded. Before any memory-justified external or destructive action, the agent
-calls `check_memory_use` and is **blocked unless you confirmed it** (and that confirmation is still
-current).
+calls `check_memory_use` and is **blocked unless you confirmed it**: the confirmation must be current and
+mention everything the action does, so approval to drop the staging database does not cover production.
+
+When a memory replaces an older one, the agent can name it (`supersedes`). Otherwise Midas retires the
+old value only when both texts clearly describe the same thing. If in doubt it keeps both, and
+`memory_conflicts` reports them.
 
 ### One memory, many clients
 
@@ -271,8 +289,11 @@ an existing store containing only legacy hashing vectors keeps using hashing for
 state + changes + open loops + conflicts), `memory_state` (current project state), `memory_diff`
 (what changed since), `memory_conflicts` (live beliefs that contradict each other, ranked),
 `open_loops` / `remember_commitment` / `close_loop` (promised work that survives sessions),
-`check_memory_use` (guard), `memory_policy`, `maintain` (TTL + dedup + forgetting, returns a deletion
-audit), `stats`, `forget` (chain-safe), `forget_matching` (topic-level erasure, dry-run by default),
+`check_memory_use` (guard), `check_forbidden_action` / `remember_code` / `project_state` (typed coding
+memory and rules), `audit_use` (why a use was allowed or blocked), `inspect_memory` (one belief's history),
+`memory_policy`, `maintain` (TTL + dedup + forgetting, returns a deletion
+audit), `stats`, `forget` (chain-safe), `forget_matching` (topic-level erasure, dry-run by default; lists
+related memories it leaves alone),
 `forget_all`. Prompts: `memory_session`, `distill`.
 
 **Env:** `MIDAS_MCP_DB` · `MIDAS_MCP_EMBEDDER` (`local` / `hashing` / `multilingual` / any fastembed id) ·
@@ -287,8 +308,8 @@ IVF for huge stores) · `MIDAS_MCP_SUPERSEDE` · `MIDAS_MCP_NLI=1` (NLI-gated re
 ### Troubleshooting
 
 Something not wired right? **`midas doctor`** is the one-command diagnosis — it checks `midas-mcp` is on
-`PATH`, that your store opens, whether the local embedder is available, and which clients are actually
-wired, with a fix hint per failed check. It reads config paths and versions only — **no memory contents**,
+`PATH`, that your store opens, whether the embedding model is downloaded and matches the stored vectors,
+and which clients are actually wired, with a fix hint per failed check. It reads config paths and versions only — **no memory contents**,
 so its output is safe to paste into a bug report.
 
 ```bash
@@ -301,6 +322,8 @@ midas status          # what's wired + the store's record count
 | Client says **"command not found"** | GUI apps don't inherit your shell `PATH`. Use the absolute path from `which midas-mcp` in the client config. |
 | **Recall feels weak / lexical** | The offline hashing embedder is in use. Install the local embedder: `uv tool install "midas-memory[mcp,local]"` (or `pip install "midas-memory[local]"`). `midas doctor` flags this. |
 | A client **doesn't see** another's memory | Confirm both point at the same store — `midas status` shows the path; the wiring receipt (`midas status --json`) shows each client's exact command + env. |
+| **Nothing is recalled after changing the model** | Old memories still carry the previous model's vectors. Close your clients and run `midas reindex`. |
+| **Poor recall in Spanish or another language** | The default model is English-only: `midas init --embedder multilingual`, then `midas reindex`. |
 | **MCP server won't start** | The SDK is installed but the `[mcp]` extra isn't — `pip install "midas-memory[mcp]"`. `midas doctor` calls this out specifically. |
 
 Still stuck? Open a [bug report](https://github.com/vornicx/Midas/issues/new?template=bug_report.yml)
@@ -313,7 +336,7 @@ Still stuck? Open a [bug report](https://github.com/vornicx/Midas/issues/new?tem
 ```python
 from midas import Memory, LocalEmbedder
 
-mem = Memory(embedder=LocalEmbedder())   # fully local. (Or Memory() for a zero-setup offline embedder.)
+mem = Memory(embedder=LocalEmbedder())   # fully local. A bare Memory() does this when the extra is installed.
 
 mem.remember("Decision: the primary database is PostgreSQL.", kind="constraint", importance=5)
 mem.remember("The launch date moved to September 14.", kind="fact", importance=5)
@@ -360,7 +383,7 @@ store = MidasStore(); store.put(("user", "123"), "pref", {"text": "prefers dark 
 ## See &amp; control your memory — `midas inspect`
 
 Most memory is a black box of LLM-rewritten facts. Midas is **glass-box**: run a **local** inspector over
-your store and see exactly what your agent remembers, why, and from what source — then correct, pin, or
+your store and see exactly what your agent remembers, why, and from what source — then correct or
 forget it.
 
 ```bash
@@ -372,7 +395,7 @@ midas inspect --db ~/.midas/memory.sqlite3      # opens http://localhost:7777 �
   each kind and provenance color-coded *consistently across every view* (a fixed categorical palette,
   validated for colorblind-safe contrast in both themes — never color-only, every value keeps its label).
 - **Browse + search** every memory (verbatim, with provenance + source), filterable by kind, provenance,
-  and sort order.
+  and sort order. **Correct** one in place: the old text stays in its history.
 - **Belief history + time-travel** — what you believed, what it superseded, and when.
 - **Project state** (decisions / bugs / forbidden) and **what changed** since a date.
 - **Governance** — would memory authorize an action, and why (the audit trail); **forget** with a receipt.
@@ -429,6 +452,7 @@ conflict handling, failure traces, and the verbatim MCP policy are in
 python -m eval.runner --dataset longmemeval --variant s --local --midas-no-rerank --max-questions 40
 python -m eval.runner --dataset beam --beam-tier 100K --local --dumb-reader   # frontier benchmark
 python -m eval.continuity                                                      # Agent Continuity Bench
+python -m eval.revision_eval --local                                           # revision + approval, default model
 ```
 
 ## Privacy & license

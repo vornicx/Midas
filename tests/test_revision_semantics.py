@@ -249,3 +249,10 @@ def test_forgetting_a_topic_only_deletes_what_mentions_it() -> None:
         mem.remember(text, kind="fact")
     assert [r.content for r in mem.forget_matching("API port")] == ["The API listens on port 8080"]
     assert len(mem.related_to_topic("API port")) == len(_live(mem)) == 2
+
+
+def test_the_eval_adapter_uses_the_embedder_it_reports(monkeypatch) -> None:
+    from eval.adapters.midas_adapter import MidasAdapter
+
+    monkeypatch.setenv("MIDAS_EMBEDDER", "auto")  # a bare Memory() would load the local model
+    assert type(MidasAdapter()._mem.embedder).__name__ == "HashingEmbedder"

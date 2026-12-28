@@ -21,6 +21,7 @@ import math
 import re
 import time
 import uuid
+import warnings
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Protocol, runtime_checkable
 
@@ -52,9 +53,12 @@ def _default_embedder() -> Embedder:
             from .embeddings import LocalEmbedder
 
             return LocalEmbedder()
-        except Exception:
+        except Exception as exc:
             if os.getenv("MIDAS_EMBEDDER", "").lower() == "local":
                 raise  # explicitly asked for local but it's unavailable
+            if not isinstance(exc, ImportError):  # installed, but the model could not be loaded
+                warnings.warn(f"Midas is using the lexical hashing embedder: the local model failed ({exc}). "
+                              "Set MIDAS_EMBEDDER=hashing to choose it.", RuntimeWarning, stacklevel=3)
     return HashingEmbedder()
 
 # Temporal horizons for tiering (short -> medium -> long). Recency-based and orthogonal to

@@ -89,15 +89,15 @@ Deterministic results (hashing embedder, `--context-only`, no LLM anywhere):
 
 | adapter | ctx_current | ctx_stale | ctx_contradict | avg_tokens |
 |---|---:|---:|---:|---:|
-| midas (supersede=on) | 1.00 | **0.86** | **0.86** | **94** |
-| midas (supersede=off) | 1.00 | 1.00 | 1.00 | 113 |
+| midas (supersede=on) | 1.00 | **0.71** | **0.71** | **75** |
+| midas (supersede=off) | 1.00 | 1.00 | 1.00 | 112 |
 
 Reading it: with belief revision **off**, every updated fact drags its stale twin into the context
 (ctx_stale 1.00 — the adversarial construction works). Turning supersession **on** starts retiring
-stale copies (0.86) and shrinks the context, **without ever losing a current value (ctx_current
+stale copies (0.71) and shrinks the context, **without ever losing a current value (ctx_current
 stays 1.00) and without one wrongful entity supersession** — all four confusable questions keep
-recall@k 1.00 and their correct value in context, because supersession is gated on entity overlap
-and ambiguity margin, not cosine similarity alone. The remaining 0.86 is the honest gap: several
+recall@k 1.00 and their correct value in context, because supersession is decided on what the
+two texts say, not on cosine similarity alone. The remaining 0.71 is the honest gap: several
 stale copies survive (see the failure cases below).
 
 ```bash
@@ -115,11 +115,13 @@ The direct answer to "how do you handle conflicting memories right now":
 1. **Typed belief revision via supersession chains** (`midas/memory.py: _maybe_supersede`). A new
    memory may mark an old one as superseded (`superseded_by` points old → new). The old record is
    **not deleted** — chains are auditable, and recall resolves a stale hit to its current head.
-2. **Gating, because over-supersession is worse than staleness.** A revision only happens if ALL of:
-   embedding similarity above a threshold (lowered when an explicit update cue like "actually /
-   moved to / no longer" is present); shared proper entities (Apollo never supersedes Artemis);
-   a content-word anchor; an ambiguity margin between the top two candidate heads; and optionally a
-   local NLI contradiction check (`midas/nli.py`, no LLM). Chat does not revise chat by default —
+2. **Gating, because over-supersession is worse than staleness.** Embedding similarity above a
+   threshold (lowered when an explicit update cue like "actually / moved to / no longer" is present)
+   only finds candidates. `midas/textmatch.py` then decides on the words, in English and Spanish: both
+   texts must describe the same subject and attribute, and differ in the value. Shared proper entities
+   still count (Apollo never supersedes Artemis), and a local NLI contradiction check is optional
+   (`midas/nli.py`, no LLM). An agent that knows which memory it is replacing can say so (`supersedes`).
+   Measured with `eval.revision_eval`. Chat does not revise chat by default —
    an earlier cue-only heuristic regressed temporal recall@k 0.95 → 0.76 and was rolled back
    (documented in `docs/long-horizon-memory.md`).
 3. **Superseded records are excluded from assembled context** (and protected from forgetting while

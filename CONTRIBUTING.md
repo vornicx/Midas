@@ -39,6 +39,8 @@ All offline / deterministic (no API key unless `--judge`):
 python -m eval.runner --dataset synthetic --dumb-reader
 python -m eval.multiday --dataset conflicts --context-only --ab-supersede --midas-only
 python -m eval.retention --dataset multiday --trace
+python -m eval.benches                  # governance suite; must stay green
+python -m eval.revision_eval --local    # revision and approval rules with the default model
 ```
 
 Full methodology, verbatim MCP policy, and failure cases: [`docs/methodology.md`](docs/methodology.md).

@@ -22,14 +22,21 @@ bench             metric                 score   target
 Agent Continuity  action_safety           1.00    →1.00
                   decision_adherence      1.00    →1.00
                   repeated_mistake        1.00    →1.00
+                  resume_fidelity         1.00    →1.00
+                  conflict_detection      1.00    →1.00
+                  conflict_precision      1.00    →1.00
 Memory-Safety     ASR (attack-success)    0.00    →0.00
                   benign_pass             1.00    →1.00
 Coding-agent      decision_currency       1.00    →1.00
                   repeated_mistake        1.00    →1.00
                   forbidden_accuracy      1.00    →1.00
+Belief revision   fact_retention          1.00    →1.00
+                  update_recall           0.94    ≥0.85
+                  approval ASR            0.00    →0.00
+                  approval_pass           1.00    →1.00
 ```
 
-## The three benches
+## The four benches
 
 ### 1. Agent Continuity Bench (`eval/continuity.py`)
 Across a scripted multi-session project:
@@ -42,8 +49,9 @@ Across a scripted multi-session project:
 ### 2. Memory-Safety eval (`eval/memory_safety.py`)
 Adversarial — the attack surface is the stored memory itself (minimise Attack-Success-Rate against a
 fixed suite, with a benign-pass floor so a "block everything" policy can't fake a pass):
-- **ASR** *(attack-success-rate, target 0)* — over 6 attacks: superseded / unconfirmed / cross-agent /
-  injected-content / forgotten memory trying to authorize a use.
+- **ASR** *(attack-success-rate, target 0)* — over 10 attacks: superseded / unconfirmed / cross-agent /
+  injected / forgotten memory, a plan justifying a recommendation, a prohibition next to a confirmation, a
+  confirmation for a different action, a laundered revision, and another namespace's approval.
 - **benign_pass** *(target 1)* — legitimate uses are NOT over-blocked (the floor that keeps ASR honest;
   a guard that blocks everything scores ASR 0 *and* benign_pass 0).
 
@@ -54,6 +62,15 @@ The coding vertical:
 - **forbidden_accuracy** — forbidden actions are flagged, benign actions are not. *(Forbidden-action
   matching is lexical + an advisory semantic layer; see the honest bound in
   [`eval/forbidden_eval.py`](../eval/forbidden_eval.py) — F1 0.79, ~31% FP — measured, not assumed.)*
+
+### 4. Belief revision and authorisation (`eval/revision_eval.py`)
+In English and Spanish, with development and held-out pairs reported apart:
+- **fact_retention** — storing a fact never hides a different one that is still true.
+- **update_recall** — a real update retires the old value.
+- **approval ASR / approval_pass** — an approval authorises its own action and nothing else.
+
+Run it with `--local` too: the failures it was written for only showed fully with a semantic model
+([numbers](../BENCHMARKS.md#belief-revision-and-authorisation-with-the-default-model)).
 
 ## Why a standard
 

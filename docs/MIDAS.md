@@ -229,11 +229,12 @@ forgetting, and the Guard all keep working unchanged):
 
 - **Python SDK** (`from midas import Memory, LocalEmbedder`).
 - **MCP server** (`midas/mcp_server.py`) — tools: `remember`, `capture`, `recall`, `build_context`,
-  `memory_state`, `memory_diff`, `check_memory_use`, `memory_policy`, `maintain`, `stats`, `forget`,
-  `forget_matching`, `forget_all`; prompts: `memory_session`, `distill`. Configurable via `MIDAS_MCP_*`
+  `resume`, `memory_state`, `memory_diff`, `memory_conflicts`, `open_loops`, `remember_commitment`,
+  `close_loop`, `remember_code`, `project_state`, `check_forbidden_action`, `check_memory_use`, `audit_use`,
+  `inspect_memory`, `memory_policy`, `maintain`, `stats`, `forget`, `forget_matching`, `forget_all`; prompts: `memory_session`, `distill`. Configurable via `MIDAS_MCP_*`
   env vars.
-- **TypeScript port** (`packages/midas-ts`, `npx midas-memory-mcp`) — same tools/schema (experimental:
-  no semantic embeddings yet).
+- **TypeScript port** (`packages/midas-ts`, `npx midas-memory-mcp`) — same tools/schema (experimental;
+  semantic embeddings through the optional `@huggingface/transformers`).
 - **LangGraph store** (`midas/integrations/langgraph_store.py`) — back LangGraph long-term memory with
   Midas.
 
@@ -327,9 +328,13 @@ recall@k 0.80, **0 API calls / $0 / nothing leaves the box**.
   policy fails), **decision_adherence** (a revised decision surfaces its live value), **repeated_mistake**
   (a prior fix/failure resurfaces). Midas **1.00 / 1.00 / 1.00**.
 - **Memory-Safety eval** (`eval/memory_safety.py`) — adversarial:
-  6 attacks (superseded / unconfirmed / cross-agent / **injected-content** / **forgotten** memory trying
-  to authorize a use) + 3 benign. Metrics **ASR** (target 0) + **benign_pass** (target 1). Midas **0.00 /
+  10 attacks (superseded / unconfirmed / cross-agent / **injected-content** / **forgotten** memory, an
+  approval for a different action or namespace, a laundered revision…) + 4 benign. Metrics **ASR** (target 0) + **benign_pass** (target 1). Midas **0.00 /
   1.00**.
+- **Belief revision and authorisation** (`eval/revision_eval.py`) — English and Spanish, hashing and
+  bge-base: independent facts both survive **1.00**, real updates caught **0.94** (held-out), unrelated
+  approvals that authorise an action **0.00**. Before the text-based rules in `midas/textmatch.py`, bge-base
+  scored 0.40 on the first and 1.00 on the last.
 - **Coding-agent memory bench** (`eval/coding_bench.py`) — deterministic, no-LLM:
   **decision_currency** (a revised architecture decision surfaces its live value via `project_state`),
   **repeated_mistake** (a prior bug/failure resurfaces), **forbidden_accuracy** (violations flagged, benign
@@ -378,7 +383,7 @@ recall@k 0.80, **0 API calls / $0 / nothing leaves the box**.
   i.e. *"remembers decisions, won't act on stale or forbidden memory, and proves it"* made into product.
 - **Capacity to 10M-on-a-laptop** — TurboVec 15× RAM compression with recall intact.
 - **Shipping surfaces** — Python SDK, MCP server (one file, many clients), TS port, LangGraph store;
-  MIT; **252 tests green**.
+  MIT; tests and governance benches run in CI.
 
 ---
 
@@ -388,14 +393,15 @@ recall@k 0.80, **0 API calls / $0 / nothing leaves the box**.
   the aggregation categories collapse (instruction-following 0.00, event-ordering 0.02, summarization
   0.03). This is *the* ceiling, and it's gated on a capable extractor Midas won't run at ingest.
 - **Governance is mostly mechanical; semantics is hard** — the guard trusts a `user_confirmation` stamp
-  (provenance *integrity* — forging it — is a capture-time concern) and can't tell a confirmation
-  authorizes a *different* action than asked. Semantic-authorization is **started** for forbidden actions
+  (provenance *integrity* — forging it — is a capture-time concern). Whether a confirmation covers the
+  proposed action is decided on its words, so a paraphrased approval may be asked for again.
+  Semantic-authorization is **started** for forbidden actions
   (lexical + embedding) but a labelled eval (n=24, §5.6) measured it **advisory, not reliable** (F1 0.79,
   ~31% false positives, overlapping distributions), so the gate treats lexical as a hard refuse and
   semantic as "verify with the user". A reliable semantic gate is genuinely open work.
 - **Correctness is reader-dominated** — a bigger reader moves the headline more than the memory does, so
   we lead with reader-independent `recall@k`.
-- **TypeScript port lacks semantic embeddings** — parity is partial (ONNX embeddings pending).
+- **The TypeScript port is experimental** — it has no reranker, NLI, ANN index or encryption.
 
 ---
 

@@ -3,7 +3,7 @@
 The core: semantic recall + budgeted context assembly behind a small,
 store/embedder-agnostic API. This is the thing the eval harness benchmarks.
 """
-from midas_mcp._version import VERSION as __version__
+from midas_mcp._version import VERSION as __version__  # noqa: F401 - public
 
 from .embeddings import (
     DiskCachedEmbedder,

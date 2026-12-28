@@ -53,8 +53,8 @@ def test_forget_decayed_protects_durable_kinds_even_at_low_value() -> None:
     m = _mem()
     # An OLD, low-importance fact has a low memory_value, but is durable -> must survive.
     fact = m.remember("user is allergic to penicillin", kind="fact", importance=1, created_at=NOW - 90 * DAY)
-    pref = m.remember("prefers dark mode", kind="preference", importance=1, created_at=NOW - 90 * DAY)
-    constraint = m.remember("never deploy on Fridays", kind="constraint", importance=1, created_at=NOW - 90 * DAY)
+    m.remember("prefers dark mode", kind="preference", importance=1, created_at=NOW - 90 * DAY)
+    m.remember("never deploy on Fridays", kind="constraint", importance=1, created_at=NOW - 90 * DAY)
     assert m.memory_value(fact, now=NOW) < 0.9  # genuinely low value...
     forgotten = m.forget_decayed(now=NOW, min_value=1.0)  # ...threshold that would drop everything
     assert forgotten == []  # all three are durable -> nothing unprotected to drop
