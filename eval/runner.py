@@ -20,6 +20,8 @@ import random
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from midas.embeddings import _DEFAULT_MODEL
+
 from .adapters.midas_adapter import MidasAdapter
 from .adapters.mem0_adapter import Mem0Adapter
 from .adapters.base import MemoryAdapter
@@ -592,7 +594,7 @@ def main() -> None:
     parser.add_argument("--beam-dual-rounds", type=int, default=0, help="BEAM: dual-granularity — index single turns AND N-turn rounds together (0 = off)")
     parser.add_argument("--longmemeval-abstention", action="store_true", help="LongMemEval: load only the abstention (unanswerable) questions, to measure Calibrated/abstention")
     parser.add_argument("--local", action="store_true", help="use local fastembed semantic embeddings (no key)")
-    parser.add_argument("--local-model", type=str, default="BAAI/bge-base-en-v1.5", help="fastembed model for --local (e.g. sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2)")
+    parser.add_argument("--local-model", type=str, default=_DEFAULT_MODEL, help="fastembed model for --local (default: the one Midas ships)")
     parser.add_argument("--local-batch-size", type=int, default=32, help="local embedder batch size")
     parser.add_argument("--local-max-text-chars", type=int, default=2000, help="truncate local embedding inputs")
     parser.add_argument("--no-local-embedding-cache", action="store_true", help="disable local SQLite embedding cache")

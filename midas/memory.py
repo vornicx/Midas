@@ -25,7 +25,7 @@ import warnings
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Protocol, runtime_checkable
 
-from .embeddings import Embedder, HashingEmbedder, cosine
+from .embeddings import Embedder, HashingEmbedder, cosine, embed_query, model_for
 from .importance import ContentImportance
 from .index import scan_records
 from .policy import DEFAULT_POLICY, MemoryPolicy
@@ -34,6 +34,10 @@ from .textmatch import mentions, restates, revises
 from .types import MEMORY_PROVENANCE, MemoryKind, MemoryProvenance, MemoryRecord, RecallHit
 
 RECENCY_HALF_LIFE_DAYS = 30.0
+# How much a cross-encoder point moves a hit against its cosine similarity. Measured on LoCoMo, two
+# embedders, dev and held-out (BENCHMARKS, "Ranking"): anything from 0.02 to 0.05 works alike.
+_RERANK_WEIGHT = 0.03
+_RERANK_RANGE = 11.0  # the logits of the shipped model span about -11…11
 DEFAULT_RECALL_LIMIT = 6
 # Acting in the world needs STRONG evidence, not just a retrieved one: a memory must be at least this
 # relevant to authorize an external/destructive action via the Guard. This is only a prefilter: it
@@ -42,7 +46,18 @@ DEFAULT_RECALL_LIMIT = 6
 GUARD_ACTION_MIN_RELEVANCE = 0.25
 
 
-def _default_embedder() -> Embedder:
+def _strength(similarity: float, logit: float) -> float:
+    """Similarity and the cross-encoder's score on one 0-1 scale that does not saturate."""
+    logit = max(-_RERANK_RANGE, min(_RERANK_RANGE, logit)) + _RERANK_RANGE
+    return (similarity + _RERANK_WEIGHT * logit) / (1 + 2 * _RERANK_WEIGHT * _RERANK_RANGE)
+
+
+def _confidence(best: RecallHit) -> float:
+    """How likely it is that memory holds an answer at all, from the best hit."""
+    return min(1.0, max(0.0, (best.relevance + 0.3 * best.importance_norm + 0.2 * best.recency) / 1.5))
+
+
+def _default_embedder(store: object = None) -> Embedder:
     """The best available embedder for a bare `Memory()`: LocalEmbedder (real semantic quality) when
     fastembed is installed, else the offline HashingEmbedder. So `pip install "midas-memory[local]"`
     upgrades recall with zero code change. Override with MIDAS_EMBEDDER=hashing|local (default auto)."""
@@ -52,7 +67,7 @@ def _default_embedder() -> Embedder:
         try:
             from .embeddings import LocalEmbedder
 
-            return LocalEmbedder()
+            return LocalEmbedder(model_for("local", getattr(store, "embedding_dimensions", set)()))
         except Exception as exc:
             if os.getenv("MIDAS_EMBEDDER", "").lower() == "local":
                 raise  # explicitly asked for local but it's unavailable
@@ -206,8 +221,10 @@ class Memory:
         calibration_reranker: Reranker | None = None,  # scores context for abstention; does NOT reorder
         now: Callable[[], float] | None = None,
         w_relevance: float = 1.0,
-        w_importance: float = 0.3,
-        w_recency: float = 0.2,
+        # Importance and recency settle near-ties. Any larger and an important memory about something else
+        # outranks the one that answers: 0.3 cost 3-4 points of recall@10 on LoCoMo (BENCHMARKS, "Ranking").
+        w_importance: float = 0.1,
+        w_recency: float = 0.05,
         supersede: bool = False,
         supersede_threshold: float = 0.55,
         supersede_pool: int = 20,
@@ -234,7 +251,7 @@ class Memory:
         lexical_index_factory: Callable[[list[MemoryRecord]], Any] | None = None,  # hybrid lexical backend; None = BM25
     ) -> None:
         self.store = store if store is not None else InMemoryStore()
-        self.embedder = embedder if embedder is not None else _default_embedder()
+        self.embedder = embedder if embedder is not None else _default_embedder(self.store)
         self.reranker = reranker
         self._calibration_reranker = calibration_reranker
         self._now = now if now is not None else time.time
@@ -661,7 +678,7 @@ class Memory:
         anchor_boost: float = 0.0,
         mmr_lambda: float = 0.0,
     ) -> list[RecallHit]:
-        q_emb = self.embedder.embed(query)
+        q_emb = embed_query(self.embedder, query)
         # `now` is the query's reference time (e.g. when the question is asked); recency decays
         # relative to it, so "what is my current X" favours the most recent evidence. Defaults to
         # the wall clock, which leaves time-agnostic datasets behaving exactly as before.
@@ -718,12 +735,16 @@ class Memory:
             # Fused lexical+semantic relevance (RRF by default; see _hybrid_candidates) — a lexical
             # match the bi-encoder ranked low still earns relevance and survives the top-k cut.
             # (No cross-encoder here — it reorders within-budget items but doesn't change recall.)
-            relevances = [relevance_map.get(rec.id, max(0.0, cos)) for cos, rec in candidates]
+            relevances = strengths = [relevance_map.get(rec.id, max(0.0, cos)) for cos, rec in candidates]
         else:
-            relevances = [max(0.0, cos) for cos, _ in candidates]
+            relevances = strengths = [max(0.0, cos) for cos, _ in candidates]
             if self.reranker is not None:
                 raw = _rerank_scores(self.reranker, query, [rec.content for _, rec in candidates])
                 if raw is not None:
+                    # Two readings of one judgement. `relevance` says whether a memory is about the question
+                    # (it feeds the floors). It saturates at 1, so for the order the raw scores are added up:
+                    # otherwise every good match ties, and importance decides.
+                    strengths = [_strength(cosine, s) for s, cosine in zip(raw, relevances)]
                     relevances = [max(_sigmoid(s), cosine) for s, cosine in zip(raw, relevances)]
 
         # Relative parsimony floor: drop hits far below the query's own best hit. Unlike the
@@ -738,7 +759,7 @@ class Memory:
         abs_floor = min_relevance if min_relevance is not None else getattr(self.embedder, "min_relevance", 0.0)
 
         hits: list[RecallHit] = []
-        for (_, record), relevance in zip(candidates, relevances):
+        for (_, record), relevance, strength in zip(candidates, relevances, strengths):
             if abs_floor and relevance < abs_floor:
                 continue  # parsimony: drop no-overlap / low-value hits rather than pad the budget
             if ratio_floor is not None and relevance < ratio_floor:
@@ -747,7 +768,7 @@ class Memory:
             age_days = max(0.0, (now - record.updated_at) / 86_400.0)
             recency = math.exp(-age_days / RECENCY_HALF_LIFE_DAYS)
             score = (
-                self.w_relevance * relevance
+                self.w_relevance * strength
                 + self.w_importance * importance_norm
                 + self.w_recency * recency
             )
@@ -774,7 +795,8 @@ class Memory:
                     recency = math.exp(-age_days / RECENCY_HALF_LIFE_DAYS)
                     by_id[rec.id] = RecallHit(
                         rec,
-                        self.w_relevance * rel + self.w_importance * importance_norm + self.w_recency * recency,
+                        self.w_relevance * (_strength(rel, 0.0) if strengths is not relevances else rel)
+                        + self.w_importance * importance_norm + self.w_recency * recency,
                         rel,
                         importance_norm,
                         recency,
@@ -942,13 +964,7 @@ class Memory:
         if not hits:
             return hits, 0.0
         
-        # Confidence is based on the top hit's score (normalized 0-1)
-        # A score above the abstention threshold means we're confident
-        top_score = hits[0].score
-        # Normalize score to 0-1 range based on maximum possible score
-        max_possible = self.w_relevance * 1.0 + self.w_importance * 1.0 + self.w_recency * 1.0
-        confidence = min(1.0, max(0.0, top_score / max_possible))
-        return hits, confidence
+        return hits, _confidence(hits[0])
 
     def guard_reliance(
         self,
@@ -1256,8 +1272,7 @@ class Memory:
                 raw = _rerank_scores(self._calibration_reranker, query, [r.content for r in chosen_records])
                 if raw is not None:
                     cal = max(_sigmoid(s) for s in raw)
-            top_conf = min(1.0, max(0.0, hits[0].score / (
-                self.w_relevance + self.w_importance + self.w_recency)))
+            top_conf = _confidence(hits[0])
             if ent is not None and ent < self._abstention_entailment_floor:
                 # No turn entails an answer -> drop the tempting snippets so the only honest reply is
                 # "I don't know" (a soft caution backfires: the reader scrutinises and confabulates).

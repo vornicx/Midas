@@ -283,7 +283,8 @@ def build_memory() -> Memory:
         from midas import InMemoryStore
 
         store = InMemoryStore(ann_threshold=10_000)
-    embedder, reranker = (legacy_embedder, None) if legacy_embedder is not None else mcp_embeddings()
+    embedder, reranker = (legacy_embedder, None) if legacy_embedder is not None else mcp_embeddings(
+        widths=getattr(store, "embedding_dimensions", set)())
     nli = None
     if _USE_NLI:
         from midas.nli import LocalNLI

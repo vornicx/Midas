@@ -133,7 +133,7 @@ def test_reindex_makes_old_memories_searchable_again(db, capsys) -> None:
 
 def test_reindex_changes_nothing_without_the_model(db, monkeypatch, capsys) -> None:
     Memory(store=SQLiteStore(db), embedder=HashingEmbedder(dim=64)).remember("old fact")
-    monkeypatch.setattr(cli, "_load_embedder", lambda _: HashingEmbedder())
+    monkeypatch.setattr(cli, "_load_embedder", lambda _, **kw: HashingEmbedder())
     monkeypatch.setenv("MIDAS_MCP_EMBEDDER", "local")
     assert _reindex(db) == 1 and "nothing was changed" in capsys.readouterr().err
     with SQLiteStore(db) as store:

@@ -16,14 +16,43 @@ import re
 import sqlite3
 import struct
 import threading
+from collections.abc import Collection
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from .policy import env_int
 
 _WORD = re.compile(r"\w+", re.UNICODE)
-_DEFAULT_MODEL = "BAAI/bge-base-en-v1.5"
-_MULTILINGUAL_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+_DEFAULT_MODEL = "Snowflake/snowflake-arctic-embed-m-v2.0"
+# What `local` and `multilingual` meant before 1.2, by vector width. A store written with one of them keeps
+# it until `midas reindex`: vectors from two models cannot be compared.
+_FORMER_MODELS = {"local": (768, "BAAI/bge-base-en-v1.5"),
+                  "multilingual": (384, "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")}
+
+# Multilingual. On English it orders as well as the one before it, and in Spanish clearly better.
+_RERANKER = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
+_FORMER_RERANKER = "Xenova/ms-marco-MiniLM-L-6-v2"
+
+
+@dataclass(frozen=True)
+class _ModelSpec:
+    """A model fastembed does not ship, and how it wants to be used."""
+
+    file: str
+    model_dim: int
+    dim: int
+    query_prefix: str
+    size_gb: float
+    license: str
+
+
+_RERANKERS = {_RERANKER: ("onnx/model_quint8_avx2.onnx", 0.12, "apache-2.0")}
+_MODELS = {
+    # 760 of its 768 dimensions: it is trained to be cut, and a width of its own means its vectors can
+    # never be mistaken for bge's in a store (or by an older client).
+    _DEFAULT_MODEL: _ModelSpec("onnx/model_quantized.onnx", 768, 760, "query: ", 0.31, "apache-2.0"),
+}
 
 
 def tokenize(text: str) -> list[str]:
@@ -38,6 +67,11 @@ class Embedder(Protocol):
     def embed(self, text: str) -> list[float]: ...
 
     def embed_many(self, texts: list[str]) -> list[list[float]]: ...
+
+
+def embed_query(embedder: object, text: str) -> list[float]:
+    """Embed a question. Embedders without a separate way to do it treat it like any text."""
+    return getattr(embedder, "embed_query", embedder.embed)(text)
 
 
 class HashingEmbedder:
@@ -110,6 +144,9 @@ class TruncatedEmbedder:
 
     def embed_many(self, texts: list[str]) -> list[list[float]]:
         return [self._truncate(v) for v in self.inner.embed_many(texts)]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._truncate(embed_query(self.inner, text))
 
 
 class Model2VecEmbedder:
@@ -201,6 +238,9 @@ class DiskCachedEmbedder:
 
     def embed(self, text: str) -> list[float]:
         return self.embed_many([text])[0]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self.embed(getattr(self.inner, "query_prefix", "") + text)
 
     def embed_many(self, texts: list[str]) -> list[list[float]]:
         if not texts:
@@ -317,7 +357,7 @@ def configure_local_model_cache(cache_dir: str | Path | None = None) -> str:
 
 class LocalEmbedder:
     """Real local semantic embeddings via fastembed (ONNX — no API key, no torch).
-    First use downloads a small model (~130 MB). Install: `uv pip install fastembed`."""
+    First use downloads the model (~310 MB). Install: `uv pip install fastembed`."""
 
     _MAX_TEXT_CHARS = 2000
 
@@ -333,12 +373,16 @@ class LocalEmbedder:
         self.cache_dir = configure_local_model_cache(cache_dir)
         from fastembed import TextEmbedding  # lazy import — optional dependency
 
-        self._model = TextEmbedding(model_name=model_name, cache_dir=self.cache_dir, threads=threads)
+        spec = _MODELS.get(model_name)
+        if spec:
+            _register(model_name, spec)
+        self._model = _load_model(TextEmbedding, model_name, self.cache_dir, threads)
         self.model_name = model_name
+        self.query_prefix = spec.query_prefix if spec else ""
         # Dimension from the model's own registry entry — hardcoding 768 poisoned the disk cache
         # for any non-default model (e.g. multilingual MiniLM is 384-d: blobs were written with a
         # wrong dim label and failed to decode on the next session).
-        self.dim = next(
+        self.dim = spec.dim if spec else next(
             (
                 int(m["dim"])
                 for m in TextEmbedding.list_supported_models()
@@ -351,14 +395,18 @@ class LocalEmbedder:
 
     def embed(self, text: str) -> list[float]:
         vec = next(iter(self._model.embed([text[: self.max_text_chars]], batch_size=1)))
-        return l2_normalize([float(x) for x in vec])
+        return l2_normalize([float(x) for x in vec[: self.dim]])
+
+    def embed_query(self, text: str) -> list[float]:
+        """A question, which some models expect to be marked as one."""
+        return self.embed(self.query_prefix + text)
 
     def embed_many(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
         capped = [text[: self.max_text_chars] for text in texts]
         return [
-            l2_normalize([float(x) for x in vec])
+            l2_normalize([float(x) for x in vec[: self.dim]])
             for vec in self._model.embed(capped, batch_size=self.batch_size)
         ]
 
@@ -370,7 +418,7 @@ class LocalReranker:
 
     def __init__(
         self,
-        model_name: str = "Xenova/ms-marco-MiniLM-L-6-v2",
+        model_name: str = _RERANKER,
         *,
         cache_dir: str | Path | None = None,
         threads: int | None = None,
@@ -378,7 +426,9 @@ class LocalReranker:
         self.cache_dir = configure_local_model_cache(cache_dir)
         from fastembed.rerank.cross_encoder import TextCrossEncoder  # lazy, optional
 
-        self._model = TextCrossEncoder(model_name=model_name, cache_dir=self.cache_dir, threads=threads)
+        if model_name in _RERANKERS:
+            _register_reranker(model_name)
+        self._model = _load_model(TextCrossEncoder, model_name, self.cache_dir, threads)
         self.model_name = model_name
 
     # Cross-encoders cap the query+doc PAIR at ~512 tokens; oversized input crashes the ONNX
@@ -401,44 +451,96 @@ class LocalReranker:
             return [-math.inf] * len(docs)
 
 
-def describe_embedder(choice: str) -> dict[str, object]:
+def _downloaded(model: dict, cache_dir: str | Path) -> bool:
+    folder = "models--" + (model["sources"].get("hf") or model["model"]).replace("/", "--")
+    return any((Path(cache_dir) / folder / "snapshots").rglob("*.onnx"))
+
+
+def _load_model(kind, name: str, cache_dir: str | Path, threads: int | None):
+    """Load a fastembed model. One that is already here is loaded without asking the network about it."""
+    known = next((m for m in kind.list_supported_models() if m["model"] == name), None)
+    if known and _downloaded(known, cache_dir):
+        try:
+            return kind(model_name=name, cache_dir=cache_dir, threads=threads, local_files_only=True)
+        except Exception as exc:  # incomplete or damaged: download it again
+            print(f"[midas] could not load the cached {name} ({exc}); fetching it", file=sys.stderr)
+    return kind(model_name=name, cache_dir=cache_dir, threads=threads)
+
+
+def _register(name: str, spec: _ModelSpec) -> None:
+    from fastembed import TextEmbedding
+    from fastembed.common.model_description import ModelSource, PoolingType
+
+    if any(m["model"] == name for m in TextEmbedding.list_supported_models()):
+        return
+    TextEmbedding.add_custom_model(
+        model=name, pooling=PoolingType.CLS, normalization=True, sources=ModelSource(hf=name),
+        dim=spec.model_dim, model_file=spec.file, license=spec.license, size_in_gb=spec.size_gb)
+
+
+def _register_reranker(name: str) -> None:
+    from fastembed.common.model_description import ModelSource
+    from fastembed.rerank.cross_encoder import TextCrossEncoder
+
+    if any(m["model"] == name for m in TextCrossEncoder.list_supported_models()):
+        return
+    file, size, license_ = _RERANKERS[name]
+    TextCrossEncoder.add_custom_model(model=name, sources=ModelSource(hf=name), model_file=file,
+                                      license=license_, size_in_gb=size)
+
+
+def model_for(choice: str, widths: Collection[int] = ()) -> str:
+    """The model a `MIDAS_MCP_EMBEDDER` value stands for in a store holding vectors of these widths."""
+    name = choice.lower()
+    if name == "hashing" or "/" in choice:
+        return choice if "/" in choice else name
+    width, former = _FORMER_MODELS.get(name, _FORMER_MODELS["local"])
+    return former if width in widths and _MODELS[_DEFAULT_MODEL].dim not in widths else _DEFAULT_MODEL
+
+
+def describe_embedder(choice: str, widths: Collection[int] = ()) -> dict[str, object]:
     """What a `MIDAS_MCP_EMBEDDER` value stands for, without loading or downloading anything:
     `dim`, and for a model its `model` name and whether its files are already on this machine."""
     if choice.lower() == "hashing":
         return {"model": None, "dim": 256, "ready": True}
-    model = {"multilingual": _MULTILINGUAL_MODEL}.get(choice.lower(), choice if "/" in choice else _DEFAULT_MODEL)
+    model = model_for(choice, widths)
     from fastembed import TextEmbedding
 
+    if spec := _MODELS.get(model):
+        _register(model, spec)
     known = next((m for m in TextEmbedding.list_supported_models() if m["model"] == model), None)
     if known is None:
         return {"model": model, "dim": None, "ready": False}
-    folder = "models--" + (known["sources"].get("hf") or model).replace("/", "--")
-    cache = _default_cache_root() / "fastembed" / folder / "snapshots"
-    return {"model": model, "dim": int(known["dim"]), "ready": any(cache.rglob("*.onnx"))}
+    return {"model": model, "dim": spec.dim if spec else int(known["dim"]), 
+            "ready": _downloaded(known, _default_cache_root() / "fastembed")}
 
 
-def mcp_embeddings(*, with_reranker: bool = True) -> tuple[Embedder, LocalReranker | None]:
-    """Select the same model for MCP capture and offline CLI imports."""
+def mcp_embeddings(*, with_reranker: bool = True,
+                   widths: Collection[int] = ()) -> tuple[Embedder, LocalReranker | None]:
+    """Select the same model for MCP capture and offline CLI imports. `widths` are the vector widths the
+    store already holds, which decide whether `local` is today's default or the model it was written with."""
     choice = os.getenv("MIDAS_MCP_EMBEDDER", "local")
     name = choice.lower()
     if name == "hashing":
         return HashingEmbedder(), None
     threads = max(1, env_int("MIDAS_MCP_MODEL_THREADS", 2))
     try:
-        if name == "multilingual":
-            choice = _MULTILINGUAL_MODEL
+        embedder = LocalEmbedder(model_name=model_for(choice, widths), threads=threads)
         if "/" in choice:
-            return LocalEmbedder(model_name=choice, threads=threads), None
-        embedder = LocalEmbedder(threads=threads)
+            return embedder, None
     except Exception as exc:
         print(f"[midas] local embedder unavailable ({exc}); using hashing", file=sys.stderr)
         return HashingEmbedder(), None
     reranker = None
     if with_reranker:
-        try:
-            reranker = LocalReranker(threads=threads)
-        except Exception as exc:
-            print(f"[midas] local reranker unavailable ({exc}); using semantic similarity", file=sys.stderr)
+        for model in (_RERANKER, _FORMER_RERANKER):  # upgraded while offline: the old one is still here
+            try:
+                reranker = LocalReranker(model, threads=threads)
+                break
+            except Exception as exc:
+                failure = exc
+        else:
+            print(f"[midas] local reranker unavailable ({failure}); using semantic similarity", file=sys.stderr)
     return embedder, reranker
 
 

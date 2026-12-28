@@ -416,19 +416,29 @@ def _split_settings(db: str) -> list[str]:
             if len(set(found.values())) > 1]
 
 
-def _load_embedder(db: str):
-    """The clients' embedder, saying so first when that means a long download."""
+def _stored_widths(db: str) -> set[int]:
+    from midas.sqlite_store import SQLiteStore
+
+    if not Path(db).exists():
+        return set()
+    with SQLiteStore(db) as store:
+        return store.embedding_dimensions()
+
+
+def _load_embedder(db: str, *, current: bool = False):
+    """The clients' embedder, saying so first when that means a long download. A store keeps the model it
+    was written with, unless `current` asks for today's."""
     from midas.embeddings import describe_embedder, mcp_embeddings
 
-    choice = _embedder_choice(db)
+    choice, widths = _embedder_choice(db), set() if current else _stored_widths(db)
     try:
-        if not describe_embedder(choice)["ready"]:
+        if not describe_embedder(choice, widths)["ready"]:
             print(f"Downloading the embedding model for `{choice}` (once, a few hundred MB)…",
                   file=sys.stderr, flush=True)
     except ImportError:
         pass  # mcp_embeddings reports the fallback
     os.environ["MIDAS_MCP_EMBEDDER"] = choice
-    return mcp_embeddings(with_reranker=False)[0]
+    return mcp_embeddings(with_reranker=False, widths=widths)[0]
 
 
 def _check_dimensions(store, embedder) -> None:
@@ -612,6 +622,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     update = check_updates()
     checks: list[dict] = []
     stored: set[int] = set()
+    notes: list[str] = []  # worth knowing, nothing wrong
 
     def check(good: bool, label: str, hint: str = "") -> None:
         checks.append({"ok": good, "check": label, "hint": hint if (hint and not good) else None})
@@ -637,15 +648,18 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     choice = _embedder_choice(db)
     try:
-        from midas.embeddings import describe_embedder
+        from midas.embeddings import describe_embedder, model_for
 
-        embedder = describe_embedder(choice)
+        embedder = describe_embedder(choice, stored)
         check(True, f"embedder `{choice}`: " + ("model downloaded" if embedder["ready"] else
               "model not downloaded yet (happens on first use, needs network)"))
         others = stored - {embedder["dim"]} if embedder["dim"] else set()
         check(not others, "stored vectors match the embedder",
               f"{'/'.join(map(str, sorted(others)))}-dimension vectors from another model are invisible to "
               "semantic recall — run `midas reindex`")
+        if embedder["model"] != model_for(choice):
+            notes.append(f"this store still uses {embedder['model']}. The current default finds more, above all "
+                         "outside English: run `midas reindex`, then restart your clients")
     except ImportError:
         check(False, "local embedder (fastembed)",
               'install `uv tool install "midas-memory[mcp,local]"` — Midas falls back to hashing meanwhile')
@@ -681,6 +695,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             "ok": ok,
             "update": update,
             "checks": checks,
+            "notes": notes,
             "clients_wired": wired,
         }, indent=2))
         return 0 if ok else 1
@@ -690,6 +705,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         print(notice)
     for c in checks:
         print(f"  {'✓' if c['ok'] else '⚠'}  {c['check']}" + (f"  — {c['hint']}" if c["hint"] else ""))
+    for note in notes:
+        print(f"  ·  {note}")
     print("\n" + ("Everything looks good." if ok else "Some checks need attention (see ⚠ above)."))
     return 0 if ok else 1
 
@@ -987,7 +1004,7 @@ def cmd_reindex(args: argparse.Namespace) -> int:
     with SQLiteStore(db) as store:
         records = [(r.id, r.content, 0 if r.embedding is None else len(r.embedding))
                    for r in store.iter_records()]
-        embedder = _load_embedder(db)
+        embedder = _load_embedder(db, current=True)
         if choice.lower() != "hashing" and type(embedder).__name__ == "HashingEmbedder":
             print(f"The `{choice}` model could not be loaded, so nothing was changed. "
                   "Use `--embedder hashing` for word-based vectors.", file=sys.stderr)
@@ -1006,6 +1023,8 @@ def cmd_reindex(args: argparse.Namespace) -> int:
             if sys.stderr.isatty():
                 print(f"\r{offset + len(batch)}/{len(stale)}", end="", file=sys.stderr, flush=True)
     print(f"re-embedded {done} of {len(records)} memories with `{choice}` ({embedder.dim} dimensions).")
+    if _wired_env(db):
+        print("Restart your MCP clients: a running one still searches with the previous vectors.")
     if used := {env.get("MIDAS_MCP_EMBEDDER") or "local" for _, env in _wired_env(db)} - {choice}:
         print(f"⚠  your clients are configured with {', '.join(sorted(used))}: run "
               f"`midas init --embedder {choice}` and restart them.")
@@ -1234,7 +1253,7 @@ def main() -> None:
     pi.add_argument("--dry-run", action="store_true", help="show what would change, write nothing")
     pi.add_argument("--all", action="store_true", help="also configure clients that aren't installed yet")
     pi.add_argument("--force", action="store_true", help="replace an existing midas entry with the defaults")
-    pi.add_argument("--embedder", help="local (English, default), multilingual, hashing, or a fastembed "
+    pi.add_argument("--embedder", help="local (default, multilingual), hashing, or a fastembed "
                     "model name")
     pi.add_argument("--project-scoped", action="store_true",
                     help="memory auto-separates per project (git repo / cwd) instead of one shared pool")
@@ -1305,7 +1324,7 @@ def main() -> None:
 
     pr = sub.add_parser("reindex", help="re-embed stored memories after changing the embedding model")
     pr.add_argument("--db")
-    pr.add_argument("--embedder", help="local, multilingual, hashing, or a fastembed model name "
+    pr.add_argument("--embedder", help="local, hashing, or a fastembed model name "
                     "(default: the one your MCP clients use)")
     pr.add_argument("--all", action="store_true", help="re-embed every memory, not just mismatched ones "
                     "(needed between two models of the same width)")
