@@ -43,8 +43,9 @@ packages:
 or install both globally, `npm i -g midas-memory-mcp @huggingface/transformers`, and use the command
 `midas-mcp`. Installing it only in your project's folder does not work: the server would not find it.
 
-The model is bge-base-en-v1.5 (768 dimensions), the Python default, downloaded once on first use. It is the
-8-bit version; its vectors have a cosine of about 0.99 with Python's, so both can search one store.
+The model is snowflake-arctic-embed-m-v2.0, multilingual, the Python default, downloaded once on first use
+(about 310 MB). Its vectors are identical to Python's, so both can search one store. A store created before 1.2
+keeps the model it was written with (bge-base) until you run `midas reindex`.
 
 **Use one model per store.** Vectors of different models cannot be compared, so memories written with another
 one do not show up in semantic recall; the server says so on stderr and in `stats`. Two cases to know:

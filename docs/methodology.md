@@ -14,8 +14,8 @@ All metrics below are **deterministic and $0** (no API key) unless explicitly ma
   `adapter.query(question.text)` in `eval/runner.py` and `build_context(question, ...)` in
   `eval/adapters/midas_adapter.py`. There is no LLM (or heuristic) reformulation step anywhere
   between the dataset question and retrieval.
-- **No LLM at ingest.** Ingest is local ONNX embedding only (`BAAI/bge-base-en-v1.5`, or an offline
-  hashing embedder). The runner's cost table reports `memory-layer LLM: 0 (none)` for Midas because
+- **No LLM at ingest.** Ingest is local ONNX embedding only (`snowflake-arctic-embed-m-v2.0`, or an offline
+  hashing embedder; results published before 1.2 used `bge-base-en-v1.5`). The runner's cost table reports `memory-layer LLM: 0 (none)` for Midas because
   there is literally no model call to hide.
 - **No gold leakage.** Gold supporting turns for LongMemEval come from the dataset's own
   `has_answer=true` annotations inside `answer_session_ids` (`eval/datasets.py`); LoCoMo gold comes

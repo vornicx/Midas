@@ -4,7 +4,9 @@ export {
   HashingEmbedder,
   LocalEmbedder,
   cosine,
+  embedQuery,
   l2Normalize,
+  resolveModel,
   tokenize,
   type Embedder,
 } from "./embeddings.js";

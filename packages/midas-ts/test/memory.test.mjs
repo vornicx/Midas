@@ -345,3 +345,25 @@ test("standing directives are pinned into every context", async () => {
   assert.match(text, /responde siempre en español/);
   assert.ok(!(await mem.buildContext("API port")).text.includes("español"));
 });
+
+test("a store keeps the model it was written with, and questions carry the query mark", async () => {
+  const { resolveModel, DEFAULT_LOCAL_MODEL } = await import("../dist/index.js");
+  assert.equal(resolveModel("local"), DEFAULT_LOCAL_MODEL);
+  assert.equal(resolveModel("multilingual"), DEFAULT_LOCAL_MODEL);
+  assert.equal(resolveModel("local", new Set([768])), "Xenova/bge-base-en-v1.5");
+  assert.equal(resolveModel("multilingual", new Set([384])), "Xenova/paraphrase-multilingual-MiniLM-L12-v2");
+  assert.equal(resolveModel("local", new Set([768, 760])), DEFAULT_LOCAL_MODEL);
+
+  const seen = [];
+  const hashing = new HashingEmbedder();
+  const embedder = {
+    dim: hashing.dim,
+    embed: (t) => (seen.push(t), hashing.embed(t)),
+    embedMany: (ts) => ts.map((t) => hashing.embed(t)),
+    embedQuery: (t) => (seen.push(`query: ${t}`), hashing.embed(t)),
+  };
+  const mem = new Memory({ embedder });
+  await mem.remember("The office cat is called Miso");
+  assert.equal((await mem.recall("office cat")).length, 1);
+  assert.deepEqual(seen, ["The office cat is called Miso", "query: office cat"]);
+});

@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 
 import { BM25 } from "./bm25.js";
 import { forbiddenRules } from "./coding.js";
-import { cosine, HashingEmbedder, type Embedder } from "./embeddings.js";
+import { cosine, embedQuery, HashingEmbedder, type Embedder } from "./embeddings.js";
 import { decideMemoryUse, type GuardDecision, type MemoryUse } from "./guard.js";
 import { contentImportance, isStandingInstruction, type ImportanceScorer } from "./importance.js";
 import { cpSlice, oneLine, pyRegExp, pySplit, pyStrip } from "./pytext.js";
@@ -212,8 +212,8 @@ export class Memory {
     this.store = opts.store ?? new InMemoryStore();
     this.embedder = opts.embedder ?? new HashingEmbedder();
     this.wRelevance = opts.wRelevance ?? 1.0;
-    this.wImportance = opts.wImportance ?? 0.3;
-    this.wRecency = opts.wRecency ?? 0.2;
+    this.wImportance = opts.wImportance ?? 0.1;
+    this.wRecency = opts.wRecency ?? 0.05;
     this.supersede = opts.supersede ?? false;
     this.supersedeThreshold = opts.supersedeThreshold ?? 0.55;
     this.supersedePool = opts.supersedePool ?? 20;
@@ -348,7 +348,7 @@ export class Memory {
   }
 
   async recall(query: string, opts: RecallOptions = {}): Promise<RecallHit[]> {
-    return this.recallEmbedded(query, await this.embedder.embed(query), opts);
+    return this.recallEmbedded(query, await embedQuery(this.embedder, query), opts);
   }
 
   private recallEmbedded(query: string, qEmb: Float32Array, opts: RecallOptions): RecallHit[] {
@@ -455,7 +455,7 @@ export class Memory {
   async guardReliance(query: string, opts: GuardOptions = {}): Promise<GuardDecision> {
     const use = opts.intendedUse ?? "planning";
     const highStakes = use === "external_action" || use === "destructive_action";
-    const qEmb = await this.embedder.embed(query);
+    const qEmb = await embedQuery(this.embedder, query);
     let similar: MemoryRecord[] = [];
     let records = this.recallEmbedded(query, qEmb, {
       limit: opts.limit,
@@ -599,7 +599,7 @@ export class Memory {
 
     let body = chosen.map(([, line]) => line).join("\n");
     if (hits.length && this.abstentionThreshold > 0) {
-      const confidence = hits[0].score / (this.wRelevance + this.wImportance + this.wRecency);
+      const confidence = (hits[0].relevance + 0.3 * hits[0].importanceNorm + 0.2 * hits[0].recency) / 1.5;
       if (confidence < this.abstentionThreshold) {
         body += "\n\n[Memory: confidence low - consider abstaining if unsure]";
       }
@@ -713,9 +713,7 @@ export class Memory {
   }
 
   memoryValue(record: MemoryRecord, now: number = this.now()): number {
-    const denom = this.wImportance + this.wRecency;
-    if (denom <= 0) return 0;
-    return (this.wImportance * ((record.importance - 1) / 4) + this.wRecency * recencyOf(record, now)) / denom;
+    return 0.6 * ((record.importance - 1) / 4) + 0.4 * recencyOf(record, now);
   }
 
   tier(record: MemoryRecord, now: number = this.now()): "short" | "medium" | "long" {

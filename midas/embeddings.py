@@ -37,7 +37,11 @@ _FORMER_RERANKER = "Xenova/ms-marco-MiniLM-L-6-v2"
 
 @dataclass(frozen=True)
 class _ModelSpec:
-    """A model fastembed does not ship, and how it wants to be used."""
+    """A model fastembed does not ship, and how it wants to be used.
+
+    These are 8-bit models that pick their scale from the whole batch, so a text's vector would depend on
+    its neighbours (0.95 similarity between the two). They run one text at a time: the same text always
+    gives the same vector, and without padding it costs little."""
 
     file: str
     model_dim: int
@@ -366,7 +370,7 @@ class LocalEmbedder:
         model_name: str = _DEFAULT_MODEL,
         *,
         cache_dir: str | Path | None = None,
-        batch_size: int = 32,
+        batch_size: int | None = None,
         max_text_chars: int | None = None,
         threads: int | None = None,
     ) -> None:
@@ -390,7 +394,7 @@ class LocalEmbedder:
             ),
             0,
         ) or len(next(iter(self._model.embed(["probe"], batch_size=1))))
-        self.batch_size = batch_size
+        self.batch_size = batch_size or (1 if spec else 32)
         self.max_text_chars = max_text_chars or self._MAX_TEXT_CHARS
 
     def embed(self, text: str) -> list[float]:
@@ -416,6 +420,8 @@ class LocalReranker:
     candidate documents by relevance to the query — sharper precision than bi-encoder
     cosine. First use downloads a small model. Used by Midas to refine the recall pool."""
 
+    _options: dict[str, int] = {}
+
     def __init__(
         self,
         model_name: str = _RERANKER,
@@ -430,6 +436,8 @@ class LocalReranker:
             _register_reranker(model_name)
         self._model = _load_model(TextCrossEncoder, model_name, self.cache_dir, threads)
         self.model_name = model_name
+        if model_name in _RERANKERS:
+            self._options = {"batch_size": 1}  # see _ModelSpec
 
     # Cross-encoders cap the query+doc PAIR at ~512 tokens; oversized input crashes the ONNX
     # runtime (seen on long real turns). Cap defensively — affects only the rerank score, not
@@ -446,7 +454,7 @@ class LocalReranker:
         q = query[: self._MAX_QUERY_CHARS]
         docs = [d[: self._MAX_DOC_CHARS] for d in documents]
         try:
-            return [float(s) for s in self._model.rerank(q, docs)]
+            return [float(s) for s in self._model.rerank(q, docs, **self._options)]
         except Exception:
             return [-math.inf] * len(docs)
 

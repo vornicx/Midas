@@ -1371,18 +1371,14 @@ class Memory:
 
     def memory_value(self, record: MemoryRecord, *, now: float | None = None) -> float:
         """Decay-based retention value in [0, 1] — how worth keeping a memory is, independent of any
-        query. It blends the two query-agnostic signals `recall()` already ranks by — **importance**
-        and **recency** — and is what `forget_decayed()` evicts the bottom of. (Relevance is excluded:
+        query. It blends the two query-agnostic signals, **importance** (0.6) and **recency** (0.4), and is what `forget_decayed()` evicts the bottom of. (Relevance is excluded:
         it depends on a query; forgetting is a query-free maintenance pass.) High = keep; low = a
         forgetting candidate (old AND unimportant). No LLM."""
         now = now if now is not None else self._now()
         importance_norm = (record.importance - 1) / 4
         age_days = max(0.0, (now - record.updated_at) / 86_400.0)
         recency = math.exp(-age_days / RECENCY_HALF_LIFE_DAYS)
-        denom = self.w_importance + self.w_recency
-        if denom <= 0:
-            return 0.0
-        return (self.w_importance * importance_norm + self.w_recency * recency) / denom
+        return 0.6 * importance_norm + 0.4 * recency
 
     def tier(self, record: MemoryRecord, *, now: float | None = None) -> str:
         """The memory's temporal horizon by age: 'short' (<= 1d), 'medium' (<= 1w), or 'long'

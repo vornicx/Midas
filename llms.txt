@@ -16,5 +16,6 @@ Key facts: ingest uses local embeddings only (no LLM calls, zero data egress, ~1
 ## Install
 
 - Python: `uv tool install "midas-memory[mcp,local]" && midas init` — [PyPI](https://pypi.org/project/midas-memory/)
-- Not working in English: `midas init --embedder multilingual` (then `midas reindex` for an existing store)
+- Block commands that break saved rules or destroy something the user did not ask for (Claude Code): `midas init --guard`
+- The default model is multilingual. A store created before 1.2: `midas reindex` to move it to that model
 - Node: `npx -y midas-memory-mcp` — [npm](https://www.npmjs.com/package/midas-memory-mcp)

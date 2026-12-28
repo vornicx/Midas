@@ -24,6 +24,12 @@ export interface Embedder {
   /** May be sync (HashingEmbedder) or async (LocalEmbedder) — callers `await` either. */
   embed(text: string): Float32Array | Promise<Float32Array>;
   embedMany(texts: string[]): Float32Array[] | Promise<Float32Array[]>;
+  /** A question, which some models expect to be marked as one. Without it, questions are like any text. */
+  embedQuery?(text: string): Float32Array | Promise<Float32Array>;
+}
+
+export async function embedQuery(embedder: Embedder, text: string): Promise<Float32Array> {
+  return embedder.embedQuery ? embedder.embedQuery(text) : embedder.embed(text);
 }
 
 export function l2Normalize(vec: Float32Array): Float32Array {
@@ -80,33 +86,47 @@ export class HashingEmbedder implements Embedder {
 // The same models under the names transformers.js publishes them, so one MIDAS_MCP_EMBEDDER value selects
 // the same vectors in the Python server and in this one.
 const MODELS: Record<string, string> = {
-  multilingual: "Xenova/paraphrase-multilingual-MiniLM-L12-v2",
   "sentence-transformers/paraphrase-multilingual-minilm-l12-v2": "Xenova/paraphrase-multilingual-MiniLM-L12-v2",
   "sentence-transformers/all-minilm-l6-v2": "Xenova/all-MiniLM-L6-v2",
   "baai/bge-small-en-v1.5": "Xenova/bge-small-en-v1.5",
   "baai/bge-base-en-v1.5": "Xenova/bge-base-en-v1.5",
   "baai/bge-large-en-v1.5": "Xenova/bge-large-en-v1.5",
 };
-export const DEFAULT_LOCAL_MODEL = "Xenova/bge-base-en-v1.5";
+export const DEFAULT_LOCAL_MODEL = "Snowflake/snowflake-arctic-embed-m-v2.0";
+/** How a model wants to be used, where it is not the usual way. The default keeps 760 of its 768
+ * dimensions so that its vectors cannot be mistaken for bge's (see midas/embeddings.py). */
+const SPECS: Record<string, { dim: number; queryPrefix: string }> = {
+  [DEFAULT_LOCAL_MODEL]: { dim: 760, queryPrefix: "query: " },
+};
+/** What `local` and `multilingual` meant before 1.2, by vector width. A store keeps the model it was
+ * written with until `midas reindex`. */
+const FORMER: Record<string, [number, string]> = {
+  local: [768, "Xenova/bge-base-en-v1.5"],
+  multilingual: [384, "Xenova/paraphrase-multilingual-MiniLM-L12-v2"],
+};
 
-/** The model a MIDAS_MCP_EMBEDDER value names. Anything that is not a known name or an `org/model` id
- * means the default, as in Python. */
-export function resolveModel(choice: string): string {
-  return MODELS[choice.toLowerCase()] ?? (choice.includes("/") ? choice : DEFAULT_LOCAL_MODEL);
+/** The model a MIDAS_MCP_EMBEDDER value names, for a store holding vectors of these widths. Anything that
+ * is not a known name or an `org/model` id means the default, as in Python. */
+export function resolveModel(choice: string, widths: ReadonlySet<number> = new Set()): string {
+  const named = MODELS[choice.toLowerCase()] ?? (choice.includes("/") ? choice : null);
+  if (named) return named;
+  const [width, former] = FORMER[choice.toLowerCase()] ?? FORMER.local;
+  return widths.has(width) && !widths.has(SPECS[DEFAULT_LOCAL_MODEL].dim) ? former : DEFAULT_LOCAL_MODEL;
 }
 
 type Extractor = (text: string, opts: object) => Promise<{ data: ArrayLike<number>; dims: number[] }>;
 
 /** Local semantic embeddings over ONNX (no API key; nothing leaves the machine after the one-time model
  * download). Backed by `@huggingface/transformers`, which is NOT a dependency of this package: install it
- * next to it to enable `MIDAS_MCP_EMBEDDER=local`. The default is the model the Python package uses,
- * bge-base (768-d), so both can share a store. Vectors are model-specific: use one model per store. */
+ * next to it to enable `MIDAS_MCP_EMBEDDER=local`. The default is the model the Python package uses, so
+ * both can share a store. Vectors are model-specific: use one model per store. */
 export class LocalEmbedder implements Embedder {
   private constructor(
     private readonly extractor: Extractor,
     private readonly pooling: "cls" | "mean",
     readonly dim: number,
     readonly model: string,
+    private readonly queryPrefix: string,
   ) {}
 
   static async create(model: string = DEFAULT_LOCAL_MODEL, opts: { threads?: number } = {}): Promise<LocalEmbedder> {
@@ -128,13 +148,19 @@ export class LocalEmbedder implements Embedder {
     // BGE-style retrieval models read the [CLS] token; sentence-transformers models average all tokens.
     const pooling = /bge|arctic-embed|mxbai/i.test(model) ? "cls" : "mean";
     const probe = await extractor("dimension probe", { pooling, normalize: true });
-    return new LocalEmbedder(extractor, pooling, probe.dims[probe.dims.length - 1], model);
+    const usage = SPECS[model] ?? { dim: probe.dims[probe.dims.length - 1], queryPrefix: "" };
+    return new LocalEmbedder(extractor, pooling, usage.dim, model, usage.queryPrefix);
   }
 
   async embed(text: string): Promise<Float32Array> {
     // The same cap as Python, so long memories get the same vector in both runtimes.
     const out = await this.extractor(cpSlice(text, 2000), { pooling: this.pooling, normalize: true });
-    return Float32Array.from(out.data);
+    const vec = Float32Array.from(out.data);
+    return vec.length === this.dim ? vec : l2Normalize(vec.slice(0, this.dim));
+  }
+
+  embedQuery(text: string): Promise<Float32Array> {
+    return this.embed(this.queryPrefix + text);
   }
 
   async embedMany(texts: string[]): Promise<Float32Array[]> {

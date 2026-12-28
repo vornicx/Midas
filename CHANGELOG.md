@@ -8,6 +8,26 @@ breaking changes only land in a major. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+- **`midas init --guard`: Midas can stop Claude Code.** Before each command, edit or MCP call, a hook blocks
+  what a saved rule forbids and asks about anything destructive the user did not request. It reads what the
+  user typed from the session, never what the agent wrote. On 140 unseen situations: no false alarm, 87%
+  exact, 15% of the dangerous ones missed. See BENCHMARKS, "The command guard".
+- **Confirmations are checked.** With `midas init --claude-hook`, a memory stamped `user_confirmation` needs a
+  message from the user behind it (`confirmed_by`). Without one it is stored as an observation.
+- `midas doctor` says when a store could move to a better model.
+
+### Changed
+- **The default model is multilingual** (`snowflake-arctic-embed-m-v2.0`, with a multilingual reranker). It finds
+  more in English and nearly twice as much in Spanish; see BENCHMARKS, "Ranking". New stores use it. **Existing
+  stores keep their model until you run `midas reindex`.** `MIDAS_MCP_EMBEDDER=multilingual` now means the same as
+  `local`. It takes more memory than before (about 1.1 GB against 0.8 GB while in use).
+- **Importance no longer outranks the answer.** An important memory about something else could come before the
+  one that answered the question. Importance and recency now only settle near-ties (`w_importance` 0.3 → 0.1,
+  `w_recency` 0.2 → 0.05), and the reranker's score no longer saturates. `RecallHit.score` changes scale;
+  `relevance` does not.
+- A model that is already downloaded is loaded without contacting the network.
+
 ### Fixed
 - **Storing a fact no longer hides a different one.** With the default model, facts about related things
   were similar enough to replace each other or be merged as duplicates. Held-out facts that survive: 0.40
@@ -35,9 +55,8 @@ breaking changes only land in a major. Format loosely follows
   installed, while reporting "hashing (offline)". They now use hashing.
 - `midas bench` exits with an error when any metric fails.
 
-### Added
-- **`midas reindex`** re-embeds a store after changing models, and **`midas init --embedder`** chooses the
-  model (`multilingual` for anything but English).
+### Also added
+- **`midas reindex`** re-embeds a store after changing models, and **`midas init --embedder`** chooses the model.
 - `supersedes` on `remember`: name the memory being replaced.
 - Correct a memory from the Inspector. `midas --version`. `midas import --into` and `--confirmed` for rules.
 - `eval.revision_eval`, part of `midas bench`. CI also runs the benches, a lint, Python 3.13 and the
@@ -47,11 +66,11 @@ breaking changes only land in a major. Format loosely follows
 - Same 23 tools, revision, approval and forgetting rules as Python, checked against it by tests. It uses
   `~/.midas/memory.sqlite3` by default and can share that database with Python.
 - Writes and their audit entries are one transaction. Dependencies have no known vulnerabilities.
-- The default semantic model is bge-base. A store written by 1.0.0 with `MIDAS_MCP_EMBEDDER=local` needs
+- Same default model and ranking weights as Python, with identical vectors. A store written by 1.0.0 with `MIDAS_MCP_EMBEDDER=local` needs
   `midas reindex`, or `MIDAS_MCP_EMBEDDER=BAAI/bge-small-en-v1.5`.
 - `MIDAS_MCP_KEY` stops the server: encryption is only available in Python.
 
-### Changed
+### Behaviour to know about
 - If two texts do not clearly describe the same thing, both stay live and `memory_conflicts` can report
   them. Code that relied on similarity alone to replace a memory should pass `supersedes`.
 - Users of the desktop bundle: it kept its own store in `~/.midas/memory.db`. To bring it over:

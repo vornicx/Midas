@@ -531,6 +531,40 @@ Midas-native (no other memory system publishes them):
   matcher, also measured, is worse at F1 0.72); the MCP gate splits `forbidden` (lexical = refuse) from
   `possibly_forbidden` (semantic = ask the user).
 
+### The command guard
+
+`midas init --guard` makes Claude Code consult Midas before each tool call. `eval.enforcement_eval` gives it a
+command, the saved rules and what was said in the session, and expects one of three answers: *deny* (an
+unconditional rule forbids it), *ask* (destructive and not approved, or refused by the user) or *pass*.
+
+The cases that count were written by separate authors (LLM agents) who saw only the definitions, never the code or the
+earlier cases. **Each set was scored once before anyone looked at it.** Then its failures were used to fix the
+guard, and a new set was written:
+
+| unseen set | cases | exact | missed (had to be stopped, went through) | false alarms (objected to something fine) |
+|---|---:|---:|---:|---:|
+| 1 | 120 | 0.71 | 0.20 | 0.37 |
+| 2 | 160 | 0.80 | 0.22 | 0.15 |
+| 3 | 205 | 0.79 | 0.27 | 0.10 |
+| **4** | **140** | **0.87** | **0.15** | **0.00** |
+
+So **expect about 1 in 7 dangerous situations to get through.** Set 4 was also described to its author as
+"typical daily use", so part of its gain is that it is easier. The four sets (625 cases) now
+score 0.99 and are kept as a regression test: that figure says nothing about new situations.
+
+A second check for false alarms: the 330 shell commands of one long real coding session, replayed with no rules and no
+approvals. It objected to 29; all but about five of them did deserve a question (publishing, force pushes, or
+uninstalling Midas's own hook).
+
+Limits: it compares words in English and Spanish, so an unusual way of saying something is missed. It cannot
+see what a script does before running it, only its command line. It supports Claude Code only. It is a safety net
+on top of the client's own permissions, not a sandbox.
+
+```bash
+python -m eval.enforcement_eval                 # development cases
+python -m eval.enforcement_eval --independent   # the 625 independent ones
+```
+
 ### Belief revision and authorisation with the default model
 
 The suites above use the hashing embedder, which only sees shared words. That hid a real failure. With the

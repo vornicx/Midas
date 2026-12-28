@@ -48,9 +48,11 @@ bet, and that bet is what makes it cheap, private, and trustworthy:
   so there's no extraction step that can silently hallucinate a "fact" you never said.
 - **It stays current on its own.** Typed belief revision supersedes the old value instead of piling up
   duplicates; selective forgetting keeps it bounded — all with no LLM.
-- **It's safe to build on.** A provenance **guard** lets memory inform planning but **blocks
-  memory-justified external or destructive actions** unless you explicitly confirmed them — and a
-  *superseded* memory can't authorize an action at all.
+- **It can stop the agent, not just advise it.** With `midas init --guard`, Claude Code asks Midas before
+  each command: one that breaks a rule you saved is **blocked**, and one that destroys something you did
+  not ask for **waits for your OK**. A *superseded* memory can't authorize an action at all.
+- **It works in your language.** The default model is multilingual. In Spanish it finds the right memory
+  almost twice as often as the previous one.
 - **One file, many tools.** Point Claude Code, Cursor, and your chat app at one SQLite file and they
   share one live memory.
 - **Proven, not asserted.** Every claim has a reproducible benchmark — *including the experiments that
@@ -150,16 +152,42 @@ Cline, Zed** — at it. So all your agents read and write the **same** memory, a
 per-client paths to keep in sync. An existing `midas` entry keeps the settings you added by hand
 (`--force` resets it), and every config file is backed up before the first change.
 
-The default model is **English-only**. If you work in Spanish or any other language, choose the
-multilingual one:
+### Stop commands that break your rules
 
 ```bash
-midas init --embedder multilingual
-midas reindex                     # only if the store already has memories: re-embeds them for the new model
+midas init --guard            # Claude Code
+```
+
+From then on Claude Code asks Midas before every command, file edit and MCP call:
+
+| The agent is about to… | Midas |
+|---|---|
+| do something a saved rule forbids (*"never force-push to main"*) | **blocks it** and quotes the rule |
+| destroy or publish something you did not ask for (`rm -rf`, `DROP TABLE`, `npm publish`, force push, `terraform destroy`…) | **asks you** first |
+| do something you told it not to do in this session | **asks you**, quoting your words |
+| anything else, or something destructive you did ask for | stays silent |
+
+It reads **what you typed** from the session itself, so text written by the agent, a tool or another agent
+never counts as your approval. Silence is not permission: your client's own prompts still apply. It adds
+about 0.2–0.45 s per command, uses no model and works offline, in English and Spanish.
+
+**It is a safety net, not a sandbox.** It compares words. In 140 situations written by someone who had never
+seen the code it raised no false alarm and got 87% exactly right; most of the rest were dangerous commands it
+let through ([how it was measured](BENCHMARKS.md#the-command-guard)). Keep your backups and permissions.
+`--guard strict` also stops the commands if Midas itself fails to answer. Only Claude Code is supported for now.
+
+### The model, and stores from earlier versions
+
+The default model is **multilingual** and is downloaded once (about 430 MB with the reranker). A store
+created before 1.2 keeps the model it was written with. To move it to the current one, which finds more,
+above all outside English, close your clients and run:
+
+```bash
+midas reindex                 # re-embeds the memories; their text, dates and links do not change
 ```
 
 Memories embedded by one model cannot be searched with another, so `midas doctor` warns when the
-store and your clients disagree, and `midas reindex` fixes it without touching the text.
+store and your clients disagree. Once downloaded, the model is loaded without contacting the network.
 
 `midas-mcp` starts one local worker per SQLite database and connects all compatible sessions to it.
 Stdio clients launch a small relay. The worker loads the memory engine on its first tool call and
@@ -205,7 +233,9 @@ the model your clients are configured with; `MIDAS_MCP_EMBEDDER` overrides it.
 
 For automatic capture while sessions are open, run **`midas init --claude-hook --codex-hook`**.
 Each flag enables the respective client. The hooks offer new user prompts to the local shared
-worker, where the existing capture policy decides what to keep. Codex requires you to trust the
+worker, where the existing capture policy decides what to keep. With the Claude Code hook, Midas also checks
+confirmations: when the agent stores something as confirmed by you, it looks for the message in which you
+said it. If there is none, the memory is kept as an observation and cannot authorise an action. Codex requires you to trust the
 installed hook in `/hooks`. Rerun `midas init --claude-hook` to migrate an older SessionEnd hook.
 
 <details>
@@ -245,7 +275,7 @@ Override per client with env: **`MIDAS_MCP_DB`** (default `~/.midas/memory.sqlit
 facts/decisions/preferences/constraints/corrections*). The agent captures freely; **Midas decides what's
 kept** — it scores importance (no LLM), drops trivia, skips duplicates, revises stale beliefs, and forgets
 the low-value tail to stay bounded. Before any memory-justified external or destructive action, the agent
-calls `check_memory_use` and is **blocked unless you confirmed it**: the confirmation must be current and
+calls `check_memory_use`, which **refuses unless you confirmed it**: the confirmation must be current and
 mention everything the action does, so approval to drop the staging database does not cover production.
 
 When a memory replaces an older one, the agent can name it (`supersedes`). Otherwise Midas retires the
@@ -296,7 +326,7 @@ audit), `stats`, `forget` (chain-safe), `forget_matching` (topic-level erasure, 
 related memories it leaves alone),
 `forget_all`. Prompts: `memory_session`, `distill`.
 
-**Env:** `MIDAS_MCP_DB` · `MIDAS_MCP_EMBEDDER` (`local` / `hashing` / `multilingual` / any fastembed id) ·
+**Env:** `MIDAS_MCP_DB` · `MIDAS_MCP_EMBEDDER` (`local` / `hashing` / any fastembed id) ·
 `MIDAS_MCP_MAX_RECORDS` · `MIDAS_MCP_MIN_IMPORTANCE` · `MIDAS_MCP_NAMESPACE` (`=auto` → per-project scope) · `MIDAS_MCP_ANN=1` (sub-linear
 IVF for huge stores) · `MIDAS_MCP_SUPERSEDE` · `MIDAS_MCP_NLI=1` (NLI-gated revision) ·
 `MIDAS_MCP_AUTO_MAINTAIN=<min>` (idle-time upkeep) · `MIDAS_MCP_PINNED` (pin standing directives) ·
@@ -323,7 +353,8 @@ midas status          # what's wired + the store's record count
 | **Recall feels weak / lexical** | The offline hashing embedder is in use. Install the local embedder: `uv tool install "midas-memory[mcp,local]"` (or `pip install "midas-memory[local]"`). `midas doctor` flags this. |
 | A client **doesn't see** another's memory | Confirm both point at the same store — `midas status` shows the path; the wiring receipt (`midas status --json`) shows each client's exact command + env. |
 | **Nothing is recalled after changing the model** | Old memories still carry the previous model's vectors. Close your clients and run `midas reindex`. |
-| **Poor recall in Spanish or another language** | The default model is English-only: `midas init --embedder multilingual`, then `midas reindex`. |
+| **Poor recall in Spanish or another language** | The store was created before 1.2 and still uses an English-only model. Close your clients and run `midas reindex`. |
+| **The guard asks about something you did approve** | Say what may be done and to what ("delete the old exports folder") instead of "go ahead". It never treats a vague yes as covering more than the last question. |
 | **MCP server won't start** | The SDK is installed but the `[mcp]` extra isn't — `pip install "midas-memory[mcp]"`. `midas doctor` calls this out specifically. |
 
 Still stuck? Open a [bug report](https://github.com/vornicx/Midas/issues/new?template=bug_report.yml)

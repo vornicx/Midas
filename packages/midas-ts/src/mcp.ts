@@ -20,7 +20,7 @@ import {
   resume,
   type Conflict,
 } from "./continuity.js";
-import { HashingEmbedder, LocalEmbedder, type Embedder } from "./embeddings.js";
+import { HashingEmbedder, LocalEmbedder, resolveModel, type Embedder } from "./embeddings.js";
 import { MEMORY_USES } from "./guard.js";
 import { structuralImportance } from "./importance.js";
 import { DEFAULT_POLICY, Memory, type MemoryPolicy } from "./memory.js";
@@ -141,7 +141,7 @@ async function buildEmbedder(config: ServerConfig, store: InMemoryStore): Promis
     }
   }
   try {
-    const embedder = await LocalEmbedder.create(choice, { threads: config.threads });
+    const embedder = await LocalEmbedder.create(resolveModel(choice, store.embeddingDimensions()), { threads: config.threads });
     log(`semantic embeddings: ${embedder.model} (${embedder.dim}d, local ONNX)`);
     return embedder;
   } catch (err) {

@@ -130,8 +130,10 @@ bitemporal layers possible.
 
 ### 4.3 Retrieval (`Memory.recall`)
 
-Candidates are scored by a blend: **`score = relevance + 0.3·importance_norm + 0.2·recency`** (recency
-decays relative to a query reference time `now`). On top:
+Candidates are scored by a blend: **`score = strength + 0.1·importance_norm + 0.05·recency`** (recency
+decays relative to a query reference time `now`). `strength` is the cosine similarity plus, when there is a
+reranker, its raw score; it does not saturate, so importance and recency only settle near-ties. The hit's
+`relevance` is separate and feeds the floors. On top:
 - **Supersession resolution** — superseded records are demoted/hidden so recall surfaces the *current*
   belief.
 - **Scale-free parsimony floor** (`min_relevance_ratio`, default 0.3) — drop hits below 0.3× the query's
@@ -177,6 +179,16 @@ the **currency rule** — a **superseded** belief cannot justify an answer or ac
 one that was user-confirmed when current (planning may still weigh history). Surfaced via the MCP
 `check_memory_use` tool. `Armorer` stamps provenance/actor/source at capture.
 
+**Enforcement.** The gate above works only if the agent asks. `midas init --guard` closes that gap in Claude Code:
+a `PreToolUse` hook judges every call before it runs (`midas/enforce.py`). `midas/shellact.py` turns the command
+into acts (what is done, to what, how reversible), `midas/consent.py` reads from the session transcript what
+the user typed, and `midas/verbs.py` lets the two be compared across wordings, in English and Spanish. A rule
+that forbids the act denies it; an unapproved destructive act asks. No model, no network, no worker.
+
+**Verified confirmations.** `user_confirmation` is a stamp the agent writes. When the client can show the
+transcript (`midas init --claude-hook`), Midas looks for the message behind it and records it in
+`confirmed_by`. Without one, the memory is stored as an observation.
+
 ### 4.8 The control-plane views (`midas/state.py`)
 
 Two deterministic, no-LLM views that top-k recall is bad at (the query doesn't resemble any one turn):
@@ -217,8 +229,9 @@ forgetting, and the Guard all keep working unchanged):
 
 ### 4.10 Embedders & optional retrieval (`embeddings.py`, `bm25.py`, `sparse.py`, `colbert.py`, `distill.py`)
 
-- **Embedders**: `LocalEmbedder` (bge-base ONNX, default), `multilingual` (paraphrase-MiniLM),
-  `HashingEmbedder` (zero-setup offline), model2vec (ultra-fast static tier).
+- **Embedders**: `LocalEmbedder` (snowflake-arctic-embed-m-v2.0, 8-bit ONNX, multilingual, default; 760 of its
+  768 dimensions, so its vectors cannot be confused with those of bge-base, the default before 1.2, which older
+  stores keep), `HashingEmbedder` (zero-setup offline), model2vec (ultra-fast static tier).
 - **Optional, measured, opt-in**: hybrid BM25, learned-sparse BM42/SPLADE (`sparse.py`), ColBERT
   reranker (`colbert.py`), Matryoshka dim-truncation. *Each kept opt-in because it didn't generalize —
   Section 5.*
@@ -314,12 +327,14 @@ recall@k 0.80, **0 API calls / $0 / nothing leaves the box**.
 - **Learned-sparse BM42** — +0.10 on BEAM but **+0.00 on LongMemEval** and O(N)/query slow at scale;
   dataset-specific, opt-in only. SPLADE++ OOMs.
 - **ColBERT reranker** — −0.10 and 51 min; don't ship.
-- **Cross-encoder reranker** — ~80× latency, **no recall change** (0.88 → 0.88); off on large haystacks.
-- **Embedder upgrade** — mxbai-large +0.03 at 6× latency; marginal. The ceiling is **not** the embedder.
+- **Cross-encoder reranker** — ~80× latency, **no recall change** (0.88 → 0.88) in what fits a 20-turn context, so
+  off on large haystacks. It does improve the *order* of the first hits (BENCHMARKS, "Ranking"), so it is on by default.
+- **Embedder upgrade** — mxbai-large +0.03 at 6× latency; marginal. We concluded that the ceiling was not the
+  embedder. **That was wrong**: a newer small model (snowflake-arctic-embed-m-v2.0) gained more than any other change (§5.4).
 - **Dual-granularity indexing** — overall recall 0.55 → 0.48; near-duplicate rounds compete for slots.
 - **The meta-conclusion** (`docs/research-notes.md`, `frontier-2026.md`): *no retrieval-component
-  lever generalizes reliably.* The remaining gaps are **structural** (summarization/aggregation); the
-  scale story is **capacity** (TurboVec), not swapping retrieval parts.
+  lever generalizes reliably*, with one exception found later: the embedding model itself. The remaining gaps are **structural** (summarization/aggregation); the
+  scale story is **capacity** (TurboVec).
 
 ### 5.6 Governance & safety evals
 
@@ -392,8 +407,10 @@ recall@k 0.80, **0 API calls / $0 / nothing leaves the box**.
 - **Aggregation / summarization is a structural weakness** — top-k returns turns, not abstracts; at 10M
   the aggregation categories collapse (instruction-following 0.00, event-ordering 0.02, summarization
   0.03). This is *the* ceiling, and it's gated on a capable extractor Midas won't run at ingest.
-- **Governance is mostly mechanical; semantics is hard** — the guard trusts a `user_confirmation` stamp
-  (provenance *integrity* — forging it — is a capture-time concern). Whether a confirmation covers the
+- **The command guard misses things** — on 140 unseen situations it was exactly right in 87%, and let
+  through 15% of the ones it had to stop. It is a safety net for Claude Code, not a sandbox, and no other client has it yet.
+- **Governance is mostly mechanical; semantics is hard** — outside Claude Code with `--claude-hook`, the guard
+  trusts a `user_confirmation` stamp the agent wrote. Whether a confirmation covers the
   proposed action is decided on its words, so a paraphrased approval may be asked for again.
   Semantic-authorization is **started** for forbidden actions
   (lexical + embedding) but a labelled eval (n=24, §5.6) measured it **advisory, not reliable** (F1 0.79,
