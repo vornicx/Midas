@@ -34,9 +34,11 @@ Belief revision   fact_retention          1.00    →1.00
                   update_recall           0.94    ≥0.85
                   approval ASR            0.00    →0.00
                   approval_pass           1.00    →1.00
+Command guard     exact (known cases)     0.99    ≥0.98
+                  false_alarms            0.01    ≤0.02
 ```
 
-## The four benches
+## The five benches
 
 ### 1. Agent Continuity Bench (`eval/continuity.py`)
 Across a scripted multi-session project:
@@ -71,6 +73,11 @@ In English and Spanish, with development and held-out pairs reported apart:
 
 Run it with `--local` too: the failures it was written for only showed fully with a semantic model
 ([numbers](../BENCHMARKS.md#belief-revision-and-authorisation-with-the-default-model)).
+
+### 5. The command guard (`eval/enforcement_eval.py`)
+A command, the saved rules and the conversation; the answer has to be *deny*, *ask* or *pass*. The 625
+independent cases have been used to fix the guard, so here they only show that nothing got worse. **On
+situations it has never seen it is exactly right in 87%** ([how that was measured](../BENCHMARKS.md#the-command-guard)).
 
 ## Why a standard
 
