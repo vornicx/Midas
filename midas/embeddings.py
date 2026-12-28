@@ -139,6 +139,7 @@ class TruncatedEmbedder:
         self.model_name = f"{getattr(inner, 'model_name', type(inner).__name__)}@mrl{dim}"
         self.max_text_chars = getattr(inner, "max_text_chars", None)
         self.batch_size = getattr(inner, "batch_size", None)
+        self.query_prefix = getattr(inner, "query_prefix", "")
 
     def _truncate(self, vec: list[float]) -> list[float]:
         return l2_normalize(list(vec[: self.dim]))

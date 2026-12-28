@@ -26,7 +26,7 @@ def build_embedder():
     try:
         from midas import LocalEmbedder
 
-        return LocalEmbedder(), "local semantic (bge-base)"
+        return LocalEmbedder(), "local semantic model"
     except Exception as exc:  # fastembed not installed
         print(f"(local embedder unavailable: {exc}; using offline hashing)\n", file=sys.stderr)
         return HashingEmbedder(), "offline hashing (lexical)"

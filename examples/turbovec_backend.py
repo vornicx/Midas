@@ -13,7 +13,7 @@ from midas.vector_source import SQLiteVectorSource
 
 
 def main() -> None:
-    embedder = LocalEmbedder()  # bge-base, 768-d, ONNX (no torch, no API key)
+    embedder = LocalEmbedder()  # 760-d, ONNX (no torch, no API key)
 
     # RAM-saving store: the quantized index lives in RAM; full vectors live on disk and are read back
     # only for the candidate set the exact-cosine rerank re-scores. Drop `vector_source` to keep full

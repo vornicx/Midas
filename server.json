@@ -35,7 +35,7 @@
         },
         {
           "name": "MIDAS_MCP_EMBEDDER",
-          "description": "Embedding backend: 'local' (bge ONNX, offline) or 'hashing' (default: local)",
+          "description": "Embedding backend: 'local' (multilingual ONNX model, offline) or 'hashing' (default: local)",
           "isRequired": false,
           "isSecret": false,
           "default": "local"

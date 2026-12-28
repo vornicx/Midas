@@ -51,7 +51,7 @@
     "embedder": {
       "type": "string",
       "title": "Embedding backend",
-      "description": "'local' = offline semantic embeddings, English (BGE ONNX; one-time model download on first run). 'multilingual' = the same for ~50 languages. 'hashing' = pure-stdlib, zero download, lexical.",
+      "description": "'local' = offline semantic embeddings, multilingual (one-time model download of about 430 MB on first run). 'hashing' = pure-stdlib, zero download, lexical.",
       "required": false,
       "default": "local"
     },
