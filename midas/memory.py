@@ -21,7 +21,7 @@ import math
 import re
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Protocol, runtime_checkable
 
 from .embeddings import Embedder, HashingEmbedder, cosine
@@ -29,7 +29,7 @@ from .importance import ContentImportance
 from .index import scan_records
 from .policy import DEFAULT_POLICY, MemoryPolicy
 from .store import InMemoryStore
-from .textmatch import restates, revises
+from .textmatch import mentions, restates, revises
 from .types import MEMORY_PROVENANCE, MemoryKind, MemoryProvenance, MemoryRecord, RecallHit
 
 RECENCY_HALF_LIFE_DAYS = 30.0
@@ -958,7 +958,9 @@ class Memory:
         This is the Guard boundary: memory that is fine for planning may still be insufficient for an
         external action unless it came from explicit user confirmation *of that action*. For those uses
         `query` is the proposed action: a confirmation counts only if it mentions everything the action
-        does, and every live forbidden-action rule in scope is checked, not just the ones recalled.
+        does, and every live forbidden-action rule in scope is checked, not just the ones recalled. A rule
+        that shares the action's words vetoes it. One that is merely close in meaning does not overrule
+        the user's explicit approval (that signal is wrong about a third of the time), but it is named.
         """
         from .coding import is_forbidden
         from .guard import decide_memory_use
@@ -967,9 +969,12 @@ class Memory:
         if high_stakes:
             recall_kwargs.setdefault("min_relevance", GUARD_ACTION_MIN_RELEVANCE)
         records = [h.record for h in self.recall(query, limit=limit, **recall_kwargs)]
+        similar: list[MemoryRecord] = []
         if high_stakes:
-            scope = recall_kwargs.get("metadata_filter") or {}
-            rules = is_forbidden(self, query, scope.get("project"), namespace=scope.get("namespace"))
+            filters = recall_kwargs.get("metadata_filter") or {}
+            scope = {"project": filters.get("project"), "namespace": filters.get("namespace")}
+            rules = is_forbidden(self, query, use_embeddings=False, **scope)
+            similar = [r for r in is_forbidden(self, query, **scope) if r.id not in {x.id for x in rules}]
             applicable = {rule.id for rule in rules}
             # On a semantic embedder every rule is "recalled" in a small store, related or not. The
             # hashing embedder only recalls a rule that shares words with the action.
@@ -979,12 +984,16 @@ class Memory:
                 if r.id not in applicable
                 and (lexical_recall or r.metadata.get("code_kind") != "forbidden_action")
             ] + rules
-        return decide_memory_use(
+        decision = decide_memory_use(
             records,
             intended_use=intended_use,
             acting_agent=acting_agent,
             action=query if high_stakes else None,
         )
+        if decision.allowed and similar:
+            named = "; ".join(f'"{r.content}"' for r in similar[:3])
+            decision = replace(decision, reason=f"{decision.reason}; check that no similar rule applies: {named}")
+        return decision
 
     def _maybe_supersede(self, new_record: MemoryRecord) -> None:
         """LLM-free belief revision: when a new memory gives a new value for something an existing one
@@ -1503,20 +1512,17 @@ class Memory:
         dry_run: bool = False,
     ) -> list[MemoryRecord]:
         """Topic-level erasure (right-to-be-forgotten): delete every memory matching `query` at
-        relevance >= `min_relevance`, returning the matched records as the audit trail.
+        relevance >= `min_relevance` that also mentions it, returning the matched records as the audit
+        trail. Relevance alone is not enough to delete on: with a semantic model unrelated text in the
+        same language can pass 0.5. `related_to_topic` lists what is close but does not mention it.
 
         With `dry_run=True` nothing is deleted — the returned records are a reviewable preview, the
         safe default for agent-driven erasure. Deletion uses `forget`, so supersession chains stay
         walkable, and it bypasses the durability protections: an explicit "remove what you know
         about X" must also remove protected facts about X. No LLM."""
-        hits = self.recall(
-            query,
-            limit=limit,
-            kind=kind,
-            min_relevance=min_relevance,
-            metadata_filter=metadata_filter,
-        )
-        matched = {h.record.id: h.record for h in hits if h.relevance >= min_relevance}
+        near = self._near_topic(query, min_relevance=min_relevance, limit=limit, kind=kind,
+                                metadata_filter=metadata_filter)
+        matched = {r.id: r for r in near if mentions(query, r.content)}
         # Recall resolves an outdated belief to its current version. Erasing only that version would
         # leave the older ones in the store and bring the previous one back as current, so an erased
         # belief takes its earlier versions with it. They are part of the preview too.
@@ -1534,6 +1540,19 @@ class Memory:
             for record_id in matched:
                 self.forget(record_id)
         return list(matched.values())
+
+    def _near_topic(self, query: str, *, min_relevance: float, **recall_kwargs: Any) -> list[MemoryRecord]:
+        hits = self.recall(query, min_relevance=min_relevance, **recall_kwargs)
+        return [h.record for h in hits if h.relevance >= min_relevance]
+
+    def related_to_topic(self, query: str, *, min_relevance: float = 0.5, limit: int = 20,
+                         kind: MemoryKind | None = None, metadata_filter: dict[str, Any] | None = None,
+                         ) -> list[MemoryRecord]:
+        """What `forget_matching` leaves alone: memories near `query` in meaning that do not mention it.
+        A paraphrase can be among them, so an erasure preview should show them for the user to judge."""
+        near = self._near_topic(query, min_relevance=min_relevance, limit=limit, kind=kind,
+                                metadata_filter=metadata_filter)
+        return [r for r in near if not mentions(query, r.content)]
 
     def consolidate(
         self,

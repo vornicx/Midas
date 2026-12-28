@@ -872,22 +872,20 @@ def forget_matching(
 ) -> dict:
     """Topic-level erasure ("forget what you know about X") with a reviewable audit.
 
-    Matches memories at relevance >= min_relevance. By default this is a DRY RUN: it returns what
+    Matches memories at relevance >= min_relevance that mention the topic. `related` lists others close in
+    meaning that do not: they are never deleted here; show them, and use `forget` by id if they apply. By default this is a DRY RUN: it returns what
     *would* be deleted so you (or the user) can review; call again with dry_run=false to delete.
     Deletion bypasses durability protections — an explicit erasure request outranks retention —
     and returns the full list of removed memories as the audit trail.
     """
-    matched = _memory().forget_matching(
-        query,
-        min_relevance=float(min_relevance),
-        limit=int(limit),
-        metadata_filter=_ns_filter(namespace),
-        dry_run=bool(dry_run),
-    )
+    scope = dict(min_relevance=float(min_relevance), limit=int(limit), metadata_filter=_ns_filter(namespace))
+    matched = _memory().forget_matching(query, dry_run=bool(dry_run), **scope)
+    related = _memory().related_to_topic(query, **scope)
     return {
         "dry_run": bool(dry_run),
         "matched": len(matched),
         "records": [_serialize_record(r) for r in matched],  # the erasure audit trail
+        "related": [{"id": r.id, "content": r.content} for r in related],
         "note": "dry run — nothing deleted; repeat with dry_run=false to erase"
         if dry_run
         else "deleted",

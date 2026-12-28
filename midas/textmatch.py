@@ -299,6 +299,12 @@ def act_words(text: str) -> list[str]:
     return [w for w in found if w not in _REQUEST] + _NUMBER.findall(text)
 
 
+def mentions(topic: str, text: str) -> bool:
+    """Whether `text` is about `topic` in so many words: it has most of the topic's words."""
+    wanted, found = ({_SYNONYMS.get(w, w) for w in words(t)} for t in (topic, text))
+    return 2 * len(wanted & found) > len(wanted)
+
+
 def uncovered_terms(action: str, confirmation: str) -> list[str]:
     """What `confirmation` fails to mention about `action` (empty means it covers the whole action).
 

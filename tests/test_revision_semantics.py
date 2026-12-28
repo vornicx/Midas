@@ -229,3 +229,23 @@ def test_spanish_importance_and_standing_directives() -> None:
     assert score("José vive en Écija") >= 2
     assert is_standing_instruction("De ahora en adelante responde en español")
     assert not is_standing_instruction("Nunca he estado en París")
+
+
+# --- a semantic model that finds everything alike ------------------------------------------------
+
+def test_an_unrelated_rule_does_not_veto_an_approved_action() -> None:
+    mem = Memory(embedder=AlikeEmbedder(), supersede=True)
+    remember_forbidden_action(mem, "Never drop the users table", project="shop")
+    mem.remember("User approved deleting the old staging bucket", provenance="user_confirmation")
+    decision = mem.guard_reliance("delete the old staging bucket", intended_use="destructive_action")
+    assert decision.allowed and "Never drop the users table" in decision.reason  # named, not hidden
+    assert not mem.guard_reliance("drop the users table", intended_use="destructive_action").allowed
+
+
+def test_forgetting_a_topic_only_deletes_what_mentions_it() -> None:
+    mem = Memory(embedder=AlikeEmbedder(), supersede=True)
+    for text in ("The API listens on port 8080", "The metrics server listens on port 9090",
+                 "The team meets on Mondays"):
+        mem.remember(text, kind="fact")
+    assert [r.content for r in mem.forget_matching("API port")] == ["The API listens on port 8080"]
+    assert len(mem.related_to_topic("API port")) == len(_live(mem)) == 2
