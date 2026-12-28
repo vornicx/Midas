@@ -277,9 +277,22 @@ Where it comes from:
   Without a reranker, all 1,536 questions, old version against new: recall@10 **0.56 → 0.70** in English, **0.34 → 0.66** in Spanish.
 - **Importance no longer outranks the answer.** With its old weight (0.3), recall@10 with the new model falls from 0.70 to
   0.64. Without any importance it is 0.69 (Spanish: 0.63 against 0.66), so a little helps and a lot hurts. It is now 0.1.
-  The recency weight (0.2 → 0.05) made no measurable difference on 32 LongMemEval questions with real dates.
+  The recency weight went from 0.2 to 0.05.
 - **A multilingual reranker** (`mmarco-mMiniLMv2`). Same 240 questions, recall@5 with no reranker / the previous
   English-only one / this one: English 0.58 / 0.67 / 0.66, Spanish 0.55 / 0.51 / 0.59.
+
+**Where it does not improve: LongMemEval.** 120 questions in English (30 of each of four types, real dates, user turns only,
+no reranker):
+
+| | hit@1 | recall@5 | recall@10 | MRR |
+|---|---:|---:|---:|---:|
+| 1.1.1: bge-base, old weights | 0.61 | 0.80 | 0.90 | 0.75 |
+| bge-base, new weights | 0.58 | 0.85 | 0.93 | 0.74 |
+| **1.2: new model, new weights** | 0.55 | 0.82 | 0.92 | 0.72 |
+
+Between 1.1.1 and 1.2 no difference is significant (95% bootstrap intervals include zero). With equal weights bge is 3 points better at
+recall@5 (interval 0.3 to 6.5) and tied at recall@10. We changed the default because what LoCoMo and Spanish gain is
+several times larger. If you work only in English and want the old one: `midas init --embedder BAAI/bge-base-en-v1.5` (it then runs without a reranker).
 
 **Tried and discarded**, recall@10 without a reranker in English, measured while choosing: multilingual-e5-small (0.58) and e5-base (0.61),
 gte-multilingual (0.57), granite-embedding (0.59), and bge with its recommended query prefix (0.57, against 0.59

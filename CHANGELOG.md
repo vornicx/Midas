@@ -20,8 +20,9 @@ breaking changes only land in a major. Format loosely follows
 
 ### Changed
 - **The default model is multilingual** (`snowflake-arctic-embed-m-v2.0`, with a multilingual reranker). It finds
-  more: recall@10 on LoCoMo goes from 0.64 to 0.73 in English and from 0.42 to 0.70 in Spanish (BENCHMARKS, "Ranking"). New stores use it. **Existing
-  stores keep their model until you run `midas reindex`.** `MIDAS_MCP_EMBEDDER=multilingual` now means the same as
+  more: recall@10 on LoCoMo goes from 0.64 to 0.73 in English and from 0.42 to 0.70 in Spanish. On
+  LongMemEval, in English, it ties with the previous one (BENCHMARKS, "Ranking"). New stores use it.
+  **Existing stores keep their model until you run `midas reindex`.** `MIDAS_MCP_EMBEDDER=multilingual` now means the same as
   `local`. It takes more memory than before (about 1.1 GB against 0.8 GB while in use).
 - **Importance no longer outranks the answer.** An important memory about something else could come before the
   one that answered the question. Importance and recency now only settle near-ties (`w_importance` 0.3 → 0.1,
