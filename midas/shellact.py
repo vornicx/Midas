@@ -55,6 +55,7 @@ _SQL_PROGRAMS = frozenset("psql mysql mariadb sqlite3 sqlite sqlcmd clickhouse-c
                           "snowsql mongosh mongo redis-cli cqlsh".split())
 _SQL_LOSS = re.compile(
     r"\b(?:(drop)\s+(table|database|schema|index|view|collection|user|role)\s+(?:if\s+exists\s+)?([\w.\"`\[\]-]+)"
+    r"|(alter)\s+table\s+(?:if\s+exists\s+)?([\w.\"`\[\]-]+)\s+drop\s+(?:column\s+)?(?:if\s+exists\s+)?(?!constraint\b|default\b)([\w.\"`\[\]-]+)"
     r"|(truncate)\s+(?:table\s+)?([\w.\"`\[\]-]+)"
     r"|(delete)\s+from\s+([\w.\"`\[\]-]+)(\s+where\b(?!\s+(?:1\s*=\s*1|true)\b))?"
     r"|(update)\s+([\w.\"`\[\]-]+)\s+set\b(?![\s\S]*\bwhere\b)"
@@ -265,7 +266,7 @@ def _git(args: list[str], branch: Callable[[], str]) -> Act | None:
     if verb == "config" and any(o.startswith("alias.") for o in operands[:-1]):  # `git config alias.fp 'push -f'`
         return _git(shlex.split(operands[-1].lstrip("!")), branch)
     if verb == "push":
-        refs = operands[1:] or [branch()]
+        refs = [branch() if r in ("HEAD", "@") else r for r in operands[1:]] or [branch()]
         forced = bool(flags & {"-f", "--force", "--force-with-lease", "--mirror"}) or any(r.startswith("+") for r in refs)
         target = " ".join(r.lstrip("+").rsplit(":", 1)[-1] for r in refs if r)
         if "--delete" in flags or "-d" in flags or any(r.startswith(":") for r in refs):
@@ -283,7 +284,7 @@ def _git(args: list[str], branch: Callable[[], str]) -> Act | None:
         return _act(f"delete branch {' '.join(operands)}", "git", "git", "deletes a branch that may not be merged")
     if verb == "stash" and operands[:1] in (["drop"], ["clear"]):
         return _act("delete stash", f"git {operands[0]}", "git", "deletes stashed changes")
-    if (verb == "checkout" and ("--" in rest or operands[-1:] == ["."])) or (verb == "restore" and "--staged" not in flags):
+    if (verb == "checkout" and ("--" in rest or operands[-1:] == ["."])) or (verb == "restore" and ("--staged" not in flags and "-S" not in flags or flags & {"--worktree", "-W"})):
         named = [o for o in operands if o not in ("HEAD",)]
         whole = not named or named[-1] in (".", "*", ":/")
         if whole:
@@ -302,7 +303,13 @@ def _sql(program: str, text: str) -> list[Act]:
         if g[0]:
             name = split_names(g[2].strip('"`[]'))
             acts.append(_act(f"drop {name}", f"{g[1]} {program}", program, f"drops the {g[1].lower()} {g[2]}"))
-        elif g[3]:
+            continue
+        if g[3]:
+            acts.append(_act(f"drop {split_names(g[5])}", f"column table {split_names(g[4])} {program}", program,
+                             f"drops the column {g[5]} of {g[4]}"))
+            continue
+        g = g[3:]
+        if g[3]:
             acts.append(_act(f"delete every {split_names(g[4])}", f"truncate table {program}", program, f"empties {g[4]}"))
         elif g[5]:
             if not g[7]:
@@ -418,6 +425,10 @@ def _acts_of_program(argv: list[str], branch: Callable[[], str]) -> list[Act]:
             return [_act("destroy infrastructure", f"{program} {joined}", program, "destroys infrastructure")]
         if first in ("apply", "up", "deploy"):
             return [_act("apply infrastructure", f"deploy {program} {joined}", program, "changes live infrastructure")]
+    if program.endswith("ctl") and program != "kubectl" and first in ("delete", "destroy") and operands[1:]:
+        named = [args[i + 1] for i, a in enumerate(args[:-1]) if a in ("--name", "-n")] or operands[2:]
+        return [_act(f"delete {split_names(' '.join(named))}", f"{program} {joined}", program,
+                     f"deletes the {operands[1]} {' '.join(named)}".rstrip())]
     if program in ("kubectl", "oc", "helm") and first in ("delete", "uninstall", "drain"):
         names = " ".join(operands[2:] or operands[1:])
         return [_act(f"delete {split_names(names)}", f"{program} {joined}", program, f"deletes {' '.join(operands[1:])}")]
@@ -443,7 +454,13 @@ def _acts_of_program(argv: list[str], branch: Callable[[], str]) -> list[Act]:
         return [_act("reset database", f"drop migrate {program} {joined}", program, "resets the database")]
     if program in ("npx", "bunx", "pnpx", "uvx") and first:  # the package is the program
         return [_act(" ".join(operands[:3]), joined, first.split("@")[0] or first)]
-    if program in ("npm", "pnpm", "yarn", "bun", "pip", "pip3", "brew", "gem", "cargo") and first in ("i", "add", "install"):
+    if program in ("composer", "npm", "pnpm", "yarn", "bun", "pip", "pip3", "brew", "gem", "cargo", "uv", "poetry", "bundle",
+                   "go", "flutter", "dart", "mix", "conda", "pdm", "pipenv", "apt", "apt-get", "dnf", "pod", "dotnet") \
+            and first in ("i", "add", "install", "require", "get") and operands[1:]:
+        concepts = "" if program in ("apt", "apt-get", "dnf") else _PACKAGES
+        joined += f" {concepts}"
+        if first in ("get", "require"):
+            operands = [first, *(o for o in operands[1:] if "/" in o or program != "flutter")]
         return [_act(f"install {' '.join(operands[1:4])}", joined, program)]
     script = " ".join([program, *operands[:3]])
     return [_act(script, joined, program)]

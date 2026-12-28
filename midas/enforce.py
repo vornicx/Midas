@@ -47,12 +47,12 @@ _CONDITION = re.compile(r"\b(?:without|unless|until|except|if|when|while|before|
                         r"sin|salvo|excepto|a menos que|hasta|si|cuando|mientras|antes|despues|fuera)\b")
 # Words that shape a rule without naming what it forbids.
 _FILLER = frozenset(act_words(
-    "use using run running execute do make perform directly manually ever any anything our code command file files folder "
+    "use using run running execute do make perform directly manually ever any anything exist existing our code command file files folder "
     "directory straight again branch under circumstances yet context repo repository against project here even flag git "
     "never ever nunca automatically yourself own accord always please everything within locally local here from behalf mine hand hands them it by new nuevo nueva nuevos nuevas everything machine system paid time "
     "te se me os nos le les "
     "nada nothing nadie todavia aun usar uses utilizar ejecutar ejecutes hacer hagas haga hagais realizar lanzar directo directa "
-    "directamente manualmente ningun ninguna ninguno codigo comando archivo archivos fichero ficheros carpeta directorio "
+    "directamente manualmente ningun ninguna ninguno cualquier cualquiera siquiera leer read existente existentes codigo comando archivo archivos fichero ficheros carpeta directorio "
     "rama circunstancias concepto contexto repo repositorio contra proyecto aqui bajo jamas cosas cosa cuenta siempre "
     "favor motivo caso absoluto maquina ordenador sistema local localmente nombre parte dentro mano"
 ))

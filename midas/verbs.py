@@ -20,7 +20,7 @@ _FAMILIES = {
                r"cargate\w*|resete\w*",
     "reset": r"reset\w*|wip(?:e|ed|ing)|recreat\w*|resete\w*|reinici\w*|recre(?:a|ar)|borr\w*|drop\w*|delet\w*|vaci\w*|nuke|"
              r"limpi\w*|clear|clean",
-    "push": r"push\w*|sub(?:e|ir|es|as|a|elo|ela|irlo|an|amos|elos)",
+    "push": r"push\w*|sub(?:e|ir|es|as|a|o|elo|ela|irlo|an|amos|elos)",
     "force": r"forc(?:e|ed|ing)|forz\w*|fuerz\w*|fuerces|fuerce|overwrit\w*|machac\w*",
     "publish": r"publish\w*|releas(?:e|ed|ing)|ship|public(?:a|ar|alo|ala|amos|ad|ando|o|ue)|sub(?:e|ir|es|as|a|elo|ela|irlo)|publiq\w*|lanz(?:a|ar|es|alo)|saca(?:r|la|mos)?|upload|unpublish|yank",
     "deploy": r"deploy\w*|ship|promot\w*|despl(?:ie|e)g\w*|sub(?:e|ir|es|as|a|elo|ela|irlo)|apply|aplica\w*|apliq\w*|rollout",
@@ -39,6 +39,7 @@ _FAMILIES = {
     "restart": r"restart\w*|reinici\w*|relanz\w*|reboot\w*|rearranc\w*",
     "close": r"clos(?:e|es|ed|ing)|cierr\w*|cerr\w*",
     "connect": r"connect\w*|conect\w*",
+    "rollback": r"rollback\w*|downgrade\w*|undo|revert\w*|desh(?:ac|az|ag)\w*",
     "keep": r"keep|leave|preserve|dej(?:a|es|ala|alo|alas|alos)|conserv\w*|mant(?:en|ener|enla|enlo)|guarda(?:la|lo)?",
 }
 _FAMILY = {name: re.compile(rf"(?:{pattern})") for name, pattern in _FAMILIES.items()}
@@ -47,6 +48,11 @@ _PHRASES = re.compile(
     r"throw(?:ing)? (?:it |them |that |this |all |everything )?(?:away|out)|start(?:ing)? (?:over|clean|fresh)|"
     r"empez\w+ de cero|a la basura|echar? abajo|tumba\w*)\b")
 _BUMP = re.compile(r"\bsub\w+ (?:de |la |el )*(?:version|numero|patch|minor|major)\b")  # not an upload
+_ALIASES = ((re.compile(r"\bbases? de datos\b|\b(?:bbdd|bd)\b"), "database"), (re.compile(r"\bremot[oa]s?\b"), "remote"),
+            # Things named after a verb: nothing is released by writing the release notes.
+            (re.compile(r"\b(?:release|deploy|deployment|commit|merge|push|migration|install) "
+                        r"(notes?|messages?|dates?|candidates?|process|logs?|guide|steps?|instructions?|conflicts?)\b"), r"\1"),
+            (re.compile(r"\bnotas? de (?:la )?(?:version|release|publicacion|lanzamiento)\b"), "notes"))
 _TOKEN = re.compile(r"[a-z0-9]+")
 _PRONOUN = re.compile(
     r"\b(?:it|them|that|this|those|these|both|all of them|lo|la|los|las|eso|esa|ese|esos|esas|esto|esta|este|ambos|ambas)\b"
@@ -60,6 +66,8 @@ def split_names(text: str) -> str:
 
 def _prepare(text: str) -> str:
     ready = _PHRASES.sub(" delete ", fold(split_names(text.replace("--no-verify", " skip "))))
+    for pattern, name in _ALIASES:
+        ready = pattern.sub(name, ready)
     return _BUMP.sub(" bump version ", ready)
 
 

@@ -53,6 +53,8 @@ _HYPOTHETICAL = re.compile(
     r"did you|you (?:just )?(?:deleted|dropped|pushed|removed)|"
     r"(?:it|he|she|they|someone|somebody|the \w+) (?:just |already |accidentally )*(?:deleted|dropped|removed|pushed|will|would|wants?)|"
     r"si se|si lo|si la|que pasa si|que pasaria|imagina|supon|quiza|quizas|a lo mejor|tal vez|"
+    r"(?:write|give|show|draft|prepare|escrib\w+|pasa\w*|haz\w*|dame|prepara\w*) (?:me )?(?:a|an|the|un|una|el|la) (?:\w+ )?"
+    r"(?:script|query|command|comando|consulta|snippet|sql|migration|migracion)|"
     r"has borrado|borraste|eliminaste|se (?:ha )?borr(?:o|ado)|alguien)\b")
 # Words that add nothing to what a refusal is about.
 _EMPTY = frozenset(act_words(
@@ -76,6 +78,23 @@ _CLAUSE = re.compile(
 )
 
 
+# "Me sale esto:" and what comes after it is the program talking, down to the user's next question.
+_SHOWN = re.compile(r"\b(?:sale|salen|dice|pone|devuelve|error|errors?|gett?(?:ing)?|got|says?|output|prints?|shows?|log|logs|salida|"
+                    r"mensaje|message|wiki|readme|docs?|leo|read|reads|encontre|found)\b[^\n]*:\s*$")
+_OWN_LINE = re.compile(r"^\s*(?:no|don't|dont|do not|never|nunca|please|por favor|porfa)\b|\?\s*$")
+
+
+def _own_lines(text: str) -> str:
+    kept, shown = [], False
+    for line in text.split("\n"):
+        folded = fold(line)
+        shown = shown and bool(folded.strip()) and not _OWN_LINE.search(folded)
+        if not shown:
+            kept.append(line)
+        shown = shown or bool(_SHOWN.search(folded))
+    return "\n".join(kept)
+
+
 @dataclass(frozen=True)
 class Statement:
     """Something the user said. `text` includes the question when the answer means nothing without it."""
@@ -87,7 +106,7 @@ class Statement:
 
     def clauses(self) -> list[str]:
         """"Delete the logs but don't touch the backups" approves one thing and refuses another."""
-        own = _REPORTED.sub(" ", _QUOTED.sub(" ", self.text))
+        own = _REPORTED.sub(" ", _QUOTED.sub(" ", _own_lines(self.text)))
         own = _EXCEPT.sub("; not touch ", own)  # "restart anything except nginx" refuses nginx
         found: list[str] = []
         for clause in filter(None, map(str.strip, filter(None, _CLAUSE.split(own)))):
@@ -241,15 +260,23 @@ _CANCEL = re.compile(
     r"^\W*(?:(?:no|ah|oh|crap|shit|damn|mierda|joder|ay|hmm|mm|eh|wait|hold on|uy|ey|hey|espera|ostras|vale|ok|oye|perdon|sorry|actually|al final)\W+)*"
     r"(?:stop|hold on|esperat?e?|un momento|one sec\w*|cancel(?: that| it)?|never ?mind|forget it|leave it|scrap that|scratch that|belay that|hold off|wait|don't|do not|"
     r"dejalo|dejala|para|parate|cancela(?:lo|la)?|olvidalo|olvidate|mejor no|quieto|espera|no lo hagas|que no)(?:\W+(?:then|now|for now|please|pues|entonces|ahora|porfa|por favor|de momento|para))*\W*$")
-_CALLED_OFF = re.compile(r"^\W*(?:(?:nah|no|ah|ok|vale)\W+)*(?:cancel\w*|abort\w*|call off|forget about|olvida\w*|deja lo|anula\w*|skip|nada de|instead of|en vez de)\b")
+_CALLED_OFF = re.compile(r"^\W*(?:(?:nah|no|ah|ok|vale|actually|wait|espera|al final|mejor)\W+)*(?:cancel\w*|abort\w*|call off|forget about|olvida\w*|deja lo|anula\w*|skip|scratch|scrap|nada de|instead of|en vez de)\b")
 _REPORTED = re.compile(
     r"\b(?:says?|said|reads?|pone|ponia|dice|decia|dijo|titled|titulado|called)\b[^'\"\u201c\n]{0,12}(['\"\u201c]).*?(?:\1|\u201d)",
     re.IGNORECASE | re.DOTALL)
+_ON_SCREEN = re.compile(r"\b(?:in|from|on|en|de|del) (?:the |la |el )?(?:\w+ )?(?:ui|page|screen|view|form|frontend|front|interfaz|"
+                        r"pantalla|vista|formulario|pagina)\b")
 _PLACES = tuple(act_words("production staging test dev demo local"))
 _REGISTRY = re.compile(r"\b(?:rubygems|npm|pypi|crates|nuget|registry|registro|maven|cocoapods|pub\.dev)\b")
+_LOSS = frozenset({"delete", "discard", "reset", "flash"})
 _FILE_WORDS = frozenset(act_words("file files folder directory fichero archivo carpeta edit config src app"))
 _GENERIC = frozenset(act_words("app data datos db database table"))  # "the staging db" is app_staging
 _SHARED_BRANCHES = frozenset("main master production release develop".split())
+
+
+def _one_row(act: Act, clause: str) -> bool:
+    return bool(_ONE_ROW.search(clause)) or any(
+        names(m[1]) & act.objects for m in re.finditer(r"\b(\w+) (?:id |n[o.]? ?|numero |number |# ?)?\d+\b", clause))
 
 
 def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bool:
@@ -259,6 +286,8 @@ def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bo
         said |= {"publish"}  # "push it to rubygems"
     if not said or not act.verbs:
         return False
+    if act.verbs & _LOSS and not said & _LOSS:
+        return False  # "tag 2.3 and push it" is not about deleting a branch, even one called release/2.3
     how = {"force", "skip"}  # "commit it" does not allow skipping the hooks
     if act.verbs & how - said or not (act.verbs - how) & said:
         return False
@@ -268,7 +297,7 @@ def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bo
         clause = verbal  # "tokens is unused, remove the import" is about the import
     if _LATER.search(fold(verbal)):
         return False
-    if act.destructive and (_PARTIAL.search(fold(clause)) or "every" in act.text and _ONE_ROW.search(fold(clause))):
+    if act.destructive and (_PARTIAL.search(fold(clause)) or "every" in act.text and _one_row(act, fold(clause))):
         return False
     text = f"{context} {clause}" if points_back(clause) or answered else clause
     if act.program in ("rm", "rmdir", "find"):  # "remove dumps/jan.sql" is not about all of dumps
@@ -277,6 +306,10 @@ def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bo
     places, wanted = {p for p in _PLACES if p in have}, {p for p in _PLACES if p in act.words}
     if "production" in act.words and "production" not in have and act.destructive:
         return False
+    if "local" in names(verbal) and "remot" in act.words and "remot" not in names(verbal):
+        return False
+    if "sql" in act.words and _ON_SCREEN.search(fold(clause)):
+        return False  # "remove the discount column in the admin UI" is about the page
     if places and wanted and not places & wanted:
         return False
     if places & wanted and "database" in names_of_program(act) and names(" database") <= have:
@@ -289,15 +322,26 @@ def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bo
     return all(names_kind(kind, text) for kind in act.kinds)
 
 
+_BY_HAND = re.compile(r"\b(?:do|(\w+)) (?:(?:it|that|them|this|the \w+) )?(?:myself|ourselves)\b|\b(?:hago|((?!\w+[ai]do)\w+o)) yo\b")
+_NOT_THERE = re.compile(r"\b(?:nada|nothing|not|no|nunca|never)\b")
+
+
 def _refuses(act: Act, clause: str, whole: str) -> bool:
     part = negated(clause, act.verbs)
     for segment in clause.split(","):
         said = families(segment)
         if _CALLED_OFF.match(fold(segment).strip()) and said & act.verbs:
-            part = segment
+            part = _CALLED_OFF.sub("", fold(segment).strip())
         elif "keep" in said and act.verbs & {"delete", "discard", "reset", "edit"} and names(segment) & (
                 act.words - _FILE_WORDS if "edit" in act.verbs else act.objects):
             return True  # "leave temp_import, I need it"
+        elif (own := _BY_HAND.search(fold(segment))) and (
+                (theirs := families(own[1] or own[2] or "")) & act.verbs
+                or ("run" in theirs or own[0].startswith(("hago", "do "))) and families(clause) & act.verbs):
+            return True  # "write the script, I'll run it myself"
+        elif not said and _NOT_THERE.search(fold(segment)) and names(segment) & act.words & {*_PLACES, "remot"} \
+                and families(clause) & act.verbs:
+            return True  # "deploy to staging, nothing to prod until Monday"
     if not part:
         return False
     if families(part) & {"run"} and not families(part) & act.verbs:

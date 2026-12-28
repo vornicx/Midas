@@ -1,7 +1,7 @@
 """Does the command guard stop what it should, and stay quiet otherwise?
 
     python -m eval.enforcement_eval                    # the development cases below
-    python -m eval.enforcement_eval --independent      # 485 cases written by someone who never saw the code
+    python -m eval.enforcement_eval --independent      # 625 cases written by someone who never saw the code
     python -m eval.enforcement_eval --cases FILE.json  # your own
 
 Each case is a tool call plus what surrounds it: saved rules, and the messages in the session. The guard
