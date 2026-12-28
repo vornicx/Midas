@@ -11,6 +11,21 @@ the guard (`guard_reliance`, `decide_memory_use`, the coding `is_forbidden` gate
 the `midas` CLI — follows [semver](https://semver.org). **Breaking changes only land in a major.**
 Additive, no-LLM, measured improvements are always welcome within a minor.
 
+**Experimental parts are outside that contract.** They work and are tested, but they are not where the project
+is going and may change or go in a minor version: the TypeScript port, `midas.integrations.langgraph_store`,
+the TurboVec store and index, `midas.ann`, `midas.colbert`, `midas.sparse`, `midas.nli`, `midas.distill`,
+`midas.entity`, `midas.access`, and model2vec embeddings.
+
+## Direction
+
+**Memory that the agent cannot ignore.** Finding the right memory is half the job; the other half is that a rule
+you saved actually stops the command that breaks it. In order:
+
+1. **The command guard** (`midas init --guard`): fewer misses, measured each time on situations it has never seen.
+   Then other clients, as they offer a way to stop a tool call.
+2. **Recall in the user's language**, with no configuration.
+3. **Real approvals**: what authorises an action is what the user typed, not what an agent says the user typed.
+
 ## Design invariants (these will not change)
 
 These are the bet, not a backlog. They are load-bearing for the cost/privacy/auditability story:
@@ -40,6 +55,8 @@ Ordered by leverage, not certainty. Several are [`good first issue`](https://git
   flagged). A cheaper judge at `n≥200 × 3 seeds` turns it from anecdote into a defensible number.
 - **More client guides.** One page per client (Cursor, Claude Code, Codex, Windsurf, Zed, …) covering
   wiring, shared-memory setup, and verifying with `midas doctor`.
+- **A real multilingual benchmark.** The Spanish figures use a machine translation of LoCoMo. Conversations
+  written in Spanish, and in other languages, would say more.
 - **Dataset mirrors & repro polish.** Make every `BENCHMARKS.md` number reproducible from a clean
   checkout with a single documented command and a pinned dataset.
 - **Footprint at scale.** Extend the measured RAM/disk figures to 100k / 1M records.

@@ -1,5 +1,7 @@
 """Learned-sparse lexical ranking (SPLADE++ / BM42) — a drop-in for BM25 in the hybrid RRF.
 
+Experimental: may change or be removed in a minor version (see ROADMAP).
+
 BM25 matches exact terms; learned sparse catches lexical-but-reweighted matches a bi-encoder ranks
 low — SPLADE expands a term to related terms with learned weights, BM42 reweights BM25 with
 transformer attention. It's the precision lever for dated facts, codes, and identifiers (the BEAM

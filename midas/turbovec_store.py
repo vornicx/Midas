@@ -1,5 +1,7 @@
 """TurboVecStore — a `MemoryStore` backed by a compressed TurboVec index + exact rerank.
 
+Experimental: may change or be removed in a minor version (see ROADMAP).
+
 The recall lever for long-horizon scale: search a quantized (2/4-bit) `TurboVecIndex` for a cheap
 candidate pool (scope allowlist pushed into the kernel), then re-score those candidates by **exact
 cosine** on their full-precision vectors and return the top-`limit`. Quantization only generates

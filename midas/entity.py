@@ -1,5 +1,7 @@
 """No-LLM entity-grounded abstention — a candidate lever for the *Calibrated* frontier.
 
+Experimental: may change or be removed in a minor version (see ROADMAP).
+
 Diagnosed root cause (see docs §5/§7): the reader confabulates an answer drawn from a retrieved
 distractor that is about a DIFFERENT entity than the question asks about (e.g. Q asks the *hamster's*
 name, the retrieved turn is "I have a *cat* named Luna" → the reader answers "Luna"). Relevance, cosine

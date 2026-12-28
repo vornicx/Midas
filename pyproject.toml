@@ -10,6 +10,7 @@ keywords = ["agent", "memory", "llm", "rag", "mcp", "embeddings", "long-horizon"
 dependencies = []
 
 # Optional extras — install what you need (or `[all]` for everything):
+#   (turbovec, model2vec and langgraph are experimental: see ROADMAP.md)
 #   all       -> local embeddings + MCP server + LangGraph (the recommended one-shot install)
 #   local     -> local semantic embeddings (fastembed/ONNX — no API key, no torch)
 #   turbovec  -> compressed (2/4-bit) vector store + exact rerank — long-horizon memory at ~1/15 the RAM

@@ -1,5 +1,7 @@
 """Optional distillation — the explicitly-fenced "crosses the no-LLM line" tier.
 
+Experimental: may change or be removed in a minor version (see ROADMAP).
+
 Midas's default tier (raw turns) and agent-driven tier (the agent's own LLM distills via `capture`)
 never call an LLM inside Midas. This module is the THIRD tier, for **non-agentic ingest**: raw logs
 or turns with no smart agent in the loop, where you still want compact, high-signal facts but have

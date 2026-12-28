@@ -1,5 +1,7 @@
 """Local natural-language-inference (entailment / contradiction) — no LLM, no API, no torch.
 
+Experimental: may change or be removed in a minor version (see ROADMAP).
+
 Runs a small MNLI cross-encoder (ONNX via onnxruntime + tokenizers, the same local stack as
 `LocalEmbedder`/`LocalReranker`). Two uses in Midas, both LLM-free:
 

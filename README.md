@@ -402,7 +402,7 @@ mem.recall("when is the launch?", as_of=1_700_000_000)   # bitemporal: "what did
 mem.forget_matching("the user's home address", dry_run=True)
 mem.forget_matching("the user's home address")
 
-# Back LangGraph's long-term memory with Midas:
+# Back LangGraph's long-term memory with Midas (experimental):
 from midas.integrations.langgraph_store import MidasStore
 store = MidasStore(); store.put(("user", "123"), "pref", {"text": "prefers dark mode"})
 ```

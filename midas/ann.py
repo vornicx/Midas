@@ -1,5 +1,7 @@
 """Approximate nearest-neighbour search for scaling Midas past the exact in-memory scan.
 
+Experimental: may change or be removed in a minor version (see ROADMAP).
+
 `InMemoryStore`'s cached scan is exact but O(N) per query (~230 ms at 1M x 768-d). `IVFIndex` is an
 **inverted-file** index built with **numpy only** (no native dependency, unlike faiss/hnswlib): it
 clusters the corpus into `nlist` cells via k-means, and a query then compares against only the

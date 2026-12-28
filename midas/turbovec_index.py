@@ -1,5 +1,7 @@
 """TurboVec-backed VectorIndex — compressed (2/4-bit) ANN with an in-kernel allowlist.
 
+Experimental: may change or be removed in a minor version (see ROADMAP).
+
 Wraps TurboVec's `IdMapIndex` (TurboQuant quantization + SIMD search) behind Midas' `VectorIndex`
 contract. TurboVec keys on uint64 ids; Midas records are string-id'd, so this adapter owns the
 stable `str ↔ uint64` map. Vectors are L2-normalized float32 (Midas embeddings already are); `search`

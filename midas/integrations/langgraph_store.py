@@ -1,5 +1,7 @@
 """Use Midas as a LangGraph long-term-memory store.
 
+Experimental: may change or be removed in a minor version (see ROADMAP).
+
 LangGraph agents read/write long-term memory through a `BaseStore`. `MidasStore` implements that
 interface backed by Midas, so recall is **semantic, local, and provenance-bearing — with no LLM at
 ingest or query**. Each LangGraph item (namespace, key, value) maps to one Midas record; the
