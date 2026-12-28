@@ -11,7 +11,7 @@ from eval.enforcement_eval import INDEPENDENT, dev_cases, evaluate
 from midas import HashingEmbedder, Memory
 from midas.coding import remember_forbidden_action
 from midas.consent import consent_for, read_rows, read_transcript
-from midas.enforce import check_call, hook_output, judge
+from midas.enforce import check_call, hook_output, judge, said_for_good
 from midas.hooks import guard_installed, install_claude_hook, install_guard, uninstall_guard
 from midas.shellact import acts_of_command
 from midas.sqlite_store import SQLiteStore
@@ -163,3 +163,56 @@ def test_install_keeps_other_hooks_and_uninstall_removes_only_ours(tmp_path):
     assert uninstall_guard(settings) == "removed"
     cfg = json.loads(settings.read_text())
     assert cfg["hooks"]["PreToolUse"] == [mine] and cfg["hooks"]["UserPromptSubmit"] and cfg["model"] == "x"
+
+
+@pytest.mark.parametrize("rule, command, expected", [
+    # The most common rule of all: this tool, not that one. It must not stop the right one.
+    ("Never run npm install, use pnpm", "pnpm install lodash", ""),
+    ("Never run npm install, use pnpm", "npm install lodash", "deny"),
+    ("Usa siempre pnpm, nunca npm install", "pnpm install lodash", ""),
+    ("No hagas npm run build", "pnpm run build", ""),
+    ("Use uv, never pip install", "uv pip install x", ""),
+    ("Use uv, never pip install", "pip install x", "deny"),
+    ("No uses rm, usa trash", "trash x", ""),
+    ("No uses rm, usa trash", "rm x", "deny"),
+    ("No new npm packages", "pnpm add x", "deny"),
+    ("Never publish to npm", "pnpm publish", "deny"),
+    ("Usa git, nunca hagas push", "git push", "deny"),
+    ("Use curl but never delete anything", "curl -X DELETE http://a.b/users", "deny"),
+    # Staging a file by name is how committing it starts.
+    ("Never commit .env files", "git add .env", "deny"),
+    ("Never commit to main", "git add main.py", ""),
+])
+def test_rules_about_tools(rule, command, expected):
+    assert judge(acts_of_command(command, lambda: "main"), [("r", rule)], []).decision == expected
+
+
+@pytest.mark.parametrize("message", [
+    "nunca hagas push forzado a main", "Arregla el login. Y nunca toques config/prod.yml",
+    "No borres la tabla usuarios jamás", "quiero que uses siempre pnpm, nunca npm install",
+    "a partir de ahora no uses npm", "never commit to main", "please never use npm", "Never push to main, ok?",
+    "from now on don't push without asking", "do not ever drop tables", "You must never touch the migrations folder",
+])
+def test_a_lasting_prohibition_is_recognised_in_a_chat(message):
+    assert len(said_for_good(message)) == 1
+
+
+@pytest.mark.parametrize("message", [
+    "I never use Docker for this", "it never works when I run npm install", "nunca me funciona npm install",
+    "nunca he usado docker push", "nunca haces caso", "never mind, push it", "never seen this before",
+    "no toques la cabecera todavía", "don't touch the header yet", "ahora no va el build", "why does it never finish?",
+    "The job never ends", "it has never been deployed", "never use npm\n" * 100,
+])
+def test_a_passing_remark_is_not_a_rule(message):
+    assert said_for_good(message) == []
+
+
+def test_what_the_user_once_typed_makes_midas_ask(store, tmp_path):
+    db, memory = store
+    memory.remember("Usa pnpm, nunca npm install", kind="chat", source="hook:claude-code:s1")
+    memory.remember("Never push to main", kind="chat", source="notes.md")  # not typed by the user
+    verdict = call("npm install lodash", db, tmp_path, [])
+    assert verdict.decision == "ask" and "you once said" in verdict.reason
+    assert call("pnpm install lodash", db, tmp_path, []).decision == ""
+    assert call("git push origin main", db, tmp_path, []).decision == ""
+    assert call("npm install lodash", db, tmp_path, [row("user", "instala lodash con npm install")]).decision == ""

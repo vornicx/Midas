@@ -183,7 +183,8 @@ one that was user-confirmed when current (planning may still weigh history). Sur
 a `PreToolUse` hook judges every call before it runs (`midas/enforce.py`). `midas/shellact.py` turns the command
 into acts (what is done, to what, how reversible), `midas/consent.py` reads from the session transcript what
 the user typed, and `midas/verbs.py` lets the two be compared across wordings, in English and Spanish. A rule
-that forbids the act denies it; an unapproved destructive act asks. No model, no network, no worker.
+that forbids the act denies it; an unapproved destructive act asks. So does one the user ruled out for good in an earlier chat ("never use npm"), taken
+from the messages the capture hook saved. No model, no network, no worker.
 
 **Verified confirmations.** `user_confirmation` is a stamp the agent writes. When the client can show the
 transcript (`midas init --claude-hook`), Midas looks for the message behind it and records it in

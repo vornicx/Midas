@@ -24,11 +24,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from .consent import Statement, consent_for, read_transcript
 from .project_scope import git_output, project_scope
-from .shellact import Act, acts_of
+from .shellact import _PACKAGES, Act, acts_of
 from .textmatch import _PLACES, act_words, fold, mentions
 from .verbs import demands, names
 
@@ -37,6 +37,22 @@ _PROHIBITION = re.compile(
     r"avoid|forbidden to|not allowed to|no one may|stop(?= \w+ing\b)|"
     r"nunca|jamas|prohibido|prohibida|evita(?:r)?|no (?:se )?(?:debe(?:s|n|mos)?|puede(?:s|n)?|hay que)|no(?!\s*,))\b"
 )
+# What the user forbids for good while chatting: "nunca hagas push a main", "never use npm". Stricter than
+# `_PROHIBITION`, because a chat also says "I never use Docker" and "don't touch the header yet".
+_SAID_FOR_GOOD = re.compile(
+    r"(?:^|\b(?:and|but|so|please|you|you (?:should|must|can|may)|from now on)\s+)"
+    r"(?:never(?: ever)?|(?:do not|don't) ever) (?!(?:mind|again|been|had|seen|gone|done|known|heard)\b|\w+(?:ed|ing|[^s]s)\b)\w+"
+    r"|\b(?:must|should|may|can) never \w+"
+    r"|\b(?:always|siempre|use|usa|usad|utiliza)\b.*\b(?:never|nunca) \w+"
+    r"|\bfrom now on\b.*\b(?:do not|don't|never|no)\b|\b(?:de|desde|a partir de) ahora\b.*\b(?:no|nunca)\b"
+    r"|\b(?:nunca|jamas) (?:(?:me|te|lo|la|los|las|le|les|se) )*"
+    r"(?!haces|puedes|tienes|sabes|quieres|eres|dices|pones|sales|vienes|mas\b|antes\b|es\b)\w+(?:es|as)\b"
+    r"|\b(?:nunca|jamas) (?:se )?(?:hay que|(?:se )?debe\w*|(?:se )?puede\w*)"
+    r"|\bno (?:(?:me|te|lo|la|los|las|le|les) )*\w+(?:es|as)\b.*\b(?:nunca|jamas)\b"
+    r"|\b(?:queda|esta) prohibid[oa]\b|^prohibid[oa]\b"
+)
+_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
+_LONGEST_MESSAGE = 1000  # a longer one is mostly pasted: a manual, a log
 _FORBIDDEN_AFTER = re.compile(r"\b(?:is|are|esta|estan|queda|quedan)\s+(?:strictly |totalmente )?"
                               r"(?:forbidden|prohibited|banned|not allowed|off limits|prohibid[oa]s?)\b")
 _REASON = re.compile(r"\s(?:because|since|as it|as they|so that|due to|otherwise|porque|ya que|para que|debido a)\b"
@@ -47,7 +63,7 @@ _CONDITION = re.compile(r"\b(?:without|unless|until|except|if|when|while|before|
                         r"sin|salvo|excepto|a menos que|hasta|si|cuando|mientras|antes|despues|fuera)\b")
 # Words that shape a rule without naming what it forbids.
 _FILLER = frozenset(act_words(
-    "use using run running execute do make perform directly manually ever any anything exist existing our code command file files folder "
+    "use using usa usad utiliza run running execute do make perform directly manually ever any anything exist existing our code command file files folder "
     "directory straight again branch under circumstances yet context repo repository against project here even flag git "
     "never ever nunca automatically yourself own accord always please everything within locally local here from behalf mine hand hands them it by new nuevo nueva nuevos nuevas everything machine system paid time "
     "te se me os nos le les "
@@ -56,6 +72,14 @@ _FILLER = frozenset(act_words(
     "rama circunstancias concepto contexto repo repositorio contra proyecto aqui bajo jamas cosas cosa cuenta siempre "
     "favor motivo caso absoluto maquina ordenador sistema local localmente nombre parte dentro mano"
 ))
+# Tools described with another's name: `pnpm add` gets npm packages, `uv pip install` is not pip.
+_NOT_THE_TOOL = {**dict.fromkeys(("pnpm", "yarn", "bun"), frozenset({"npm"})), "uv": frozenset({"pip"})}
+_INSTEAD = re.compile(r"(?:(?:always|siempre|instead|please|mejor|only|solo|just)\b\s*)*(?:use|usa|usad|utiliza|prefer|prefiere)\b")
+_PACKAGE_WORDS = frozenset(act_words(_PACKAGES))
+# "No rm, use trash": the tool the rule offers instead. Not for a suite: "use git, never push" is about pushing.
+_OFFERED = re.compile(r"(?<!not )(?<!never )(?<!n't )(?<!no )(?<!nunca )(?<!ever )\b(?:use|usa|usad|utiliza|only|solo)\s+"
+                      r"`?([\w.-]+)")
+_SUITES = frozenset("git gh docker podman kubectl helm aws gcloud az terraform npm make".split())
 _WEEKDAYS = ({"monday", "lunes"}, {"tuesday", "martes"}, {"wednesday", "miercoles"}, {"thursday", "jueves"},
              {"friday", "viernes"}, {"saturday", "sabado"}, {"sunday", "domingo"})
 _DAY_WORDS = {w: i for i, names in enumerate(_WEEKDAYS) for n in names for w in act_words(n)}
@@ -70,6 +94,15 @@ class Prohibition:
     words: frozenset[str]
     conditional: bool = False
     days: frozenset[int] = frozenset()
+    offered: frozenset[str] = frozenset()  # the tools it says to use instead
+
+
+class Rule(NamedTuple):
+    """`firm`: saved as a rule, so it blocks. Otherwise the user said it in passing, so Midas asks."""
+
+    id: str
+    text: str
+    firm: bool = True
 
 
 @dataclass(frozen=True)
@@ -94,9 +127,11 @@ def prohibitions(rule: str) -> list[Prohibition]:
     condition = _CONDITION.search(first) or next((c for m in more if (c := _CONDITION.match(m.strip()))), None)
     if match := _CONDITION.search(first):
         first, more = first[: match.start()], []
-    body = ",".join([first, *(m for m in more if len(m.split()) <= 4 and not _SUBJECT.search(m))])
+    body = ",".join([first, *(m for m in more if len(m.split()) <= 4 and not _SUBJECT.search(m)
+                             and not _INSTEAD.match(m.strip()))])
     parts = [p for p in re.split(r"\s*(?:,|\s/\s|\b(?:or|nor|o|ni|u)\b)\s*", body) if p.strip()]
     found = []
+    offered = frozenset(w.strip(".") for w in _OFFERED.findall(text)) - _SUITES
     everything = [(tuple(f for f in demands(p) if "run" not in f), names(p) - _FILLER) for p in parts]
     if cue and not any(things for _, things in everything):  # "src/gen is generated, never edit it by hand"
         before = text[: cue.start()]
@@ -113,24 +148,27 @@ def prohibitions(rule: str) -> list[Prohibition]:
             days |= {5, 6}
         rest = frozenset(w for w in things if w not in _DAY_WORDS and w not in _WEEKEND)
         if rest or verbs:
-            found.append(Prohibition(verbs, rest, bool(condition), days))
+            found.append(Prohibition(verbs, rest, bool(condition), days, offered))
     return found
 
 
 def _applies(rule: Prohibition, act: Act, today: int) -> float:
     """How much of the rule this act meets: 1 breaks it, a part may break it, 0 is unrelated."""
-    if rule.days and today not in rule.days:
+    if rule.days and today not in rule.days or act.program in rule.offered and len(rule.verbs) + len(rule.words) == 1:
         return 0
-    verbs = act.verbs | {w[1:] for w in act.words if w.startswith("~")}
+    verbs = act.verbs | {w[1:] for w in act.words if w.startswith(("~", "^") if rule.words - _PLACES else "~")}
+    words = act.words
+    if "publish" not in verbs and not rule.words & _PACKAGE_WORDS:
+        words -= _NOT_THE_TOOL.get(act.program, frozenset())  # "never npm install" is about the tool, and "no new npm packages" is not
     # "On a release branch", "edit migrations": what looks like a verb may be a name in this act.
-    named = [not f & verbs and any(w.startswith("=") and w[1:] in act.words for w in f) for f in rule.verbs]
+    named = [not f & verbs and any(w.startswith("=") and w[1:] in words for w in f) for f in rule.verbs]
     if not all(f & verbs or "touch" in f or n for f, n in zip(rule.verbs, named)) or rule.verbs and all(named):
         return 0
     if not rule.words:
         return 1
-    if (rule.words & _PLACES) - act.words:
+    if (rule.words & _PLACES) - words:
         return 0  # about production, and nothing says this is
-    found = rule.words & act.words
+    found = rule.words & words
     if not found:
         return 0
     if not rule.verbs and len(rule.words) == 1:
@@ -140,17 +178,28 @@ def _applies(rule: Prohibition, act: Act, today: int) -> float:
     return len(found) / len(rule.words)
 
 
-def judge(acts: Iterable[Act], rules: Iterable[tuple[str, str]], statements: Iterable[Statement],
+def said_for_good(message: str) -> list[str]:
+    """The sentences of a user's message that forbid something from then on."""
+    if len(message) > _LONGEST_MESSAGE:
+        return []
+    return [s.strip() for s in _SENTENCE.split(message)
+            if not re.search(r"(?<!ok)(?<!okay)(?<!vale)\?$", s.strip()) and _SAID_FOR_GOOD.search(fold(s).strip())]
+
+
+def judge(acts: Iterable[Act], rules: Iterable[tuple], statements: Iterable[Statement],
           *, today: int | None = None) -> Verdict:
-    """Decide on a call's acts. `rules` are (id, text) pairs. The strictest outcome wins."""
+    """Decide on a call's acts. `rules` are `Rule`s or (id, text) pairs. The strictest outcome wins."""
     today = _dt.date.today().weekday() if today is None else today
-    statements, rules = list(statements), [(i, t, prohibitions(t)) for i, t in rules]
+    statements, parsed = list(statements), [(Rule(*r), prohibitions(r[1])) for r in rules]
+    firm = [r for r in parsed if r[0].firm]
+    said = [r for r in parsed if not r[0].firm]
     asks: list[str] = []
     for act in acts:
         consent = consent_for(act, statements)
-        broken = sorted(((_applies(p, act, today), i, t, p) for i, t, ps in rules for p in ps),
+        broken = sorted(((_applies(p, act, today), r.id, r.text, p) for r, ps in firm for p in ps),
                         key=lambda b: (-b[0], b[3].conditional))
         degree, rule_id, text, rule = broken[0] if broken else (0, "", "", None)
+        earlier = next((r for r, ps in said for p in ps if _applies(p, act, today) == 1), None)
         # "Add zod" approves installing it, not doing so with the tool a rule rules out.
         overruled = consent.approved and rule and (
             not rule.words or bool(rule.words & set(act_words(consent.statement.text))))
@@ -160,6 +209,8 @@ def judge(acts: Iterable[Act], rules: Iterable[tuple[str, str]], statements: Ite
                 "way to do the same thing. If it seems necessary, explain why and ask the user."))
         if degree == 1 or degree >= 0.5 and rule.verbs and not consent.approved:
             asks.append(f'"{act.text}" may break your rule "{text}"')
+        elif earlier and not consent.approved:
+            asks.append(f'"{act.text}": you once said "{_short(earlier.text)}" (memory {earlier.id[:8]})')
         elif consent.refused:
             asks.append(f'"{act.text}": you said "{_short(consent.statement.said)}"')
         elif act.destructive and not consent.approved:
@@ -182,7 +233,7 @@ def _connect(db: str):
     return sqlite3.connect(f"{Path(db).resolve().as_uri()}?mode=ro", uri=True, timeout=2)
 
 
-def load_rules(db: str, cwd: str, *, scoped: bool = False, everywhere: bool = False) -> list[tuple[str, str]]:
+def load_rules(db: str, cwd: str, *, scoped: bool = False, everywhere: bool = False) -> list[Rule]:
     """Live rules that govern work in `cwd`: this project's and those tied to no project. Another
     project's rules do not apply here. Read-only, and without the embedding model."""
     if not Path(db).is_file():
@@ -191,7 +242,11 @@ def load_rules(db: str, cwd: str, *, scoped: bool = False, everywhere: bool = Fa
     try:
         rows = conn.execute(
             "SELECT id, content, kind, provenance, metadata_json FROM memories WHERE superseded_by IS NULL "
-            "AND (metadata_json LIKE '%forbidden_action%' OR (kind = 'constraint' AND provenance = 'user_confirmation'))"
+            "AND (metadata_json LIKE '%forbidden_action%' OR (kind = 'constraint' AND provenance = 'user_confirmation')"
+            # What the user typed (see `capture_prompt`) or confirmed, if it may hold a lasting "don't".
+            " OR ((source LIKE 'hook:%' OR provenance = 'user_confirmation') AND (content LIKE '%never%' OR "
+            "content LIKE '%nunca%' OR content LIKE '%jam_s%' OR content LIKE '%prohibid%' OR content LIKE '% ever %' "
+            "OR content LIKE '%from now on%' OR content LIKE '%ahora%')))"
         ).fetchall()
     finally:
         conn.close()
@@ -200,16 +255,21 @@ def load_rules(db: str, cwd: str, *, scoped: bool = False, everywhere: bool = Fa
     scope = project_scope(cwd)  # `everywhere` skips the filter below
     here = {n.casefold() for n in (scope.name, scope.legacy_namespace, scope.namespace, Path(cwd).name) if n}
     found = []
-    for record_id, content, _kind, _provenance, metadata in rows:
+    for record_id, content, kind, provenance, metadata in rows:
         try:
             meta = json.loads(metadata or "{}")
         except ValueError:
             continue
-        rule = meta.get("code_kind") == "forbidden_action"
-        if not rule and (meta.get("code_kind") or not _PROHIBITION.search(fold(content))):
+        if meta.get("code_kind") == "forbidden_action":
+            rules = [Rule(record_id, content)]
+        elif meta.get("code_kind"):
             continue
+        elif kind == "constraint" and provenance == "user_confirmation":
+            rules = [Rule(record_id, content)] if _PROHIBITION.search(fold(content)) else []
+        else:
+            rules = [Rule(record_id, sentence, firm=False) for sentence in said_for_good(content)]
         if everywhere:
-            found.append((record_id, content))
+            found += rules
             continue
         namespace, project = str(meta.get("namespace") or ""), str(meta.get("project") or "")
         origin = meta.get("origin") if isinstance(meta.get("origin"), dict) else {}
@@ -217,7 +277,7 @@ def load_rules(db: str, cwd: str, *, scoped: bool = False, everywhere: bool = Fa
             continue
         if project and project.casefold() not in here and str(origin.get("cwd") or "").casefold() not in here:
             continue
-        found.append((record_id, content))
+        found += rules
     return found
 
 

@@ -12,7 +12,8 @@ breaking changes only land in a major. Format loosely follows
 - **`midas init --guard`: Midas can stop Claude Code.** Before each command, edit or MCP call, a hook blocks
   what a saved rule forbids and asks about anything destructive the user did not request. It reads what the
   user typed from the session, never what the agent wrote. On 140 unseen situations: no false alarm, 87%
-  exact, 15% of the dangerous ones missed. See BENCHMARKS, "The command guard".
+  exact, 15% of the dangerous ones missed. It also asks about what you ruled out for good in an earlier
+  chat ("always pnpm, never npm install"). See BENCHMARKS, "The command guard".
 - **Confirmations are checked.** With `midas init --claude-hook`, a memory stamped `user_confirmation` needs a
   message from the user behind it (`confirmed_by`). Without one it is stored as an observation.
 - `midas doctor` says when a store could move to a better model.

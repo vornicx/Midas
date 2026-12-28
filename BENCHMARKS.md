@@ -588,6 +588,9 @@ A second check for false alarms: the 330 shell commands of one long real coding 
 approvals. It objected to 29; all but about five of them did deserve a question (publishing, force pushes, or
 uninstalling Midas's own hook).
 
+A standing "never" typed in an earlier chat makes the guard ask, too. Over 94,000 user messages from LongMemEval, 42 sentences
+(0.04%) were taken for one ("you never know when…"); those we read name no command, so they would never object to one.
+
 Limits: it compares words in English and Spanish, so an unusual way of saying something is missed. It cannot
 see what a script does before running it, only its command line. It supports Claude Code only. It is a safety net
 on top of the client's own permissions, not a sandbox.

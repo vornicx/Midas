@@ -293,7 +293,10 @@ def _git(args: list[str], branch: Callable[[], str]) -> Act | None:
         return _act(f"{verb} {' '.join(operands)}", f"git {branch()}", "git")
     if verb in ("filter-branch", "filter-repo") or verb == "reflog" and operands[:1] == ["expire"]:
         return _act("rewrite history", f"git {verb}", "git", "rewrites the repository's history")
-    return _act(f"{verb} {' '.join(operands)}", "git", "git")
+    act = _act(f"{verb} {' '.join(operands)}", "git", "git")
+    if verb == "add":  # "never commit .env": staging it by name is how that starts
+        return replace(act, words=act.words | {"^commit", "^push"})
+    return act
 
 
 def _sql(program: str, text: str) -> list[Act]:

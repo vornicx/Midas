@@ -167,6 +167,7 @@ From then on Claude Code asks Midas before every command, file edit and MCP call
 | The agent is about to… | Midas |
 |---|---|
 | do something a saved rule forbids (*"never force-push to main"*) | **blocks it** and quotes the rule |
+| do something you once ruled out in a chat (*"always pnpm, never npm install"*); needs `--claude-hook`, below | **asks you**, quoting your words |
 | destroy or publish something you did not ask for (`rm -rf`, `DROP TABLE`, `npm publish`, force push, `terraform destroy`…) | **asks you** first |
 | do something you told it not to do in this session | **asks you**, quoting your words |
 | anything else, or something destructive you did ask for | stays silent |
