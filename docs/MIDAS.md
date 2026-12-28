@@ -234,7 +234,7 @@ forgetting, and the Guard all keep working unchanged):
   `inspect_memory`, `memory_policy`, `maintain`, `stats`, `forget`, `forget_matching`, `forget_all`; prompts: `memory_session`, `distill`. Configurable via `MIDAS_MCP_*`
   env vars.
 - **TypeScript port** (`packages/midas-ts`, `npx midas-memory-mcp`) — same tools/schema (experimental;
-  semantic embeddings through the optional `@huggingface/transformers`).
+  semantic embeddings through the optional `@huggingface/transformers`). It can share a database with Python.
 - **LangGraph store** (`midas/integrations/langgraph_store.py`) — back LangGraph long-term memory with
   Midas.
 
@@ -401,7 +401,7 @@ recall@k 0.80, **0 API calls / $0 / nothing leaves the box**.
   semantic as "verify with the user". A reliable semantic gate is genuinely open work.
 - **Correctness is reader-dominated** — a bigger reader moves the headline more than the memory does, so
   we lead with reader-independent `recall@k`.
-- **The TypeScript port is experimental** — it has no reranker, NLI, ANN index or encryption.
+- **The TypeScript port is experimental** — it has no reranker, NLI, ANN index, encryption, HTTP server or CLI.
 
 ---
 
@@ -436,12 +436,8 @@ Ordered by the vision (governance A → coding-agent vertical B → the open ben
    certificate that proves *what* was erased without retaining it), and **RBAC** (`midas/access.py` —
    scope a store to a caller's allowed namespaces; multi-tenant isolation). Data residency is inherent
    (local SQLite, zero egress). Remaining: signed receipts/attestations.
-7. **TS parity** — local ONNX semantic embeddings in `packages/midas-ts`. *Assessed*: the port is
-   feature-complete on the no-embedding path (`HashingEmbedder` is a byte-for-byte port — same vectors,
-   store, guard, MCP tools as Python). Semantic parity needs `@xenova/transformers` (ONNX bge in Node)
-   **and** reconciling the **sync** `Embedder` interface with transformers.js's **async** model load (a
-   preload-then-sync-cache, or an async embedder variant), plus cross-language vector-parity tests vs
-   Python bge. A dedicated build, not a quick edit — scoped here, not rushed.
+7. ~~TS parity~~ — **done** for the MCP tools, the guard, revision and local bge embeddings, checked against
+   Python in `packages/midas-ts/test`. Not ported: the parts listed in §7.
 8. **Entity index (`midas/entity.py`)** — a no-LLM nod to graph memory, **only if** it measures a win on
    multi-hop.
 

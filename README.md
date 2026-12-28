@@ -231,7 +231,7 @@ by default — no path needed. The universal block:
 | **Cline** | `cline_mcp_settings.json` in VS Code global storage — `midas init` writes it |
 | **Zed** | `settings.json` → `context_servers` — `midas init` writes it |
 | **Anything else** | point it at command `midas-mcp` |
-| **No Python** | `npx -y midas-memory-mcp` — the [TypeScript port](packages/midas-ts) (experimental; semantic embeddings via optional `@huggingface/transformers`) |
+| **No Python** | `npx -y midas-memory-mcp` — the [TypeScript port](packages/midas-ts) (experimental). Matches words only; for semantic search run `npx -y -p midas-memory-mcp -p @huggingface/transformers midas-mcp` |
 
 Override per client with env: **`MIDAS_MCP_DB`** (default `~/.midas/memory.sqlite3`; `:memory:` = ephemeral)
 · `MIDAS_MCP_MAX_RECORDS` · `MIDAS_MCP_MIN_IMPORTANCE` · `MIDAS_MCP_NAMESPACE`.

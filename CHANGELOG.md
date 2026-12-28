@@ -43,6 +43,14 @@ breaking changes only land in a major. Format loosely follows
 - `eval.revision_eval`, part of `midas bench`. CI also runs the benches, a lint, Python 3.13 and the
   TypeScript tests.
 
+### TypeScript port (1.1.0)
+- Same 23 tools, revision, approval and forgetting rules as Python, checked against it by tests. It uses
+  `~/.midas/memory.sqlite3` by default and can share that database with Python.
+- Writes and their audit entries are one transaction. Dependencies have no known vulnerabilities.
+- The default semantic model is bge-base. A store written by 1.0.0 with `MIDAS_MCP_EMBEDDER=local` needs
+  `midas reindex`, or `MIDAS_MCP_EMBEDDER=BAAI/bge-small-en-v1.5`.
+- `MIDAS_MCP_KEY` stops the server: encryption is only available in Python.
+
 ### Changed
 - If two texts do not clearly describe the same thing, both stay live and `memory_conflicts` can report
   them. Code that relied on similarity alone to replace a memory should pass `supersedes`.
