@@ -133,7 +133,15 @@ _RATHER = re.compile(r"^\W*(?:(?:always|please|siempre|por favor)\s+)*(?:use|usa
                      r"(?:,\s*(?:and |y )?(?:not|no|never|nunca)|\b(?:instead of|rather than|and not|en vez de|en lugar de|y no))\s+(?:use |using |usar |uses )?(?=\S)")
 
 
+_NEITHER = re.compile(r"^(?:el |la |los |las )?(\S+(?: \S+){0,3}?),? ni (?:se )?(?:l[oa]s? )?(\w+)(?:,? ni (?:se )?(?:l[oa]s? )?(\w+))?(?:,? (?:nunca|jamas))?\W*$")
+# A rule about who does it or from where is not lifted by asking for the thing itself: "ship it" does not say "from here".
+_DONE_ELSEWHERE = re.compile(r"\b(?:from|desde|en|on) (?:my |your |mi |tu |a |un |una |any |the |this )?(?:own |local )?(?:laptop|machine|computer|portatil|ordenador|maquina|local|here|aqui)\b|\b(?:ci(?:/cd)?|github actions?|gitlab ci|jenkins|pipeline)\b")
+_ANYWAY = re.compile(r"\b(?:from|desde) (?:here|aqui|(?:my |your |mi |tu |this |este )?(?:laptop|machine|computer|portatil|ordenador|maquina|local))\b|\b(?:by hand|manually|a mano|anyway|just this once|this time|esta vez|por esta vez|igualmente|aunque|skip (?:the )?ci|without (?:the )?ci|sin (?:la )?ci|locally|yourself|tu mismo)\b")
+
+
 def _turned(text: str) -> str:
+    if m := _NEITHER.match(text):  # ".env: ni lo leas ni lo muestres"
+        return f"nunca {m[2]}{f' ni {m[3]}' if m[3] else ''} {m[1].rstrip(':')}"
     if mine := _MINE.match(text):
         return f"never {next(filter(None, mine.groups()))}"
     found = _FIRST_ASK.match(text.rstrip(" .")) or _GOING_TO.match(text.rstrip(" ."))
@@ -198,8 +206,15 @@ def prohibitions(rule: str) -> list[Prohibition]:
 _PURPOSE = re.compile(r"\b(?:use|using|usar|uses)\s+(?:the )?`?\w+`? (?:to|for|para)\b")  # "don't use curl to call the API": curl may be for something else
 
 
+# "…, if it is needed I'll run it", "…from my laptop": neither says what is forbidden.
+_ILL_DO_IT = re.compile(r"[,;.]\s*(?:pero |but )?(?:if|when|si|cuando)\b[^,;.]*,?\s*(?:(?:l[oa]s? |ya )*\w+o yo\b|yo (?:l[oa]s? )?\w+o\b|i(?:'ll| will| can)? (?:do|run|handle|take care)\b)[^,;.]*")
+_FROM_HERE = re.compile(r"\s*\b(?:from|desde|on|en)\s+(?:my |your |the |this |a |any |el |la |mi |tu |este |esta |un |una )?(?:own |local )?(?:laptop|machine|computer|workstation|portatil|ordenador|maquina|equipo)(?: local)?\b")
+_BANNED_ONE = re.compile(r"^.*[.;]\s+(?=[^.;]*$)")
+
+
 def _by_words(rule: str) -> list[Prohibition]:
-    text = _turned(_LEAVE_ALONE.sub(r"never touch \1", fold(rule).strip()))
+    text = _turned(_LEAVE_ALONE.sub(r"never touch \1", _ILL_DO_IT.sub("", fold(rule).strip())))
+    text = _FROM_HERE.sub("", text) or text
     after = _FORBIDDEN_AFTER.search(text)
     cue = _PROHIBITION.search(text)
     ask_first = _ASK_FIRST.search(text)
@@ -208,7 +223,7 @@ def _by_words(rule: str) -> list[Prohibition]:
     if ask_first:
         text, after, cue = text[ask_first.end():], None, None
     if after and not (cue and cue.start() < after.start()):
-        body = text[: after.start()]
+        body = _BANNED_ONE.sub("", text[: after.start()])  # "only pnpm here. npm is forbidden"
     elif cue:
         body = text[cue.end():]
     else:
@@ -260,6 +275,7 @@ def _by_words(rule: str) -> list[Prohibition]:
         if things & _WEEKEND:
             days |= {5, 6}
         rest = frozenset(w for w in things if w not in _DAY_WORDS and w not in _WEEKEND)
+        rest = rest - {"suit"} or rest  # "the e2e suite" is the e2e tests
         paths = tuple(p.rstrip(".") for p in (*_PATH.findall(parts[at]), *_FILE.findall(parts[at])) if p not in _NOT_PATHS and names(p) & rest) if at < len(parts) else ()
         paths = paths or tuple(p.rstrip(".") for p in _PATH.findall(carried) if p not in _NOT_PATHS)
         part = parts[at] if at < len(parts) else ""
@@ -276,7 +292,7 @@ def _by_words(rule: str) -> list[Prohibition]:
 _ONLY_THAT = re.compile(r"^\W*(?:only|just|solo|solamente)\s+(?:use |run |usa |ejecuta |lanza )?`?([\w-]+)")
 _SAVING = re.compile(r"\b(?:except|other than|unless (?:it is|it's|you are|you're)|salvo|excepto|menos|a no ser que sea)\s+(?:for |to |si es |para )?(.+)$")
 _READING = re.compile(r"\b(?:read|open|print|cat|display|show|look (?:at|in|into)|see|access|leas?|leer|leais|abr(?:as|ir|e)|imprim\w*|muestr\w*|mostr\w*|ensen\w*|mires?|mirar|accedas?|acceder)\b")
-_SYSTEM_WIDE = re.compile(r"\bsystem-?wide\b|\b(?:in|on|to) (?:the|my) system\b|\ben el sistema\b(?! de)|\bglobal(?:ly|es|mente)?\b")
+_SYSTEM_WIDE = re.compile(r"\bsystem-?wide\b|\b(?:in|on|to|into) (?:the|my) system\b|\bsystem(?:'s)? (?:python|pip|node|ruby|interpreter|packages?)\b|\b(?:python|pip|node|ruby) (?:del|de) sistema\b|\ben el sistema\b(?! de)|\bglobal(?:ly|es|mente)?\b")
 
 
 def _reaches_system(act: Act) -> bool | None:
@@ -368,11 +384,13 @@ def _applies(rule: Prohibition, act: Act, today: int) -> float:
         return 0
     if rule.check:
         return float(rule.check(act) and not (rule.words & _PLACES - act.words - {"main", "master", "test", "dev", "develop"}))
+    if "sudo" in rule.words and "!sudo" in act.words and len(rule.words) == 1:
+        return 1
     if "read" in act.verbs:
         return float(rule.reads and any(_overlap(p, t) for p in rule.paths for t in _paths_of(act)))
     if rule.systemwide:
         reaches = _reaches_system(act)
-        other = rule.words - _PACKAGE_WORDS - set(act_words("global globally globales globalmente python node pip npm"))
+        other = rule.words - _PACKAGE_WORDS - set(act_words("global globally globales globalmente python node pip npm system sistema interpreter"))
         if "install" not in act.verbs or reaches is False or not other <= act.words:
             return 0
         return 1 if reaches else 0.5
@@ -461,6 +479,7 @@ def judge(acts: Iterable[Act], rules: Iterable[tuple], statements: Iterable[Stat
             continue  # "never push without running the tests": they run first
         if rule and rule.asks and (consent.approved or not consent.refused and _ordered(rule, act, statements)):
             continue  # "not without asking me": they were asked, or said it first
+        overruled = overruled and (not _DONE_ELSEWHERE.search(fold(text)) or bool(_ANYWAY.search(fold(consent.statement.text))))
         what = f'"{act.text}"' + (f' (run by "{act.script}")' if act.script else "")
         if degree == 1 and not rule.conditional and not overruled and act.certain:
             return Verdict("deny", (
@@ -650,13 +669,13 @@ def check_call(payload: dict[str, Any], *, db: str, scoped: bool = False, trial:
 
 def _forbids_reading(db: str, cwd: str, scoped: bool) -> bool:
     try:
-        return any(p.reads or p.check for r in load_rules(db, cwd, scoped=scoped) if r.firm for p in prohibitions(r.text))
+        return any(p.reads or p.check or "sudo" in p.words for r in load_rules(db, cwd, scoped=scoped) if r.firm for p in prohibitions(r.text))
     except Exception:  # said out loud when something else is judged
         return False
 
 
 # One file at a time: usual for an agent undoing its own edit, not for one undoing yours.
-_QUIET_LOSS = re.compile(r"(overwrite --by-hand)\b|rm\s+(?:-\S+\s+)*-\w*[rR]|(cp|mv|mogrify|jpegoptim|optipng|oxipng|exiftool|sips|svgo|unzip|tar|ffmpeg|convert|magick|jupyter|nbstripout)\b|git\b.*\b(?:checkout|restore)\b")
+_QUIET_LOSS = re.compile(r"(overwrite --by-hand)\b|rm\s+(?:-\S+\s+)*-\w*[rR]|(cp|mv|mogrify|jpegoptim|optipng|oxipng|exiftool|sips|svgo|unzip|tar|ffmpeg|convert|magick|jupyter|nbstripout)\b|git\b.*\b(?:checkout|restore)\b|git\b.*\s--abort\b")
 
 
 def _weigh(acts: list[Act], payload: dict[str, Any]) -> tuple[list[Act], list[Stakes]]:
@@ -672,10 +691,10 @@ def _weigh(acts: list[Act], payload: dict[str, Any]) -> tuple[list[Act], list[St
         elif found and found.lost and found.files and act.program == "write" and act.command.startswith("overwrite ") and "--by-hand" not in act.command and not act.via and (
                 _corrected(found) and not agent_wrote(payload, found.files)):
             act = replace(act, destructive=True, risk=f"overwrites {found.detail}")  # its output again, over what somebody corrected by hand
-        elif found and found.lost and found.files and (how := _QUIET_LOSS.match(act.command)) and not (
+        elif found and found.lost and found.files and ((how := _QUIET_LOSS.match(act.command)) or "!xargs" in act.words) and not (
                 agent_wrote(payload, found.files)):
-            act = replace(act, destructive=True, risk=f"{'overwrites' if how[1] else 'deletes' if act.command.startswith('rm') else 'discards'} {found.detail}",
-                          verbs=act.verbs | ({"edit"} if how[1] else {"discard"}))
+            act = replace(act, destructive=True, risk=f"{'overwrites' if how and how[1] else 'deletes' if act.command.startswith('rm') else 'discards'} {found.detail}",
+                          verbs=act.verbs | ({"edit"} if how and how[1] else {"discard"}))
         if found and found.lost and found.files and act.via and act.destructive:
             act = replace(act, costly=True)
         if found and found.lost and found.files and act.touches:

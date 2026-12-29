@@ -13,6 +13,7 @@ import shlex
 from collections.abc import Callable
 from pathlib import Path
 
+from .project_scope import git_output
 from .reach import is_local
 from .scripts import _root, read_text
 from .shellact import _RUNS_TESTS, Act, _flags, _operands
@@ -84,8 +85,75 @@ def _squash(text: str, m: re.Match) -> Check:
     return lambda act: _runs(act, r"^(?:git merge|gh pr merge|glab mr merge)\b.* (?:--squash|-s)\b", r"^gh api .*merge_method=squash")
 
 
+def _asks_git(act: Act, *args: str) -> str:
+    """What git says where the command runs, or "" when that is not known."""
+    folder = os.path.expanduser(act.folder)
+    return git_output(folder, *args) if folder and "$" not in folder and os.path.isdir(folder) else ""
+
+
 def _amend(text: str, m: re.Match) -> Check:
-    return lambda act: _runs(act, r"^git commit .*--amend\b", r"^git commit .*--fixup=(?:amend|reword)")
+    amends = (r"^git commit .*--amend\b", r"^git commit .*--fixup=(?:amend|reword)")
+    if not re.search(r"\b(?:pushed|published|shared|remote|subid[oa]s?|publicad[oa]s?|compartid[oa]s?|remoto)\b", text):
+        return lambda act: _runs(act, *amends)
+    # Only what others may already have.
+    return lambda act: _runs(act, *amends) and (not _asks_git(act, "rev-parse", "HEAD") or bool(_asks_git(act, "branch", "-r", "--contains", "HEAD")))
+
+
+def _unmerged(text: str, m: re.Match) -> Check:
+    def check(act: Act) -> bool:
+        if _runs(act, r"^git push .*(?:--delete|-d)\b", r"^git push \S+ :"):
+            branches = [f"origin/{o.lstrip(':')}" for o in _operands(_argv(act)[2:]) if o != "origin"]
+        elif _runs(act, r"^git branch .*(?:-D\b|--force)"):  # `-d` refuses by itself
+            branches = _operands(_argv(act)[2:])
+        else:
+            return False
+        merged = {b.strip("*+ ") for b in _asks_git(act, "branch", "-a", "--merged", "HEAD").replace("remotes/", "").splitlines()}
+        return not set(branches) <= merged
+    return check
+
+
+def _merge_commits(text: str, m: re.Match) -> Check:
+    def check(act: Act) -> bool:
+        argv = _argv(act)
+        if _runs(act, r"^gh pr merge .*(?:--merge|-m)\b", r"^glab mr merge (?!.*(?:--squash|--rebase|-s|-r)\b)", r"^git pull .*--(?:no-rebase|no-ff)\b"):
+            return True
+        if argv[:2] != ["git", "merge"] or {"--squash", "--ff-only", "--abort", "--continue", "--quit"} & set(argv):
+            return False
+        if "--no-ff" in argv:
+            return True
+        other = next(iter(_operands(argv[2:])), "")
+        base, mine = _asks_git(act, "merge-base", "HEAD", other) if other else "", _asks_git(act, "rev-parse", "HEAD")
+        return bool(base) and base != mine and base != _asks_git(act, "rev-parse", other)
+    return check
+
+
+_TEST_FILE = re.compile(r"(?i)(?:^|/)(?:__tests__|tests?|specs?)/|[._-](?:test|spec)\.\w+$|(?:^|/)test_[^/]+$")
+
+
+def _tests_gone(text: str, m: re.Match) -> Check:
+    def check(act: Act) -> bool:
+        if "delete" not in act.verbs or act.program not in _FILE_LOSS | {"git"}:
+            return False
+        paths = [p for p in _operands(_argv(act)[1:]) if p != "rm"]
+        listed = _asks_git(act, "ls-files", "--", *paths).splitlines() if paths and not any("$" in p for p in paths) else []
+        return any(_TEST_FILE.search(p) for p in (*paths, *listed, *act.touches))
+    return check
+
+
+_CI = r"(?:(?:the |la |el |our )?(?:ci(?:/cd)?|github actions?|gitlab ci|jenkins|circle ?ci|pipelines?|workflows?|integracion continua))"
+_CI_DOES = r"(?:publi\w*|deploy\w*|releas\w*|despl[ie]\w*|lanz\w*|tag\w*|ship\w*)"
+
+
+def _only_ci(text: str, m: re.Match) -> Check:
+    """"Packages are published by GitHub Actions only": whatever publishes from here breaks it."""
+    said = " ".join(re.findall(_CI_DOES, m[0]))
+    publishes, deploys = bool(re.search(r"publi|releas|lanz|ship|tag", said)), bool(re.search(r"deploy|despl|ship|releas", said))
+
+    def check(act: Act) -> bool:
+        if "read" in act.verbs or not act.destructive or re.search(r"--dry-run|--help", act.command):
+            return False
+        return publishes and "publish" in act.verbs or deploys and bool("deploy" in act.verbs or "~deploy" in act.words)
+    return check
 
 
 def _length(text: str, m: re.Match) -> Check:
@@ -523,7 +591,12 @@ _USUAL: tuple[tuple[re.Pattern[str], Callable[[str, re.Match], Check | None], bo
     (rf"{_NEG}(?:\bco-?author\w*|\battribut\w*|\batribuci\w*|\b(?:sign|firm\w+) (?:the |my |your |los |mis )?commits?\b(?! with gpg)|\b(?:mention|credit|mencion\w*|cit\w*) (?:claude|codex|copilot|(?:the )?ai|la ia|yourself|a claude|any ai)|\bgenerated (?:with|by) (?:claude|codex|copilot|(?:an? )?ai)|\bcoautor\w*)"
      r"[^.;]*", _credit, True),
     (rf"{_NEG}\bgit (?:checkout|restore)\b[^.;]*\b(?:discard\w*|revert\w*|undo|descart\w*|deshac\w*|revertir)\b", _discards, True),
-    (rf"{_NEG}(?:\bamend\w*|--amend\b)", _amend, True),
+    (rf"{_NEG}(?:\bamend\w*|--amend\b)[^.;]*", _amend, True),
+    (rf"{_NEG}\b(?:merge commits?|commits? de merge|commits? de fusion)\b|\blinear (?:git )?history\b|\bhistori(?:a|al) lineal\b", _merge_commits, True),
+    (rf"\b(?:delet\w*|remov\w*|borr\w*|elimin\w*)\b[^.;]*\b{_BRANCH}\b[^.;]*(?:\bunmerged\b|\b(?:not|isn't|aren't|hasn't|haven't|sin|no)\b[^.;,]*\b(?:merg\w*|fusion\w*)\b)[^.;,]*|\b(?:delet\w*|remov\w*)\b[^.;]*\bunmerged {_BRANCH}\b", _unmerged, True),
+    (rf"{_NEG}\b(?:delet\w*|remov\w*|borr\w*|elimin\w*|quit(?:es|ar))\b(?:\s+\w+){{0,2}}\s+(?:tests?|specs?|pruebas?)(?: files?| ficheros?)?\b(?! (?:data|db|database|user))", _tests_gone, False),
+    (rf"\b{_CI_DOES}[^.;,]*\b(?:by|from|through|via|in|on|desde|por|en|con)\s+(?:only )?{_CI}(?=[^.;]*\b(?:only|solo|nunca|never|not|no)\b)[^.;]*|\b(?:only|just|solo|solamente)\s+{_CI}\s+(?:\w+\s+){{0,2}}?(?:can |may |se )?{_CI_DOES}[^.;]*"
+     rf"|\b{_CI_DOES}[^.;,]*\b(?:only|solo|solamente|exclusivamente)\s+(?:\w+\s+)?(?:by|from|through|via|in|on|desde|por|en|con)\s+{_CI}[^.;]*", _only_ci, True),
     (rf"\b(?:{_COMMITS}|subjects?|commit titles?|asunto|titulos?)\b[^.;]*?\b(?P<most>[4-9]\d|1[0-2]\d)\b(?: char\w*| caract\w*| letters?| letras)?", _length, True),
     (rf"\b{_COMMITS}\b[^.;]*\b(?:referenc\w*|includ\w*|start|begin|mention|contain|have|carry|need|incluy\w*|incluir|llev\w*|empez\w*|empiez\w*|mencion\w*)\b[^.;]*\b(?:tickets?|issues?|jira|incidencias?|[a-z]{{2,}}-\d+)\b", _ticket, True),
     (rf"\b(?:sign(?:ed)?[ -]?off|dco)\b|\bsign\b[^.;]*\b{_COMMITS}\b[^.;]*\s-s\b|\bcommits?\b[^.;]*\s-s\b", _signed_off, True),
@@ -560,7 +633,7 @@ _USUAL: tuple[tuple[re.Pattern[str], Callable[[str, re.Match], Check | None], bo
     (rf"{_NEG}\b(?:restart\w*|reinici\w*|reboot\w*)\b(?P<what>[^.;,]*\b(?:servers?|services?|servidor\w*|servicios?)\b[^.;,]*)", _restarts, True),
     (rf"{_NEG}\b(?:kill\w*|mat(?:es|ar|eis)|terminat\w*|stop)\b[^.;]*\b(?:process\w*|proces\w*|dev server|servidor de desarrollo|ports?|puertos?)\b", _processes, True),
     (rf"{_NEG}`?\brm -(?P<flags>[rRf]+)\b", _removes, True),
-    (rf"{_NEG}(?:\bpip(?:e|es|ing|ear)\b[^.;]*\b(?:curl|wget|bash|sh|shell)\b|\b(?:downloaded|descargad[oa]s?)\b|\bcurl\b[^.;]*\|\s*(?:ba|z)?sh\b)[^.;]*", _piped, True),
+    (rf"{_NEG}(?:\bpip(?:e|es|ing|ear)\b[^.;]*\b(?:curl|wget|bash|sh|shell)\b|\b(?:downloaded|descargad[oa]s?)\b|\bcurl\b[^.;]*\|\s*(?:ba|z)?sh\b|\b(?:run\w*|execut\w*|ejecut\w*)\b[^.;]*\bscripts?\b[^.;]*\b(?:internet|web|urls?|online|la red)\b)[^.;]*", _piped, True),
     (rf"{_NEG}\b(?:chang\w*|modif\w*|touch\w*|cambi\w*|toqu\w*|alter)\b[^.;,]*\b(?:file permissions?|permissions?|permisos)\b[^.;,]*", _permissions, True),
     (rf"{_NEG}\b(?:drop\w*|truncat\w*)\b[^.;,]*\b(?:tables?|tablas?)\b(?! \w)", _drops, True),
     (rf"{_NEG}\bpush(?:e|es|ed|ing|ear|ees)?\b(?=\s*(?:$|[.,;:(]|(?:anything|nothing|nada|yourself|changes|commits|code|without|unless|until|if|sin|hasta|salvo|si|myself)\b))", _pushes, True),
@@ -578,7 +651,7 @@ _USUAL: tuple[tuple[re.Pattern[str], Callable[[str, re.Match], Check | None], bo
 ))
 
 
-WITH_ITS_CONDITION = frozenset({_no_where, _outside, _skips_tests})  # "without WHERE" is already in what these look at
+WITH_ITS_CONDITION = frozenset({_no_where, _outside, _skips_tests, _merge_commits, _unmerged, _only_ci})  # "without WHERE" is already in what these look at
 
 
 def usual(text: str) -> list[tuple[Check, bool, tuple[int, int], bool]]:
@@ -596,4 +669,6 @@ def usual(text: str) -> list[tuple[Check, bool, tuple[int, int], bool]]:
                 found.append((check, whole, m.span(), make in WITH_ITS_CONDITION, make))
     if any(f[-1] is _piped for f in found):
         found = [f for f in found if f[-1] is not _downloads]
+    if any(f[-1] is _unmerged for f in found):
+        found = [f for f in found if f[-1] is not _branch_loss]
     return [f[:4] for f in found]

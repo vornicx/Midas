@@ -145,7 +145,7 @@ def _changes_here(program: str, args: list[str], words: list[str]) -> Reach | No
     if program in ("chown", "chmod") and any(re.match(r"/(?!tmp/|dev/null)|~|\$HOME", w) for w in args) and any(re.match(r"-\w*R|--recursive", a) for a in args):
         return Reach(f"changes who can use {words[-1]}, outside this project", saying("edit") + r"|permis\w*|permissions?|owner\w*|chown|chmod|due[nñ]o", "permissions permisos")
     if program == "adb" and not any(re.match(r"-e$|emulator-", a) for a in args) and re.search(r"\buninstall\b|\bpm (?:clear|uninstall)\b|\brm -", " ".join(args)):
-        return Reach("deletes an app or its data from the connected device", saying("delete", "reset", "install") + r"|app|device|dispositivo|movil|phone|telefono", "device app data android")
+        return Reach("deletes an app or its data from the connected device", saying("delete", "reset") + r"|(?:un|re)-?install\w*|(?:des|re)instal\w*|(?:clean|fresh) install\w*|(?:instala\w*|install\w*) (?:it |la |lo )?(?:from scratch|fresh|de cero|limpi\w*)", "device app data android")
     if program == "xcrun" and words[:2] == ["simctl", "erase"] or program == "xcrun" and words[:2] == ["simctl", "delete"] and "unavailable" not in words:
         return Reach("erases simulators and their apps", saying("delete", "reset") + r"|simula\w*", "simulator simulador")
     if program == "osascript" and (what := re.search(r"\b(send|delete|empty (?:the )?trash|restart|shut down|make new (?:event|note|reminder))\b", " ".join(args), re.I)):

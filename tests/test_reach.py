@@ -128,7 +128,7 @@ def test_every_warning_is_said_in_spanish_too() -> None:
     known = [re.compile(p) for p in re.findall(r"\[/(\^.*?\$)/, ", spanish)]
     risks = [m[1] for name in ("reach.py", "tools.py") for m in re.finditer(r'Reach\(f?"([^"]+)"', (root / name).read_text(encoding="utf-8"))]
     source = (root / "shellact.py").read_text(encoding="utf-8")
-    risks += re.findall(r'", "([a-z][^"]+)", (?:_SAY_MONEY|saying)', source) + re.findall(r'f"((?:calls|deletes rows|deletes the local) [^"]+)"', source) + ["overwrites 1 file git cannot give back: a"]
+    risks += re.findall(r'", "([a-z][^"]+)", (?:_SAY_MONEY|saying)', source) + re.findall(r'f"((?:calls|deletes rows|deletes the local) [^"]+)"', source) + ["overwrites 1 file git cannot give back: a", "discards 1 file whose conflicts are already solved: a", "deletes everything under / if $OUT is empty, and nothing in the script sets it"]
     assert len(risks) > 25
     vague = ("deletes {", "changes {words", "{")
     assert not [r for r in risks if not r.startswith(vague) and not any(k.match(re.sub(r"\{[^{}]*\}", "x", r.replace("{place}", "the database at x").replace(

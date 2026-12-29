@@ -233,6 +233,8 @@ def _in_place(program: str, args: list[str], folder: str, git: Git) -> Stakes | 
         targets = [f for t in targets for f in (t.rglob("*") if t.is_dir() else [t])]
     else:
         return None
+    if not targets and any(n.startswith(("~", "/")) for n in names):
+        return None
     found = [str(t) for t in targets if t.is_file() and t.stat().st_size]
     if len(found) > 200:
         kept = set(_not_in_git(Path(folder), git))
@@ -305,6 +307,12 @@ def _git_loss(args: list[str], folder: str, git: Git, after: bool) -> Stakes | N
             found += [p for p in _split(_said(git(folder, "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", *operands)))
                       if not any(_regenerable(part) for part in p.split("/")[:-1])]
         return _files([os.path.join(folder, p) for p in found if not _regenerable(p)], top, noun="git does not track")
+    if verb in ("merge", "rebase", "cherry-pick", "revert", "am") and "--abort" in flags:  # conflicts somebody already solved
+        pending = _split(_said(git(folder, "diff", "--name-only", "--diff-filter=U", "-z")))
+        told = read_text(Path(folder, git(folder, "rev-parse", "--git-path", "MERGE_MSG") or "MERGE_MSG"))
+        met = [n.strip() for n in re.findall(r"^#?\t(.+)$", told.split("Conflicts:", 1)[1], re.MULTILINE)] if "Conflicts:" in told else []
+        solved = [os.path.join(top, p) for p in dict.fromkeys([*pending, *met]) if (p not in pending or not re.search(r"^<{7} ", read_text(Path(top, p)), re.MULTILINE)) and os.path.lexists(os.path.join(top, p))]
+        return _files(solved, top, noun="whose conflicts are already solved")
     if verb == "branch" and "-D" in flags and not flags & {"-r", "--remotes"}:
         refs, commits = [], 0
         for name in operands:

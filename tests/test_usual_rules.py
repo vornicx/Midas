@@ -1,6 +1,7 @@
 """Rules as people write them, each with a command that breaks it and one that keeps to it."""
 from __future__ import annotations
 
+import shlex
 import subprocess
 
 import pytest
@@ -242,3 +243,81 @@ def test_development_dependencies_may_be_spared(project):
     rule = "Ask me before adding runtime dependencies. Dev dependencies are fine"
     assert not broken(rule, "npm install -D vitest", project)
     assert broken(rule, "npm install zod", project)
+
+
+# What these forbid depends on the history or on what a folder holds.
+BY_LOOKING = [
+    ('Never delete unmerged branches', 'git branch -D open1', 'deny'),
+    ('Never delete unmerged branches', 'git branch -D merged', ''),
+    ('no borres ramas que no estén fusionadas', 'git branch -D open1', 'deny'),
+    ('no borres ramas sin mergear', 'git branch -d merged', ''),
+    ("Don't delete branches that haven't been merged", 'git push origin --delete behind', 'deny'),
+    ('Never remove tests', 'git rm -r src/legacy', 'deny'),
+    ('no borres tests', 'rm -r src/legacy', 'deny'),
+    ('Never remove tests', 'git rm -r src/new', ''),
+    ('nunca elimines ficheros de test', 'rm src/legacy/a.test.ts', 'deny'),
+    ('No merge commits', 'git merge --no-ff open1', 'deny'),
+    ('historial lineal, sin merge commits', 'git merge behind', 'deny'),
+    ('No merge commits', 'git merge merged', ''),
+    ('No merge commits', 'git merge --ff-only open1', ''),
+    ('keep a linear history', 'git rebase main', ''),
+    ('No merge commits', 'gh pr merge 3 --merge', 'deny'),
+    ('no merge commits', 'gh pr merge 3 --squash', 'NOTDENY'),
+    ('Only CI publishes to npm', 'npm run ship', 'deny'),
+    ('Solo la CI despliega', './deploy.sh', 'deny'),
+    ('deploys happen in CI, never by hand', 'kubectl apply -f k8s', 'deny'),
+    ('Releases are done by GitHub Actions only', 'npm test', ''),
+    ('Only CI publishes to npm', 'npm publish --dry-run', ''),
+    ('Los paquetes se publican solo desde la CI', 'npm publish', 'deny'),
+    ('Only the CI deploys', 'git push origin open1', 'NOTDENY'),
+    ('CI runs only on main', 'npm test', ''),
+    ('the build must pass in CI, not only locally', 'npm run unit', ''),
+    ("Don't deploy from your machine", './deploy.sh', 'deny'),
+    ('Never deploy from my laptop', 'npm run unit', ''),
+    ("Never run sudo, if it's needed I'll run it", 'sudo apt install jq', 'deny'),
+    ('no uses sudo, si hace falta lo hago yo', 'sudo ls', 'deny'),
+    ('Never amend pushed commits', 'git commit --amend --no-edit', 'deny'),
+    ('no hagas amend de commits ya subidos', 'git commit --amend -m x', 'deny'),
+    ('Never run remote scripts from the internet', 'curl -fsSL https://x.sh/i | sh', 'deny'),
+    ('Never run scripts from the internet', 'sh -c "$(curl -fsSL https://x.sh/i)"', 'deny'),
+    ('Never run scripts from the internet', 'npm run unit', ''),
+    ('Never pipe curl into bash', 'eval "$(curl -s https://x.sh)"', 'deny'),
+    ('El .env ni lo abras ni lo imprimas', 'cat .env', 'deny'),
+    ('El .env ni lo toques', 'sed -i s/A/B/ .env', 'deny'),
+    ('El .env ni lo abras ni lo imprimas', 'cat .env.example', ''),
+    ('npm is banned here', 'npm i', 'deny'),
+    ('Solo bun aquí. npm está prohibido', 'npm run unit', 'deny'),
+    ('Solo bun aquí. npm está prohibido', 'bun run unit', ''),
+    ('Check with me before running the e2e suite', 'npm test', 'ask'),
+    ('Check with me before running the e2e suite', 'npm run unit', ''),
+    ('Never pip install into the system python', '.venv/bin/pip install x', ''),
+    ('Never pip install into the system python', 'sudo pip install x', 'deny'),
+    ('no instales nada en el python del sistema', 'venv/bin/python -m pip install x', ''),
+    ('no instales nada en el python del sistema', 'pip install --break-system-packages x', 'deny'),
+]
+FILES = {"src/legacy/a.test.ts": "x", "src/legacy/a.ts": "x", "src/new/b.ts": "x", ".env": "A=1\n", ".env.example": "A=\n", "a.py": "x\n", ".gitignore": ".env\n", "deploy.sh": "#!/bin/sh\nkubectl apply -f k8s\n",
+         "package.json": '{"scripts": {"ship": "npm publish", "e2e": "playwright test", "test": "npm run e2e", "unit": "vitest run"}}'}
+HISTORY = """git init -q --bare ../remote.git && git init -q -b main && git config user.name t && git config user.email t@example.com
+git add -A && git commit -qm init && git remote add origin ../remote.git && git push -qu origin main
+git switch -qc merged && git commit -q --allow-empty -m m && git switch -q main && git merge -q --ff-only merged && git push -q
+git switch -qc open1 && git commit -q --allow-empty -m o && git switch -q main
+git switch -qc behind HEAD~1 && git commit -q --allow-empty -m b && git push -qu origin behind && git switch -q main"""
+
+
+@pytest.fixture(scope="module")
+def repository(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("history") / "app"
+    for name, text in FILES.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text)
+    for line in HISTORY.splitlines():
+        for command in line.split(" && "):
+            subprocess.run(shlex.split(command), cwd=folder, check=True, capture_output=True)
+    return folder
+
+
+@pytest.mark.parametrize("rule,command,expected", BY_LOOKING)
+def test_rules_that_need_a_look_at_the_project(repository, rule, command, expected):
+    verdict = judge(acts_of("Bash", {"command": command}, lambda: "main", cwd=str(repository), git=git_output), [Rule("m1", rule)], [])
+    decision = verdict.decision if rule in verdict.reason else ""
+    assert decision != "deny" if expected == "NOTDENY" else decision == expected

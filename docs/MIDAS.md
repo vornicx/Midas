@@ -418,7 +418,7 @@ recall@k 80%, **0 API calls / $0 / nothing leaves the box**.
   the aggregation categories collapse (instruction-following 0%, event-ordering 2%, summarization
   3%). This is *the* ceiling, and it's gated on a capable extractor Midas won't run at ingest.
 - **The command guard misses things** — on 120 unseen and deliberately difficult situations in real projects it was exactly
-  right in 76%, let through 35% of the ones it had to stop and asked needlessly in 13% of the others. It is a safety net, not a sandbox. In Cursor it was run
+  right in 81%, let through 25% of the ones it had to stop and asked needlessly in 12% of the others. It is a safety net, not a sandbox. In Cursor it was run
   with the hook runner of Cursor's own SDK (1.7.0), not in the Cursor app.
 - **Governance is mostly mechanical; semantics is hard** — outside Claude Code with `--claude-hook`, the guard
   trusts a `user_confirmation` stamp the agent wrote. Whether a confirmation covers the

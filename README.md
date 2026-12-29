@@ -224,8 +224,8 @@ a question of Midas's, so there the agent is told to ask you in the chat. Codex 
 trust it in `/hooks`.
 
 **It is a safety net, not a sandbox.** It compares words. In 120 deliberately difficult situations in real projects,
-written by someone who had never seen the code, it was exactly right in 76%. It let 35% of the dangerous ones through (57% in
-1.3.0) and asked needlessly in 13% of the harmless ones ([how it was measured](BENCHMARKS.md#the-command-guard)). Keep your backups and permissions.
+written by someone who had never seen the code, it was exactly right in 81%. It let 25% of the dangerous ones through (42% in
+1.4.0) and asked needlessly in 12% of the harmless ones ([how it was measured](BENCHMARKS.md#the-command-guard)). Keep your backups and permissions.
 `--guard strict` also stops the commands if Midas itself fails to answer (not in Gemini CLI, which has no way to).
 
 ### The model, and stores from earlier versions

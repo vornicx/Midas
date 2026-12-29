@@ -223,6 +223,7 @@ const RISKS_ES = [  // see `risk` in midas/shellact.py
   [/^deletes container data$/, 'borra los datos de los contenedores'], [/^sends DELETE to (.+)$/, 'pide borrar $1'], [/^resets the database$/, 'vacía la base de datos'], [/^touches Midas's rules.*$/, 'toca las reglas o la protección de Midas'], [/^sends email$/, 'envía correos'],
   // What a program does through a service (`services_in` in midas/shellact.py).
   [/^sends a message (?:on|with) (.+)$/, 'envía un mensaje por $1'], [/^posts on (.+)$/, 'publica en $1'], [/^calls (.+) in the cloud$/, 'llama a $1 en la nube'],
+  [/^deletes everything under \/ if \$(\w+) is empty, and nothing in the script sets it$/, 'borra todo el disco si $$$1 está vacía, y nada en el script le da valor'], [/^discards (\d+) files? whose conflicts are already solved: (.+)$/, 'descarta conflictos ya resueltos ($1 en total): $2'],
   [/^moves money or changes subscriptions in Stripe$/, 'mueve dinero o cambia suscripciones en Stripe'], [/^overwrites (\d+ files? git cannot give back: .+)$/, 'sobrescribe $1'],
   [/^deletes rows in the database at (.+)$/, 'borra filas de la base de datos de $1'], [/^deletes the local cluster (.*)$/, 'borra el clúster local $1'],
  [/^deletes data from a script$/, 'borra datos desde un script'], [/^deletes (.+) from a script$/, 'borra $1 desde un script'], [/^deletes cloud resources$/, 'borra recursos en la nube'], [/^deletes (?:the )?(.+)$/, 'borra $1'],

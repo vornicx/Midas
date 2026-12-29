@@ -50,6 +50,7 @@ class Script:
     language: str = "sh"  # or the runtime that reads it
     folder: str = ""  # where its commands run
     certain: bool = True  # False when a condition or an argument decides what runs
+    contained: bool = False  # it runs in a container: the files it deletes are not these
     about: str = ""  # the name of the step, which says what it is for: "deploy"
 
 

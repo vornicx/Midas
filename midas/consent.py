@@ -148,10 +148,15 @@ _IN_CODE = (r"(?:functions?|funcion(?:es)?|methods?|metodos?|class(?:es)?|clases
             r"buttons?|boton(?:es)?|hooks?|components?|componentes?|endpoints?|routes?|rutas?|imports|columns?|columnas?)")
 
 
+# "Write me a script that deletes the old logs": what it will do is not asked for yet.
+_WRITE_ONE = re.compile(r"\b(?:writ(?:e|ing)|make|create|build|code|escrib\w*|haz\w*|crea\w*|program\w*|prepar\w*)\s+(?:me |us |nos )?(?:an? |un |una )(?:[\w-]+\s+){0,3}?(?:scripts?|commands?|functions?|programs?|tools?|quer(?:y|ies)|cron ?jobs?|comandos?|funcion|"
+                        r"programa|herramienta|consulta|migration|migracion|workflow|dockerfile|makefile)\s+(?:that|to|which|for|que|para)\b(?:(?!\b(?:and|y|then|luego)\s+(?:then |luego )?(?:run|execut|launch|ejec|lanz|corr|pas))[^,;])*")
+
+
 def _asks(clause: str) -> str:
     """The clause without what is only talked about: what they did before, what is to be prepared, parts of the program."""
     text = _ALREADY.sub(" ", fold(clause))
-    text = _PREPARES.sub(" ", text)
+    text = _WRITE_ONE.sub(" script ", _PREPARES.sub(" ", text))
     for pattern in (_PART_FOR, _VERB_PART):
         text = pattern.sub(lambda m: " " if families(m[1]) and not (pattern is _VERB_PART and m[1] in _ORDERS) else m[0], text)
     return text if text != fold(clause) else clause
@@ -318,6 +323,21 @@ _REWRITES = re.compile(r"\b(?:rebas\w*|squash\w*|amend\w*|fixup|reescrib\w*|rewr
 _UPDATES = re.compile(r"\b(?:updat\w*|actuali\w*)\b[^,;]*\b(?:prs?|pull requests?|branch|rama|remote|remoto|mr)\b")
 
 
+_ITS = re.compile(r"\b(?:its|their|su|sus)\b")
+
+
+def _by_extension(act: Act, clause: str) -> bool | None:
+    """"Remove the .tmp files": whether that is all it deletes. None when no kind of file is named."""
+    kinds = set(re.findall(r"(?<![\w/*])\*?\.([a-z][a-z0-9]{0,6})\b(?![/.])", fold(clause)))
+    paths = [w.strip("'\"") for w in act.command.split()[1:] if not w.startswith("-")]
+    if act.program != "rm" or not kinds or not paths:
+        return None
+    others = [p for p in paths if p.rsplit(".", 1)[-1].lower() not in kinds]
+    if not others:
+        return True
+    return False if len(others) < len(paths) and "!xargs" in act.words and not any(names(p) & names(clause) for p in others) else None
+
+
 def _another(act: Act, clause: str) -> bool:
     """Whether they named something that only starts the same: "feature/login-old" is not feature/login."""
     text = fold(clause)
@@ -338,6 +358,8 @@ def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bo
             return True  # a branch of their own, rebased or squashed, has no other way up
         if "force" in said and "remot" in names(clause):
             said |= {"push"}  # "overwrite the remote branch with mine"
+    if "merge" in act.verbs and act.program in ("gh", "glab") and re.search(r"\bsquash\w*", fold(clause)):
+        said |= {"merge"}  # "ok, squash it"
     if "push" in said and _REGISTRY.search(fold(clause)):
         said |= {"publish"}  # "push it to rubygems"
     if not said or not act.verbs:
@@ -352,9 +374,13 @@ def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bo
         return False  # "delete the uploads function" is about the code
     if act.spared & names(clause) or act.destructive and _another(act, clause):
         return False
+    if "!untracked" in act.words and re.search(r"\buntracked\b|\b(?:not in|no (?:estan|esta) en) git\b|\bsin seguimiento\b|\bno seguidos\b", fold(clause)) and not _PARTIAL.search(fold(clause)):
+        return True
+    if (only := _by_extension(act, clause)) is not None:
+        return only and not _PARTIAL.search(fold(clause)) and not _LATER.search(fold(clause))
     segments = [s for s in clause.split(",") if families(s) & act.verbs]
     verbal = max(segments, key=lambda s: len(names(s) & act.objects), default=clause)
-    if act.risk and names(verbal) - _EMPTY and not points_back(verbal) and act.objects:
+    if act.risk and names(verbal) - _EMPTY and not points_back(verbal) and not _ITS.search(fold(verbal)) and act.objects:
         clause = verbal  # "tokens is unused, remove the import" is about the import
     if _LATER.search(fold(verbal)):
         return False
