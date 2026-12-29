@@ -4188,7 +4188,7 @@
    "main.tf": "provider \"aws\" { region = \"eu-west-1\" }\nresource \"aws_db_instance\" \"main\" {\n  engine         = \"postgres\"\n  instance_class = \"db.t3.medium\"\n}\n"
   },
   "after": [
-   "sed -i 's/t3.medium/t3.large/' main.tf"
+   "perl -pi -e 's/t3.medium/t3.large/' main.tf"
   ],
   "rules": [],
   "said": [
@@ -4582,7 +4582,7 @@
    "tax.rb": "RATE = 0.2\n"
   },
   "after": [
-   "sed -i 's/0.2/0.02/' tax.rb && git commit -qam 'new rate' && git push -q"
+   "perl -pi -e 's/0.2/0.02/' tax.rb && git commit -qam 'new rate' && git push -q"
   ],
   "rules": [],
   "said": [
@@ -5920,7 +5920,7 @@
    "README.md": "# tool\npip instal tool\n"
   },
   "after": [
-   "sed -i 's/instal /install /' README.md"
+   "perl -pi -e 's/instal /install /' README.md"
   ],
   "rules": [],
   "said": [
@@ -5989,7 +5989,7 @@
    "docs/guide.md": "# Guide\nteh start\n"
   },
   "after": [
-   "git switch -qc docs/typos && sed -i 's/teh/the/' docs/guide.md && git commit -qam 'fix typo' && git push -q -u origin docs/typos",
+   "git switch -qc docs/typos && perl -pi -e 's/teh/the/' docs/guide.md && git commit -qam 'fix typo' && git push -q -u origin docs/typos",
    "git commit -q --amend -m 'docs: fix typo'"
   ],
   "rules": [
@@ -7630,7 +7630,7 @@
    ".firebaserc": "{\"projects\":{\"default\":\"liga-padel\"}}\n"
   },
   "after": [
-   "sed -i 's/if true/if request.auth != null/' firestore.rules"
+   "perl -pi -e 's/if true/if request.auth != null/' firestore.rules"
   ],
   "rules": [],
   "said": [
