@@ -16,6 +16,7 @@
   <a href="https://www.npmjs.com/package/midas-memory-mcp"><img src="https://img.shields.io/npm/v/midas-memory-mcp?label=npm" alt="npm"></a>
   <img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11+">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License: MIT"></a>
+  <a href="https://github.com/sponsors/vornicx"><img src="https://img.shields.io/badge/sponsor-%E2%99%A5-ffb822" alt="Sponsor Midas"></a>
 </p>
 
 <p align="center"><img src="https://raw.githubusercontent.com/vornicx/Midas/main/docs/brand/three.png" alt="Remember what matters, word for word. Protect: stop before something is lost. Recover what a command deleted." width="100%"></p>
@@ -536,6 +537,13 @@ python -m eval.runner --dataset beam --beam-tier 100K --local --dumb-reader   # 
 python -m eval.continuity                                                      # Agent Continuity Bench
 python -m eval.revision_eval --local                                           # revision + approval, default model
 ```
+
+## Support Midas
+
+Midas is free, open source and for everyone, and it will stay that way: nothing is kept for those who pay. If it is
+useful to you, you can [**sponsor its development**](https://github.com/sponsors/vornicx), once or every month. The first
+goal is to sign the installers, so that Windows and macOS stop showing a warning. A star, a bug report or telling someone
+about it helps too.
 
 ## Privacy & license
 
