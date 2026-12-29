@@ -33,7 +33,8 @@ install)
     chmod 755 "$uv.new"
     mv -f "$uv.new" "$uv"
     "$uv" tool install --system-certs --no-cache --python 3.13 --upgrade --force "$what"
-    "$uv" tool update-shell || true  # only typing `midas` in a terminal needs it
+    # Only typing `midas` in a terminal needs this. With the PATH of a new terminal: uv trusts the one it is given.
+    PATH=/usr/bin:/bin:/usr/sbin:/sbin "$uv" tool update-shell || true
     midas app --icon
     ;;
 open)

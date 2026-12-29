@@ -24,7 +24,7 @@ def new_path() -> str:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
             return winreg.QueryValueEx(key, "Path")[0]
     env = {"HOME": str(HOME), "PATH": "/usr/bin:/bin"}
-    return subprocess.run(["/bin/zsh", "-lic", "echo $PATH"], capture_output=True, text=True, env=env).stdout
+    return subprocess.run([os.environ.get("SHELL", "/bin/zsh"), "-lic", "echo $PATH"], capture_output=True, text=True, env=env).stdout
 
 
 def icon() -> Path:
