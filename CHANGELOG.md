@@ -6,7 +6,7 @@ consolidate / supersession / forget), the guard (`guard_reliance`, `decide_memor
 breaking changes only land in a major. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [1.5.0]
 
 ### Added
 - **The protection understands the rules people usually write.** "Commit messages in English", "don't run the whole suite", "no new
