@@ -6,7 +6,7 @@ consolidate / supersession / forget), the guard (`guard_reliance`, `decide_memor
 breaking changes only land in a major. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [1.3.0]
 
 ### Added
 - **Installers for Windows and macOS**, for people who do not use a terminal: [`Midas-Setup.exe` and `Midas.dmg`](docs/INSTALL.md).
