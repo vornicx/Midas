@@ -8,6 +8,27 @@ breaking changes only land in a major. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+- **The Midas app.** `midas` opens a window from which everything can be set up and changed without commands: agents,
+  protection, rules, memories, recovery of deleted files, backups, updates. In English and Spanish, light and dark. It runs
+  only on your computer, behind a key, and closes by itself when unused. It can put an icon in your applications menu.
+- **Protection in Cursor.** `midas init --guard`, or the switch in the app, now covers its commands, edits, deletions and MCP
+  calls. Cursor cannot ask you from a hook, so the agent is stopped and told to ask you in the chat. It needs a Cursor that
+  has `preToolUse` hooks. Run with the hook runner of Cursor's own SDK (1.7.0), not in the Cursor app.
+- `midas init --cursor-hook`, or the switch in the app, remembers what you type in Cursor.
+- The guard understands "use pnpm instead of npm" ("usa pnpm en vez de npm"): it blocks npm. Before, it blocked nothing.
+
+### Changed
+- `midas` without arguments opens the app in a terminal. In a script it still prints the help.
+- **`midas inspect` opens with a one-time link.** Before, any user or program of the same computer could read the memory
+  while it was running. A script that called its `/api/` needs a browser session now.
+- `midas uninstall` also closes the app and removes its icon.
+
+### Fixed
+- Cursor also runs the hooks of Claude Code. There, the guard of Claude Code stopped edits with a message that did not say why.
+  It now leaves Cursor to its own.
+- Rewriting a `package.json` without adding lines no longer counts as installing something.
+
 ## [1.2.0]
 
 ### Added

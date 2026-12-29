@@ -179,8 +179,8 @@ the **currency rule** — a **superseded** belief cannot justify an answer or ac
 one that was user-confirmed when current (planning may still weigh history). Surfaced via the MCP
 `check_memory_use` tool. `Armorer` stamps provenance/actor/source at capture.
 
-**Enforcement.** The gate above works only if the agent asks. `midas init --guard` closes that gap in Claude Code, Codex, Gemini CLI
-and Copilot CLI: a hook judges every call before it runs (`midas/enforce.py`). `midas/shellact.py` turns the command
+**Enforcement.** The gate above works only if the agent asks. `midas init --guard` closes that gap in Claude Code, Codex, Cursor,
+Gemini CLI and Copilot CLI: a hook judges every call before it runs (`midas/enforce.py`). `midas/shellact.py` turns the command
 into acts (what is done, to what, how reversible), `midas/consent.py` reads from the session transcript what
 the user typed, and `midas/verbs.py` lets the two be compared across wordings, in English and Spanish. A rule
 that forbids the act denies it; an unapproved destructive act asks. So does one the user ruled out for good in an earlier chat ("never use npm"), taken
@@ -189,8 +189,9 @@ from the messages the capture hook saved. No model, no network, no worker.
 Around that core: `midas/scripts.py` reads the project's own scripts, never running them, so `npm run reset` is judged by its contents;
 `midas/stakes.py` asks git and the disk what would really be lost, and "git could not say" never counts as nothing;
 `midas/undo.py` copies it first; `midas/guard_state.py` keeps the user's exceptions, a log without command lines, and which questions
-were answered yes in the client's dialog; `midas/guard_clients.py` holds what differs between clients. Codex and Gemini CLI can
-only refuse, so an *ask* becomes a refusal that tells the agent to ask in the chat, and the reply is read from the session record.
+were answered yes in the client's dialog; `midas/guard_clients.py` holds what differs between clients. Codex, Gemini CLI and Cursor can
+only refuse, so an *ask* becomes a refusal that tells the agent to ask in the chat, and the reply is read from the session record. In Cursor
+Midas keeps that record itself, from its prompt and response hooks: Cursor's own mixes what the agent said with what it only thought.
 
 **Verified confirmations.** `user_confirmation` is a stamp the agent writes. When the client can show the
 transcript (`midas init --claude-hook`), Midas looks for the message behind it and records it in
@@ -417,7 +418,8 @@ recall@k 0.80, **0 API calls / $0 / nothing leaves the box**.
   the aggregation categories collapse (instruction-following 0.00, event-ordering 0.02, summarization
   0.03). This is *the* ceiling, and it's gated on a capable extractor Midas won't run at ingest.
 - **The command guard misses things** — on 120 unseen situations in real projects it was exactly right in 86%, let
-  through 11% of the ones it had to stop and asked needlessly in 10% of the others. It is a safety net, not a sandbox. Cursor is written to its published schema but untested.
+  through 11% of the ones it had to stop and asked needlessly in 10% of the others. It is a safety net, not a sandbox. In Cursor it was run
+  with the hook runner of Cursor's own SDK (1.7.0), not in the Cursor app.
 - **Governance is mostly mechanical; semantics is hard** — outside Claude Code with `--claude-hook`, the guard
   trusts a `user_confirmation` stamp the agent wrote. Whether a confirmation covers the
   proposed action is decided on its words, so a paraphrased approval may be asked for again.

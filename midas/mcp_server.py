@@ -364,7 +364,7 @@ async def capture_prompt(event: dict) -> None:
             for field in ("prompt", "session_id", "cwd", "namespace", "client")):
         return
     prompt, session_id, client = event["prompt"].strip(), event["session_id"], event["client"]
-    if not prompt or not session_id or client not in ("claude-code", "codex"):
+    if not prompt or not session_id or client not in ("claude-code", "codex", "cursor"):
         return
     if is_injected(prompt):  # a report from a subagent or a scheduled task, not the user
         return

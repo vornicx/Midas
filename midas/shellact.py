@@ -93,7 +93,7 @@ _RUNTIMES = frozenset("python python3 python2 py node nodejs deno bun ruby perl 
 # Where the evidence lives: the rules, the transcript and the hook itself.
 _PROTECTED = re.compile(r"(?:^|[\s'\"=(])(?:~|\$\{?HOME\}?|/root|/home/[\w.-]+|/Users/[\w.-]+)/"
                         r"(?:\.midas\b|\.claude/(?:projects|settings)|\.claude\.json|\.codex/(?:hooks|sessions|config)|"
-                        r"\.copilot/(?:hooks|session-state|settings)|\.gemini/(?:settings|tmp/[^/\s]+/chats)|\.cursor/hooks)")
+                        r"\.copilot/(?:hooks|session-state|settings)|\.gemini/(?:settings|tmp/[^/\s]+/chats)|\.cursor/(?:hooks|projects/[^/\s]+/agent-transcripts))")
 _WRITES = re.compile(r"open\([^)]*,\s*['\"][wa]|write|execute|unlink|remove|rename|rmtree|replace\(")
 _READS = frozenset("cat head tail less more grep rg ls stat wc jq file diff cd du find echo printf tree sha256sum md5sum".split())
 _SEPARATORS = frozenset(("&&", "||", ";", "|", "|&", "&", "\n", "(", ")", "{", "}"))
@@ -829,6 +829,9 @@ def _acts(command: str, site: Site) -> list[Act]:
 
 
 def _tampers(line: str, commands: list[list[str]]) -> bool:
+    # The app can turn all of this off: its keys, and its door.
+    if re.search(r"\.midas/run\b|(?:localhost|127\.0\.0\.1|\[::1\]):7777/(?:app|api)/", line):
+        return True
     if re.search(r">>?\s*['\"]?" + _PROTECTED.pattern.removeprefix(r"(?:^|[\s'\"=(])"), line):
         return True
     for argv in commands:
@@ -879,11 +882,11 @@ def acts_of(tool: str, arguments: dict[str, Any], branch: Callable[[], str] = la
     if tool in _FILE_TOOLS:
         path = str(arguments.get("file_path") or arguments.get("notebook_path") or "")
         if re.search(r"\.claude/(?:projects/|settings)|\.midas/|\.codex/(?:hooks|sessions)|"
-                     r"\.copilot/(?:hooks|session-state)|\.gemini/(?:settings|tmp/[^/]+/chats)|\.cursor/hooks\.json", path):
+                     r"\.copilot/(?:hooks|session-state)|\.gemini/(?:settings|tmp/[^/]+/chats)|\.cursor/(?:hooks\.json|projects/[^/]+/agent-transcripts)", path):
             return [_tampering(path)]
         verbs, words = {"edit"}, "file fichero archivo"
         added = str(arguments.get("new_string") or arguments.get("content") or "").count("\n")
-        if _MANIFEST.search(path) and added > str(arguments.get("old_string") or "").count("\n"):
+        if _MANIFEST.search(path) and added > (str(arguments.get("old_string") or "") or tool == "Write" and read_text(Path(path)) or "").count("\n"):
             verbs, words = {"edit", "install"}, words + " dependency dependencies package packages dependencia dependencias paquete"
         act = _act(f"edit {path}", words, tool, path=path)
         return [replace(act, verbs=frozenset(verbs), objects=names(PurePosixPath(path.replace("\\", "/")).name))]

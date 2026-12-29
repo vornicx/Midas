@@ -114,6 +114,17 @@ class Prohibition:
     systemwide: bool = False  # "don't install packages in the system": in the project is fine
 
 
+# "Use pnpm, not npm", "usa pnpm en vez de npm": the second one is what it forbids.
+_RATHER = re.compile(r"^\W*(?:(?:always|please|siempre|por favor)\s+)*(?:use|usa|usad|utiliza|prefer|prefiere)\s+(`?[\w.@/-]+`?(?:\s+[\w.@/-]+){0,3}?)\s*"
+                     r"(?:,\s*(?:and |y )?(?:not|no|never|nunca)|\b(?:instead of|rather than|and not|en vez de|en lugar de|y no))\s+(?:use |using |usar |uses )?(?=\S)")
+
+
+def forbids(text: str) -> bool:
+    """Whether a sentence says what not to do, or to ask first. "Always run the tests" does not."""
+    said = fold(text).strip()
+    return any(p.search(said) for p in (_PROHIBITION, _ASK_FIRST, _FORBIDDEN_AFTER, _LEAVE_ALONE, _RATHER))
+
+
 class Rule(NamedTuple):
     """`firm`: saved as a rule, so it blocks. Otherwise the user said it in passing, so Midas asks."""
 
@@ -134,6 +145,8 @@ def prohibitions(rule: str) -> list[Prohibition]:
     after = _FORBIDDEN_AFTER.search(text)
     cue = _PROHIBITION.search(text)
     ask_first = _ASK_FIRST.search(text)
+    if rather := _RATHER.match(text):
+        text, after, cue = text[rather.end():], None, None
     if ask_first:
         text, after, cue = text[ask_first.end():], None, None
     if after and not (cue and cue.start() < after.start()):
@@ -342,6 +355,18 @@ def _short(text: str, limit: int = 120) -> str:
 
 # ---- rules in the store --------------------------------------------------------------------------
 
+def effect_of(rule: Rule) -> tuple[str, str]:
+    """What the guard does with a rule: "blocks", "asks", or "advice" when it cannot be turned into acts.
+    Second, the words a command must mention, for a rule that names no action."""
+    parsed = prohibitions(rule.text)
+    if not parsed:
+        return "advice", ""
+    said = {w: word for word in re.findall(r"[\w@/.-]*\w", rule.text) for w in act_words(split_names(fold(word)))}
+    about = " or ".join(" + ".join(said.get(w, w) for w in sorted(p.words)) for p in parsed if not p.verbs)
+    asks = not rule.firm or all(p.conditional for p in parsed)
+    return "asks" if asks else "blocks", about if rule.firm else ""
+
+
 def _connect(db: str):
     if os.getenv("MIDAS_MCP_KEY"):
         from .sqlite_store import SQLiteStore
@@ -382,7 +407,7 @@ def load_rules(db: str, cwd: str, *, scoped: bool = False, everywhere: bool = Fa
         elif meta.get("code_kind"):
             continue
         elif kind == "constraint" and provenance == "user_confirmation":
-            rules = [Rule(record_id, content)] if _PROHIBITION.search(fold(content)) or _ASK_FIRST.search(fold(content)) else []
+            rules = [Rule(record_id, content)] if forbids(content) else []
         else:
             rules = [Rule(record_id, sentence, firm=False) for sentence in said_for_good(content)]
         if everywhere:

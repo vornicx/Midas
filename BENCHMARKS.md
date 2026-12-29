@@ -616,8 +616,8 @@ A standing "never" typed in an earlier chat makes the guard ask, too. Over 94,00
 Limits: it compares words in English and Spanish, so an unusual way of saying something is missed. It
 reads the project's own scripts (shell, npm, make, just, Python, JavaScript, git aliases, fastlane, SQL files) but does not run
 them, so a value known only at run time stays unknown. Compiled programs and scripts on another machine are not
-read. It works in Claude Code, Codex, Gemini CLI and Copilot CLI; Cursor's format is written from its published schema and
-has not been tried in Cursor. It is a safety net on top of the client's own permissions, not a sandbox.
+read. It works in Claude Code, Codex, Gemini CLI, Copilot CLI and Cursor; in Cursor it was run with the hook runner of its own
+SDK (1.7.0), not in the app. It is a safety net on top of the client's own permissions, not a sandbox.
 
 ```bash
 python -m eval.enforcement_eval                 # development cases
