@@ -20,6 +20,7 @@ import secrets
 import time
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -1140,6 +1141,13 @@ def _make_handler(mem: "Memory", *, db: str = "", embedder_name: str = "", token
     return Handler
 
 
+class Server(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        """Without the standard library's reverse DNS lookup, which can hold up the start for half a minute on macOS."""
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def serve(db: str, *, host: str = "127.0.0.1", port: int = 7777, embedder: "Embedder",
           open_browser: bool = True) -> int:
     from .memory import Memory
@@ -1148,7 +1156,7 @@ def serve(db: str, *, host: str = "127.0.0.1", port: int = 7777, embedder: "Embe
     mem = Memory(store=SQLiteStore(db), embedder=embedder)
     name = getattr(embedder, "model_name", "hashing").rsplit("/", 1)[-1]
     handler = _make_handler(mem, db=db, embedder_name=name, token=secrets.token_urlsafe(32))
-    httpd = ThreadingHTTPServer((host, port), handler)
+    httpd = Server((host, port), handler)
     url = f"http://{host}:{httpd.server_address[1]}/?ticket={handler.ticket()}"
     print(f"Midas Inspector — {db}\n  → {url}  (this link works once, for two minutes; local only, zero egress; Ctrl-C to stop)", flush=True)
     if host not in ("127.0.0.1", "localhost", "::1"):

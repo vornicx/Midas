@@ -16,7 +16,6 @@ import threading
 import time
 from collections.abc import Callable
 from http.client import HTTPConnection, HTTPException
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -109,7 +108,7 @@ class Jobs:
 
 # ---- the server ----------------------------------------------------------------------------------
 
-class _Server(ThreadingHTTPServer):
+class _Server(inspector.Server):
     allow_reuse_address = os.name != "nt"  # on Windows it would let two programs share the port
 
 
@@ -414,8 +413,15 @@ def close(db: str) -> bool:
     known = where.exists() or where.with_suffix(".key").exists()
     if known:
         _ask(where, "POST", "/app/quit")
-        for suffix in (".key", ".log"):
-            where.with_suffix(suffix).unlink(missing_ok=True)
+        deadline = time.monotonic() + 5
+        for path in (where.with_suffix(".key"), where.with_suffix(".log")):
+            while path.exists():
+                try:
+                    path.unlink(missing_ok=True)
+                except PermissionError:  # Windows, until the server has finished leaving
+                    if time.monotonic() > deadline:
+                        break
+                    time.sleep(0.05)
     return known
 
 
