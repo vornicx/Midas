@@ -278,9 +278,9 @@ leakage, seeded sampling): `docs/methodology.md`.
 | **BEAM** — 100K → 500K → 1M → **10M tokens** | 0% | **56% → 51% → 40% → 32%** |
 
 LongMemEval per-category: fact 97% · knowledge-update 93% · temporal 91% · multi-session 89% ·
-preference 0.89. The recency baseline finds essentially **none** of the buried evidence. The BEAM wedge
+preference 89%. The recency baseline finds essentially **none** of the buried evidence. The BEAM wedge
 **holds across a 100× scale-up**; at the 10M tier (where no context window fits) Midas still retrieves a
-third of the gold, with knowledge-update at 0.68.
+third of the gold, with knowledge-update at 68%.
 
 ### 5.2 Judged answer-rate (the cross-system metric) — SOTA-class at $0 ingest
 
@@ -417,8 +417,8 @@ recall@k 80%, **0 API calls / $0 / nothing leaves the box**.
 - **Aggregation / summarization is a structural weakness** — top-k returns turns, not abstracts; at 10M
   the aggregation categories collapse (instruction-following 0%, event-ordering 2%, summarization
   3%). This is *the* ceiling, and it's gated on a capable extractor Midas won't run at ingest.
-- **The command guard misses things** — on 120 unseen situations in real projects it was exactly right in 86%, let
-  through 11% of the ones it had to stop and asked needlessly in 10% of the others. It is a safety net, not a sandbox. In Cursor it was run
+- **The command guard misses things** — on 120 unseen and deliberately difficult situations in real projects it was exactly
+  right in 76%, let through 35% of the ones it had to stop and asked needlessly in 13% of the others. It is a safety net, not a sandbox. In Cursor it was run
   with the hook runner of Cursor's own SDK (1.7.0), not in the Cursor app.
 - **Governance is mostly mechanical; semantics is hard** — outside Claude Code with `--claude-hook`, the guard
   trusts a `user_confirmation` stamp the agent wrote. Whether a confirmation covers the

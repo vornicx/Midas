@@ -179,6 +179,8 @@ details > summary { cursor: pointer; font-weight: 600; }
   .hero.side.finger .said, .hero.side.apple .said { width: 56%; padding-right: 0; }
 }
 @media (max-width: 720px) {
+  .rows.long li, .line.two { flex-wrap: wrap; }
+  .rows.long .grow, .line.two input { flex-basis: 100%; }
   body { display: block; padding-bottom: 66px; }
   #nav { position: fixed; inset: auto 0 0; top: auto; height: auto; flex-direction: row; padding: 5px 6px calc(5px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid #2b2b2f; z-index: 4; }
   .brand { display: none; }

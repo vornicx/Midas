@@ -239,8 +239,28 @@ def test_exceptions(ask, db) -> None:
     assert ask(command)[1]["decision"] == "ask"
     ask("exceptions/add", {"pattern": "docker compose down*"})
     assert ask(command)[1]["decision"] == "" and [e["pattern"] for e in ask("protection")[1]["exceptions"]] == ["docker compose down*"]
-    ask("exceptions/remove", {"pattern": "docker compose down*"})
+    ask("exceptions/remove", {"name": "docker compose down*"})
     assert ask(command)[1]["decision"] == "ask" and guard_state.allowed(db) == []
+
+
+def test_correcting_the_guard_from_the_app(ask, db, tmp_path) -> None:
+    from midas.enforce import check_call
+
+    call = {"tool_name": "Bash", "tool_input": {"command": "docker compose down -v"}, "cwd": str(tmp_path)}
+    assert check_call(call, db=db).decision == "ask"
+    alert, = ask("protection")[1]["log"]
+    assert alert["again"] == "open" and ask("exceptions/again", {"at": str(alert["at"])})[1] is True
+    after = ask("protection")[1]
+    assert after["log"][0]["again"] == "settled" and check_call(call, db=db).decision == ""
+    assert after["exceptions"][0]["reason"] and not after["exceptions"][0]["pattern"]
+    ask("exceptions/remove", {"name": after["exceptions"][0]["name"]})
+    assert check_call(call, db=db).decision == "ask"
+
+    ask("exceptions/add", {"pattern": "make seed", "asks": True})
+    tried = ask("try?command=make%20seed")[1]
+    assert tried["decision"] == "ask" and tried["yours"] and ask("protection")[1]["exceptions"][0]["asks"]
+    ask("rules/add", {"text": "Never run pytest"})
+    assert not ask("try?command=pytest")[1]["yours"] and not ask("try?command=ls%20%26%26%20make")[1]["yours"]
 
 
 def test_an_agent_cannot_use_the_app_to_free_itself(ask, home) -> None:

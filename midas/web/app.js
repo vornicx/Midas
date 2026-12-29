@@ -186,7 +186,9 @@ const guardRow = () => row(t('guard_switch'), guardable().length ? t('guard_swit
   toggle(t('guard_switch'), state.guard.mode !== 'off', on => setGuard(on ? 'standard' : 'off'), !guardable().length && state.guard.mode === 'off'));
 const captureRow = () => row(t('capture_switch'), listening().length ? t('capture_switch_text') : t('capture_none'),
   toggle(t('capture_switch'), state.capture, on => change('capture', { on }, t('restart_all')), !listening().length && !state.capture));
-const logRow = e => row(reason(e.reason), [when(e.at), e.folder].filter(Boolean).join(' · '), el('span', { class: 'tag ' + (e.decision === 'deny' ? 'bad' : 'warn') }, t(e.decision === 'deny' ? 'd_deny' : 'd_ask')));
+const logRow = e => row(reason(e.reason), [when(e.at), e.folder].filter(Boolean).join(' · '),
+  e.again === 'open' && page === 'guard' && button(t('no_more'), async () => { await call('exceptions/again', { at: String(e.at) }); toast(t('no_more_done')); await draw(); }, 'quiet'),
+  e.again === 'settled' ? el('span', { class: 'tag' }, t('settled')) : el('span', { class: 'tag ' + (e.decision === 'deny' ? 'bad' : 'warn') }, t(e.decision === 'deny' ? 'd_deny' : 'd_ask')));
 
 function jobNotice() {
   if (job.state !== 'running') return '';
@@ -386,12 +388,19 @@ async function guardPage() {
     if (!command.value.trim()) return command.focus();
     const v = await ask('try', { command: command.value });
     tried.hidden = false; tried.className = 'verdict ' + { deny: 'bad', ask: 'warn', '': 'good' }[v.decision];
-    tried.replaceChildren(el('h3', {}, t('t_' + (v.decision || 'pass'))), v.reason && el('p', { class: 'small' }, reason(v.reason)) || '');
+    tried.replaceChildren(el('h3', {}, t('t_' + (v.decision || 'pass'))), v.reason && el('p', { class: 'small' }, reason(v.reason)) || '',
+      v.yours && el('div', { class: 'actions' }, button(t(v.decision ? 'allow_always' : 'ask_always'), () => except(command.value, !v.decision).then(() => go.click()), 'quiet')) || '');
   });
   command.addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
 
+  const except = async (what, asks) => { await call('exceptions/add', { pattern: what, asks }); toast(t(asks ? 'asks_saved' : 'saved')); listed((await ask('protection')).exceptions); };
   const pattern = el('input', { type: 'text', class: 'mono', placeholder: t('exception_hint'), 'aria-label': t('exceptions'), spellcheck: 'false', autocapitalize: 'off' });
-  const allow = button(t('allow'), async () => { if (!pattern.value.trim()) return pattern.focus(); await call('exceptions/add', { pattern: pattern.value }); toast(t('saved')); await draw(); });
+  const made = asks => async () => { if (!pattern.value.trim()) return pattern.focus(); await except(pattern.value, asks); pattern.value = ''; };
+  const allow = button(t('allow'), made(false)), consult = button(t('consult'), made(true));
+  const exceptions = el('ul', { class: 'rows long' });
+  const listed = found => { exceptions.hidden = !found.length; exceptions.replaceChildren(...found.map(x => row(x.pattern ? el('code', {}, x.pattern) : reason(x.reason), x.folder ? t('only_in', { x: x.folder }) : '',
+    el('span', { class: 'tag ' + (x.asks ? 'warn' : 'good') }, t(x.asks ? 'x_asks' : 'x_passes')), button(t('take_off'), async () => { await call('exceptions/remove', { name: x.name }); await draw(); }, 'quiet')))); };
+  listed(p.exceptions);
   pattern.addEventListener('keydown', e => { if (e.key === 'Enter') allow.click(); });
   const tone = { blocks: 'good', asks: 'warn', advice: '' };
   return [
@@ -402,9 +411,8 @@ async function guardPage() {
       rules.length > 0 && el('ul', { class: 'rows' }, rules.map(r => row(r.text, [r.project.split(/[\\/]/).pop() || t('everywhere'), !r.firm && t('passing')].filter(Boolean).join(' · '),
         el('span', { class: 'tag ' + tone[r.effect] }, t('r_' + r.effect)), el('span', { class: 'actions' }, r.firm && button(t('edit'), () => editMemory(r.id, r.text, true), 'quiet'), button(t('take_off'), () => removeMemory(r.id, true), 'quiet')))))),
     panel(t('test'), t('test_text'), el('div', { class: 'body' }, el('div', { class: 'line' }, command, go), tried)),
-    panel(t('exceptions'), t('exceptions_text'), el('div', { class: 'body' }, el('div', { class: 'line' }, pattern, allow)),
-      p.exceptions.length > 0 && el('ul', { class: 'rows' }, p.exceptions.map(x => row(el('code', {}, x.pattern), x.folder ? t('only_in', { x: x.folder }) : '', button(t('take_off'), async () => { await call('exceptions/remove', { pattern: x.pattern }); await draw(); }, 'quiet'))))),
-    panel(t('log'), '', p.log.length ? el('ul', { class: 'rows' }, p.log.map(logRow)) : el('div', { class: 'body' }, calm(t('no_alerts')))),
+    panel(t('exceptions'), t('exceptions_text'), el('div', { class: 'body' }, el('div', { class: 'line two' }, pattern, allow, consult)), exceptions),
+    panel(t('log'), '', p.log.length ? el('ul', { class: 'rows long' }, p.log.map(logRow)) : el('div', { class: 'body' }, calm(t('no_alerts')))),
   ];
 }
 

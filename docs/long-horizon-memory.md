@@ -107,7 +107,7 @@ summarisation** (zero LLM at ingest preserved). *Maintains: Clean + Current; add
 
 - **Complete + Clean** — *built and strong.* Semantic recall + neighbour-window + parsimony, all in
   `midas.Memory`, no LLM at ingest/query. On LongMemEval-`s` (n=40) **recall@k 95%** vs a recency
-  baseline's 0.03. With the same reader as the SOTA (gpt-4o) this converts to **answer 84% — matching
+  baseline's 3%. With the same reader as the SOTA (gpt-4o) this converts to **answer 84% — matching
   Observational Memory's 84% — while doing ZERO LLM at ingest** (they run an LLM per conversation).
 - **Current** — *two no-LLM mechanisms; ordering is the safe default.*
   **(a) Time-aware recency ordering** surfaces the latest belief first, so the reader answers with the
@@ -142,7 +142,7 @@ summarisation** (zero LLM at ingest preserved). *Maintains: Clean + Current; add
      vs plain 83%): the specific near-miss distractors that make the *reader* confabulate also score
      high on NLI, so they aren't pruned. The same distractor fools both.
   5. Reader-side calibration (a firm answerer clause): also neutral (abstention 77%). Eight
-     pre-generation/prompt attempts; none beat 0.83.
+     pre-generation/prompt attempts; none beat 83%.
   6. **Post-hoc answer-grounding — verify the ANSWER, not the question** (`--answer-verify-nli`):
      after the reader answers, override to "I don't know" if no retrieved turn *entails that answer*.
      It looked like a win on the hosted reader (gpt-4o 83% → 87%, answerable held 84%) — **but the

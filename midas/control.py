@@ -6,6 +6,7 @@ a switch in a position it is not in. Words are left to the interface: problems a
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -205,18 +206,25 @@ def try_command(db: str, command: str, folder: str = "") -> dict[str, str]:
     if not os.path.isdir(where):
         raise Refused(f"no such folder: {where}")
     verdict = check_call({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": where}, db=db, trial=True)
-    return {"decision": verdict.decision, "reason": verdict.reason.removeprefix("Midas: ")}
+    # A pattern covers one command, and a rule is changed in the list of rules.
+    simple = not re.search(r"[;&|\n`*?\[]|\$\(", command.strip())
+    return {"decision": verdict.decision, "reason": verdict.reason.removeprefix("Midas: "),
+            "yours": simple and (not verdict.decision or bool(verdict.again))}
 
 
 def protection(db: str) -> dict[str, Any]:
     log = guard_state.history(db)
     recent = [e for e in log if e["at"] > time.time() - WEEK]
+    allowed = guard_state.allowed(db)
+    settled = {act for e in allowed for act in e.get("acts") or ()}
     return {
         "mode": guard_mode(),
         "blocked": sum(e["decision"] == "deny" for e in recent),
         "asked": sum(e["decision"] != "deny" for e in recent),
-        "log": [{k: e.get(k, "") for k in ("at", "decision", "reason", "folder")} for e in reversed(log[-50:])],
-        "exceptions": guard_state.allowed(db),
+        "log": [{**{k: e.get(k, "") for k in ("at", "decision", "reason", "folder")},
+                 "again": "" if not e.get("again") else "settled" if settled >= set(e["again"]) else "open"} for e in reversed(log[-50:])],
+        "exceptions": [{"name": guard_state.name_of(e), "pattern": e["pattern"], "folder": e.get("folder", ""), "reason": e.get("reason", ""),
+                        "asks": asks} for asks, found in ((False, allowed), (True, guard_state.asked_first(db))) for e in found],
     }
 
 

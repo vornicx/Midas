@@ -63,8 +63,9 @@ const TEXT = {
     rule_remove: '¿Quitar esta regla?', rule_remove_text: 'Midas dejará de aplicarla desde ahora.', take_off: 'Quitar', rule_removed: 'Regla quitada',
     test: 'Probar un comando', test_text: 'Mira qué haría Midas. No se ejecuta nada.', test_hint: 'git push --force origin main', test_go: 'Probar',
     t_deny: 'Lo bloquearía', t_ask: 'Te preguntaría antes', t_pass: 'Lo dejaría pasar',
-    exceptions: 'Permitir siempre', exceptions_text: 'Comandos por los que no quieres que te pregunte. Tus reglas siguen mandando. Usa * para «cualquier cosa».', exception_hint: 'docker compose down*', only_in: 'solo en {x}',
-    no_exceptions: 'No hay ninguno.', allow: 'Permitir', log: 'Registro', d_deny: 'Bloqueado', d_ask: 'Preguntó',
+    exceptions: 'Tus excepciones', exceptions_text: 'Comandos que pasan siempre, o por los que quieres que te pregunte siempre. Tus reglas siguen mandando. Usa * para «cualquier cosa».', exception_hint: 'docker compose down*', only_in: 'solo en {x}',
+    allow: 'Permitir', consult: 'Preguntarme', allow_always: 'Permitirlo siempre', ask_always: 'Preguntarme siempre', x_passes: 'Pasa', x_asks: 'Pregunta', asks_saved: 'Midas te preguntará antes',
+    no_more: 'No preguntar más', no_more_done: 'Midas ya no preguntará por ese comando en esa carpeta', settled: 'Ya no pregunta', log: 'Registro', d_deny: 'Bloqueado', d_ask: 'Preguntó',
 
     undo_text: 'Midas guarda una copia de lo que un comando está a punto de borrar. Dura {n} días.', undo_off: 'Las copias están apagadas (MIDAS_GUARD_UNDO_DAYS es 0).',
     no_undo: 'No hay nada que recuperar', no_undo_text: 'Con la protección encendida, aquí aparecerá lo que tus agentes borren.',
@@ -153,8 +154,9 @@ const TEXT = {
     rule_remove: 'Remove this rule?', rule_remove_text: 'Midas will stop applying it from now on.', take_off: 'Remove', rule_removed: 'Rule removed',
     test: 'Try a command', test_text: 'See what Midas would do. Nothing runs.', test_hint: 'git push --force origin main', test_go: 'Try',
     t_deny: 'It would block it', t_ask: 'It would ask you first', t_pass: 'It would let it run',
-    exceptions: 'Always allow', exceptions_text: 'Commands you do not want to be asked about. Your rules still win. Use * for “anything”.', exception_hint: 'docker compose down*', only_in: 'only in {x}',
-    no_exceptions: 'None.', allow: 'Allow', log: 'Log', d_deny: 'Blocked', d_ask: 'Asked',
+    exceptions: 'Your exceptions', exceptions_text: 'Commands that always go through, or that you always want to be asked about. Your rules still win. Use * for “anything”.', exception_hint: 'docker compose down*', only_in: 'only in {x}',
+    allow: 'Allow', consult: 'Ask me', allow_always: 'Always allow it', ask_always: 'Always ask me', x_passes: 'Goes through', x_asks: 'Asks', asks_saved: 'Midas will ask you first',
+    no_more: 'Stop asking', no_more_done: 'Midas will not ask about that command in that folder again', settled: 'No longer asks', log: 'Log', d_deny: 'Blocked', d_ask: 'Asked',
 
     undo_text: 'Midas keeps a copy of what a command is about to delete. It lasts {n} days.', undo_off: 'Copies are turned off (MIDAS_GUARD_UNDO_DAYS is 0).',
     no_undo: 'Nothing to recover', no_undo_text: 'With protection on, what your agents delete will appear here.',
@@ -185,6 +187,25 @@ const TEXT = {
 const RISKS_ES = [  // see `risk` in midas/shellact.py
   [/^deletes a branch on the remote$/, 'borra una rama del repositorio remoto'], [/^overwrites history on the remote$/, 'reescribe el historial del repositorio remoto'],
   [/^discards uncommitted changes$/, 'descarta cambios sin guardar en git'], [/^deletes a worktree with its changes$/, 'borra un worktree con sus cambios'],
+  // What reaches beyond the project (midas/reach.py).
+  [/^pushes to (.+)$/, 'sube cambios a $1'], [/^publishes a tag$/, 'publica una etiqueta'], [/^publishes the image (.+)$/, 'publica la imagen $1'], [/^publishes a gist$/, 'publica un gist'],
+  [/^opens an issue$/, 'abre una incidencia'], [/^opens a pull request$/, 'abre una pull request'], [/^opens a discussion$/, 'abre un debate'],
+  [/^(closes|reopens|comments on|reviews|approves|changes|marks as ready|locks|transfers) (an issue|a pull request|a discussion)( and comments on it)?$/, (m, verb, thing, also) =>
+    `${{ closes: 'cierra', reopens: 'reabre', 'comments on': 'comenta en', reviews: 'publica una revisión de', approves: 'aprueba', changes: 'cambia', 'marks as ready': 'marca como lista', locks: 'bloquea', transfers: 'traslada' }[verb]} ${{ 'an issue': 'una incidencia', 'a pull request': 'una pull request', 'a discussion': 'un debate' }[thing]}${also ? ' y la comenta' : ''}`],
+  [/^makes the repository public$/, 'hace público el repositorio'], [/^changes the repository's (?:secrets|variables)$/, 'cambia los secretos o variables del repositorio'], [/^changes the repository \((.+)\)$/, 'cambia el repositorio ($1)'],
+  [/^starts a workflow on GitHub$/, 'lanza un proceso en GitHub'], [/^changes a workflow on GitHub$/, 'cambia un proceso de GitHub'], [/^changes a published release$/, 'cambia una versión publicada'], [/^changes something on (GitHub|GitLab)$/, 'cambia algo en $1'],
+  [/^sends a message through (.+)$/, 'envía un mensaje por $1'], [/^sends an email$/, 'envía un correo'], [/^sends data to (.+)$/, 'envía datos a $1'],
+  [/^changes (.+), outside this project$/, 'cambia $1, que está fuera de este proyecto'], [/^changes your (.+) settings for every project$/, 'cambia tus ajustes de $1 para todos los proyectos'], [/^changes a setting of this computer$/, 'cambia un ajuste de este ordenador'],
+  [/^deletes all your scheduled jobs$/, 'borra todas tus tareas programadas'], [/^replaces your scheduled jobs$/, 'sustituye tus tareas programadas'],
+  [/^restarts or stops something on (.+)$/, 'reinicia o para algo en $1'], [/^changes what is installed on (.+)$/, 'cambia lo que hay instalado en $1'], [/^changes files on (.+)$/, 'cambia archivos en $1'], [/^copies files to (.+)$/, 'copia archivos a $1'],
+  [/^changes the servers in the inventory$/, 'cambia los servidores del inventario'], [/^changes the cluster \((.+)\)$/, 'cambia el clúster ($1)'],
+  [/^uploads to (.+)$/, 'sube archivos a $1'], [/^changes (.+) in the cloud \((.+)\)$/, 'cambia $1 en la nube ($2)'], [/^changes the app on Heroku \((.+)\)$/, 'cambia la aplicación en Heroku ($1)'],
+  [/^sends the app to the store$/, 'envía la aplicación a la tienda'], [/^rebuilds the production tables$/, 'rehace las tablas de producción'], [/^erases the connected board$/, 'borra la placa conectada'], [/^writes to the connected board$/, 'graba la placa conectada'],
+  [/^deploys it$/, 'lo despliega'], [/^deploys to production$/, 'lo despliega en producción'], [/^changes what is running \((.+)\)$/, 'cambia lo que está en marcha ($1)'], [/^replaces what is published at (.+)$/, 'sustituye lo publicado en $1'],
+  [/^empties the database at (.+) before the tests \((.+)\)$/, 'vacía la base de datos de $1 antes de las pruebas ($2)'], [/^changes the hosted database$/, 'cambia la base de datos del servidor'],
+  [/^undoes or empties the production database$/, 'deshace o vacía la base de datos de producción'], [/^undoes or empties the database at (.+)$/, 'deshace o vacía la base de datos de $1'],
+  [/^changes the production database$/, 'cambia la base de datos de producción'], [/^changes the database at (.+)$/, 'cambia la base de datos de $1'], [/^changes (.+) in the database at (.+)$/, 'cambia $1 en la base de datos de $2'],
+  [/^empties (.+) before reading it$/, 'vacía $1 antes de leerlo'], [/^empties (.+)$/, 'vacía $1'], [/^merges a pull request$/, 'fusiona una pull request'],
   [/^deletes untracked files for good$/, 'borra para siempre archivos que git no conoce'], [/^deletes a branch that may not be merged$/, 'borra una rama que quizá no está fusionada'],
   [/^deletes stashed changes$/, 'borra cambios apartados'], [/^rewrites the repository's history$/, 'reescribe el historial del repositorio'],
   [/^drops the column (.+) of (.+)$/, 'borra la columna $1 de $2'], [/^drops the table (.+)$/, 'borra la tabla $1'], [/^drops the database (.+)$/, 'borra la base de datos $1'], [/^drops (?:the )?(.+)$/, 'borra $1'],
@@ -193,7 +214,7 @@ const RISKS_ES = [  // see `risk` in midas/shellact.py
   [/^deletes whatever (.+) has that the source does not$/, 'borra lo que hay en $1 y no está en el origen'], [/^overwrites a disk$/, 'sobrescribe un disco'],
   [/^publishes a release$/, 'publica una versión'], [/^publishes the site$/, 'publica la web'], [/^destroys infrastructure$/, 'destruye infraestructura'], [/^changes live infrastructure$/, 'cambia infraestructura en uso'],
   [/^deletes container data$/, 'borra los datos de los contenedores'], [/^sends DELETE to (.+)$/, 'pide borrar $1'], [/^resets the database$/, 'vacía la base de datos'], [/^touches Midas's rules.*$/, 'toca las reglas o la protección de Midas'], [/^sends email$/, 'envía correos'],
-  [/^deletes data from a script$/, 'borra datos desde un script'], [/^deletes (.+) from a script$/, 'borra $1 desde un script'], [/^deletes cloud resources$/, 'borra recursos en la nube'], [/^deletes (?:the )?(.+)$/, 'borra $1'],
+ [/^deletes data from a script$/, 'borra datos desde un script'], [/^deletes (.+) from a script$/, 'borra $1 desde un script'], [/^deletes cloud resources$/, 'borra recursos en la nube'], [/^deletes (?:the )?(.+)$/, 'borra $1'],
 ];
 const risk = s => { const hit = RISKS_ES.find(([re]) => re.test(s)); return hit ? found(s.replace(...hit)) : `puede ser peligroso (${s})`; };
 const found = s => s.replace(/(\d+) files? git cannot give back: /, (m, n) => `${n === '1' ? '1 archivo' : n + ' archivos'} que git no puede devolver: `).replace(' and ', ' y ');
@@ -202,6 +223,7 @@ const named = s => s.replace('run by', 'desde').replace(/"(.*?)"/g, '«$1»');
 const REASONS_EN = [
   [/^a saved rule forbids (.+?): "(.*?)" \(memory \w+\).*$/, 'Your rule “$2” forbids $1.'],
   [/^(.+?): you once said "(.*?)" \(memory \w+\)$/, '$1: you once said “$2”.'],
+  [/^(?:this|"(.+?)") is something you want to be asked about,.*$/, 'You wanted to be asked about this command.'],
   [/^(?:this|"(.+?)") (.+?), and you have not approved it in this session$/, (m, script, what) => `${script ? `“${script}”` : 'This command'} ${what}, and you had not asked for it.`],
 ];
 const REASONS_ES = [
@@ -209,6 +231,7 @@ const REASONS_ES = [
   [/^(.+?) may break your rule "(.*?)"$/, (m, what, rule) => `${named(what)} puede ir contra tu regla «${rule}».`],
   [/^(.+?): you once said "(.*?)" \(memory \w+\)$/, (m, what, said) => `${named(what)}: una vez dijiste «${said}».`],
   [/^(.+?): you said "(.*?)"$/, (m, what, said) => `${named(what)}: dijiste «${said}».`],
+  [/^(?:this|"(.+?)") is something you want to be asked about,.*$/, 'Pediste que te preguntara por este comando.'],
   [/^(?:this|"(.+?)") (.+?), and you have not approved it in this session$/, (m, script, what) => `${script ? `«${script}»` : 'Este comando'} ${risk(what)}, y no lo habías pedido.`],
 ];
 
