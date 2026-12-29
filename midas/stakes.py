@@ -46,7 +46,14 @@ def _count(n: int, noun: str) -> str:
 
 
 def _sample(paths: list[str], root: str) -> str:
-    shown = [os.path.relpath(p, root) if p.startswith(root) else p for p in paths[:3]]
+    def short(path: str) -> str:
+        try:
+            inside = os.path.relpath(path, root)
+        except ValueError:  # another drive
+            return path
+        return path if inside.startswith("..") else inside.replace(os.sep, "/")
+
+    shown = [short(p) for p in paths[:3]]
     return ", ".join(shown) + ("…" if len(paths) > 3 else "")
 
 

@@ -129,7 +129,8 @@ def test_one_update_can_retire_several_and_history_shows_all(mem: Memory) -> Non
     for r in (a, b):
         mem._retire(mem.store.get(r.id), c)
     for start in (a, b, c):
-        assert [r.id for r in belief_history(mem, start.id)] == [a.id, b.id, c.id]
+        found = [r.id for r in belief_history(mem, start.id)]  # a and b may share a tick of a coarse clock
+        assert set(found[:2]) == {a.id, b.id} and found[2:] == [c.id]
 
 
 def test_commitments_never_retire_each_other_and_close_once(mem: Memory) -> None:

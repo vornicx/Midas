@@ -69,7 +69,7 @@ def disallow(db: str, pattern: str) -> bool:
 def is_allowed(act: Act, exceptions: Iterable[dict[str, str]]) -> bool:
     commands = [_tidy(a.command) for a in (act, act.via) if a and a.command]
     folder = os.path.abspath(os.path.expanduser(act.folder)) if act.folder and "$" not in act.folder else ""
-    return any(fnmatchcase(command, e["pattern"]) and (not e.get("folder") or folder and Path(folder).is_relative_to(e["folder"]))
+    return any(fnmatchcase(command, e["pattern"]) and (not e.get("folder") or folder and Path(folder).is_relative_to(os.path.abspath(e["folder"])))
                for e in exceptions for command in commands)
 
 

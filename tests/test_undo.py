@@ -58,6 +58,8 @@ def undo(root):
     "git branch -D merged", "find . -name '*.py' -not -path './.git/*' -delete", "rm -rf node_modules", "git reset --hard HEAD~0",
 ])
 def test_nothing_is_asked_when_nothing_is_lost(work, command):
+    if command.startswith("find") and os.name == "nt":
+        pytest.skip("another program there")
     git(work, "branch", "merged")
     verdict, root = run(work, command)
     assert verdict.decision == "", verdict.reason
