@@ -19,6 +19,8 @@ import shlex
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from fnmatch import fnmatch
+from glob import iglob
+from itertools import islice
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -538,7 +540,7 @@ def _program_acts(argv: list[str], site: Site) -> list[Act]:
         concepts += f" global globally globales {len(flags_global)}"
     if program in ("kubectl", "oc", "helm") and {"-n", "--namespace"} & {a.split("=")[0] for a in argv}:
         extra |= {"namespac"}
-    more = (families("connect") if program in _SQL_PROGRAMS | {"ssh"} else frozenset()) | families(split_names(" ".join(a for a in argv if len(a.split()) == 1 and not a.startswith("-"))))
+    more = (families("connect") if program in _SQL_PROGRAMS | {"ssh"} else frozenset()) | families(split_names(" ".join(a for a in (words_of(argv) if program != "git" else argv) if len(a.split()) == 1 and not a.startswith("-"))))
     if program in ("kubectl", "oc", "helm", "aws", "gcloud", "az") and _MUTATES & {w for a in argv for w in a.split("-")}:
         more |= {"edit"}
     if program == "git" and {"restore", "reset"} & set(argv) and "--hard" not in argv:
@@ -1168,8 +1170,8 @@ def _handed(argv: list[str], raw: list[str], outer: list[str], previous: list[st
     if not found and site.git and "$" not in site.folder:
         paths = _operands(argv[1:])
         folder = Path(os.path.expanduser(site.folder) or ".")
-        found = [p for p in paths if (folder / p).is_file()] + [
-            str(m.relative_to(folder)) for p in paths if "*" in p and not p.startswith(("/", "~", "..")) for m in list(folder.glob(p))[:2000]]
+        found = [p for p in paths if len(p) < 500 and (folder / p).is_file()] + [
+            m for p in paths if "*" in p and not p.startswith(("/", "~", "..")) for m in islice(iglob(p, root_dir=folder, recursive=True), 2000)]
     return tuple(found)
 
 

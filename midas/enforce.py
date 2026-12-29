@@ -262,6 +262,11 @@ def _by_words(rule: str) -> list[Prohibition]:
         rest = frozenset(w for w in things if w not in _DAY_WORDS and w not in _WEEKEND)
         paths = tuple(p.rstrip(".") for p in (*_PATH.findall(parts[at]), *_FILE.findall(parts[at])) if p not in _NOT_PATHS and names(p) & rest) if at < len(parts) else ()
         paths = paths or tuple(p.rstrip(".") for p in _PATH.findall(carried) if p not in _NOT_PATHS)
+        part = parts[at] if at < len(parts) else ""
+        if not paths and (folder := _FOLDER.search(part)) and verbs:
+            paths = (folder[1] or folder[2],)
+        if not paths and verbs and verbs[0] & {"touch", "edit", "delete"} and _PIPELINE.search(part):
+            paths = _PIPELINE_FILES
         if rest or verbs:
             found.append(Prohibition(verbs, rest, bool(condition) or bool(ask_first), days, offered, asks, during, flags, runs, paths, bool(_READING.search(body)),
                                      bool(_SYSTEM_WIDE.search(text)) and any("install" in v for v in verbs), saves))
@@ -331,6 +336,28 @@ def _overlap(rule: str, path: list[str]) -> bool:
     return inside or path == wanted[: len(path)] and (len(path) > 0 or bool(wanted))
 
 
+_VAGUE = frozenset(act_words("config configuration configuracion github database app server servidor api service servicio data datos code web"))
+_ONLY_LOOKS = re.compile(r"^(?:get|list|ls|show|describe|status|info|logs?|view|search|help|version|versions|diff|plan|preview|check|checks|validate|fmt|generate|studio|output|outputs|top|ps|images|inspect|watch|tail|types|whoami|history|start|exists|ttl|keys)$")
+
+
+def _looks(act: Act) -> bool:
+    """Whether a command only asks: `terraform plan`, `redis-cli GET a`, `psql -c "SELECT 1"`."""
+    if act.destructive or act.path:
+        return False
+    try:
+        words = [w for w in shlex.split(act.command.lower())[1:] if not w.startswith("-")][:3]
+    except ValueError:
+        return False
+    return any(_ONLY_LOOKS.match(w) for w in words) or act.text.startswith("query ") and bool(re.search(r"(?i)\bselect\b|\\d", act.command)) and not act.verbs & {"edit", "delete"}
+
+
+# "The migrations folder", "la carpeta infra": a place, whatever else is called that.
+_FOLDER = re.compile(r"\b(?:folder|directory|carpeta|directorio)\s+(?:de |of |called |llamad[oa] )?`?([\w-]+)`?(?!/)|\b(?!the\b|this\b|that\b|any\b|config\b)([\w-]+)\s+(?:folder|directory)\b(?! of)")
+# What people call the files that run the checks.
+_PIPELINE = re.compile(r"\b(?:ci|github actions?|workflows?|pipelines?)\b(?! \w*(?:fail|pass|verde))")
+_PIPELINE_FILES = (".github/workflows", ".gitlab-ci.yml", ".circleci", "Jenkinsfile", "azure-pipelines.yml", ".travis.yml", "bitbucket-pipelines.yml")
+
+
 def _applies(rule: Prohibition, act: Act, today: int) -> float:
     """How much of the rule this act meets: 1 breaks it, a part may break it, 0 is unrelated."""
     if rule.days and today not in rule.days or act.program in rule.offered and len(rule.verbs) + len(rule.words) == 1:
@@ -351,6 +378,10 @@ def _applies(rule: Prohibition, act: Act, today: int) -> float:
         return 1 if reaches else 0.5
     if rule.paths and all(f & act.verbs or "touch" in f for f in rule.verbs) and (touched := _paths_of(act)):
         return float(any(_overlap(p, t) for p in rule.paths for t in touched))
+    if rule.paths and rule.verbs and not any(re.search(rf"(?<![\w-]){re.escape(p.rstrip('/*'))}(?![\w-])", fold(act.command)) for p in rule.paths) and not act.path and "^commit" not in act.words:
+        return 0  # about a place in the project that this command does not mention
+    if rule.verbs and any("touch" in f for f in rule.verbs) and _looks(act):
+        return 0
     if rule.flags and not rule.verbs:
         return 1 if rule.flags & set(act.command.split()) else 0
     verbs = act.verbs | {w[1:] for w in act.words if w.startswith(("~", "^") if rule.words - _PLACES else "~")}
@@ -370,6 +401,8 @@ def _applies(rule: Prohibition, act: Act, today: int) -> float:
     found = rule.words & words
     if not found:
         return 0
+    if len(rule.words) > 1 and found <= _VAGUE:
+        return 0  # "the CI config" is not every config
     if not rule.verbs and len(rule.words) == 1:
         if rule.runs and rule.words == {"production"}:
             return 1  # "never run anything against production"

@@ -212,7 +212,7 @@ def _file(program: str, args: list[str], folder: Path) -> list[Script]:
         words = [w for w in _words(args) if w != "run"]
         name = words[0] if words else ""
     elif "/" in program or program.endswith((".sh", ".bash", ".py")):
-        name = program
+        name, words = program, [program, *_words(args)]
     else:
         return []
     if not name:
