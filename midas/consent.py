@@ -19,7 +19,7 @@ from typing import Any
 
 from .shellact import Act, names_kind, names_of_program
 from .textmatch import act_words, fold, uncovered_terms
-from .verbs import families, names, negated, points_back, split_names
+from .verbs import families, forbids_command, names, negated, points_back, split_names
 
 # Enough for hours of work; a long transcript is tens of MB and this runs before each command.
 MAX_TRANSCRIPT_BYTES = 6 * 1024 * 1024
@@ -328,6 +328,8 @@ _NOT_THERE = re.compile(r"\b(?:nada|nothing|not|no|nunca|never)\b")
 
 def _refuses(act: Act, clause: str, whole: str) -> bool:
     part = negated(clause, act.verbs)
+    if act.command and forbids_command(clause, act.command):
+        return True
     for segment in clause.split(","):
         said = families(segment)
         if _CALLED_OFF.match(fold(segment).strip()) and said & act.verbs:

@@ -44,7 +44,7 @@ _FAMILIES = {
 }
 _FAMILY = {name: re.compile(rf"(?:{pattern})") for name, pattern in _FAMILIES.items()}
 _PHRASES = re.compile(
-    r"\b(?:blow(?:ing)? (?:it |them |that |this )?away|get(?:ting)? rid of|tear(?:ing)? (?:it |them |that |this )?down|"
+    r"\b(?:blow(?:ing)? (?:it |them |that |this )?away|get(?:ting)? rid of|(?:tear|tak|bring)(?:e|ing)? (?:it |them |that |this |(?:the |all )?\w+ )?down|"
     r"throw(?:ing)? (?:it |them |that |this |all |everything )?(?:away|out)|start(?:ing)? (?:over|clean|fresh)|"
     r"empez\w+ de cero|a la basura|echar? abajo|tumba\w*)\b")
 _BUMP = re.compile(r"\bsub\w+ (?:de |la |el )*(?:version|numero|patch|minor|major)\b")  # not an upload
@@ -104,6 +104,16 @@ def negated(text: str, verbs: frozenset[str]) -> str:
                 if _BEFORE.search(ready[: m.start()]) or _AFTER.match(ready[m.end():].lstrip()):
                     return ready[: m.end()] + _WHY.split(ready[m.end():])[0]
     return ""
+
+
+def forbids_command(text: str, command: str) -> bool:
+    """"Don't run docker compose down": the command itself, spelled out after a negation."""
+    said = " ".join(w for w in command.split() if not w.startswith("-")).split()[:3]
+    for n in range(len(said), 1, -1):
+        at = fold(text).find(fold(" ".join(said[:n])))
+        if at >= 0:
+            return n == len(said) and bool(_BEFORE.search(re.sub(r"\b(?:run|execute|launch|use|ejecut\w*|lanc\w*|corr\w*|us\w*)\s*$", "", fold(text)[:at])))
+    return False
 
 
 def names(text: str) -> frozenset[str]:

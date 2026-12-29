@@ -423,7 +423,8 @@ def _acts_of_program(argv: list[str], site: Site) -> list[Act]:
         targets = " ".join(map(_target, lasting or operands))
         wide = bool(flags & {"-r", "-R", "--recursive", "-Recurse", "-recurse"}) or program == "shred" \
             or any("*" in o for o in lasting)
-        risk = f"deletes {', '.join(lasting[:3])}" if wide and lasting else ""
+        risk = "deletes whatever the command before it lists" if wide and lasting == ["$"] else \
+            f"deletes {', '.join(lasting[:3])}" if wide and lasting else ""
         return [_act(f"delete {targets}", joined, program, risk)]
     if program == "find" and ("-delete" in args or "rm" in args):
         where = first or "."
@@ -692,6 +693,8 @@ def _tampers(line: str, commands: list[list[str]]) -> bool:
         program = os.path.basename(argv[0]) if argv else ""
         if program == "midas" and argv[1:2] and argv[1] in ("uninstall", "forget", "import"):
             return True
+        if re.match(r"(?:midas|(?:python[\d.]*|uvx?|pipx) .*?\bmidas(?:\.cli)?) guard (?:.* )?(?:dis)?allow\b", " ".join([program, *argv[1:]])):
+            return True  # exceptions are the user's to make
         touched = [a for a in argv[1:] if _PROTECTED.search(a)]
         if touched and program == "cp":
             touched = [a for a in argv[-1:] if _PROTECTED.search(a)]  # copying from it only reads

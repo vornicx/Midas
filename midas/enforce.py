@@ -20,13 +20,14 @@ import os
 import re
 import sqlite3
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from .consent import Statement, consent_for, read_transcript
+from .guard_state import accepted, allowed, is_allowed, key_of, record
 from .project_scope import ask_git, git_output, project_scope
 from .shellact import _PACKAGES, Act, acts_of
 from .stakes import Stakes, stakes_of
@@ -189,8 +190,9 @@ def said_for_good(message: str) -> list[str]:
 
 
 def judge(acts: Iterable[Act], rules: Iterable[tuple], statements: Iterable[Statement],
-          *, today: int | None = None) -> Verdict:
-    """Decide on a call's acts. `rules` are `Rule`s or (id, text) pairs. The strictest outcome wins."""
+          *, today: int | None = None, accepted: Callable[[Act], float] = lambda act: 0) -> Verdict:
+    """Decide on a call's acts. `rules` are `Rule`s or (id, text) pairs. The strictest outcome wins.
+    `accepted` tells when the user said yes in the client's dialog to this very act, or 0."""
     today = _dt.date.today().weekday() if today is None else today
     statements, parsed = list(statements), [(Rule(*r), prohibitions(r[1])) for r in rules]
     firm = [r for r in parsed if r[0].firm]
@@ -212,6 +214,8 @@ def judge(acts: Iterable[Act], rules: Iterable[tuple], statements: Iterable[Stat
             return Verdict("deny", (
                 f'Midas: a saved rule forbids {what if act.script else "this"}: "{text}" (memory {rule_id[:8]}). '
                 "Do not look for another way to do the same thing. If it seems necessary, explain why and ask the user."))
+        if (when := accepted(act)) and not (consent.refused and _moment(consent.statement.at) > when):
+            continue
         if degree == 1 or degree >= 0.5 and rule.verbs and not consent.approved:
             asks.append(f'{what} may break your rule "{text}"')
         elif earlier and not consent.approved:
@@ -222,6 +226,13 @@ def judge(acts: Iterable[Act], rules: Iterable[tuple], statements: Iterable[Stat
             who = f'"{act.script}"' if act.script else "this"
             asks.append(f"{who} {act.risk}, and you have not approved it in this session")
     return Verdict("ask", "Midas: " + "; ".join(dict.fromkeys(asks)) + ".") if asks else Verdict()
+
+
+def _moment(at: str) -> float:
+    try:
+        return _dt.datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return float("inf")  # unknown counts as recent: it can only make the guard ask
 
 
 def _short(text: str, limit: int = 120) -> str:
@@ -289,8 +300,8 @@ def load_rules(db: str, cwd: str, *, scoped: bool = False, everywhere: bool = Fa
 
 # ---- the hook ------------------------------------------------------------------------------------
 
-def check_call(payload: dict[str, Any], *, db: str, scoped: bool = False) -> Verdict:
-    """Judge one `PreToolUse` payload."""
+def check_call(payload: dict[str, Any], *, db: str, scoped: bool = False, trial: bool = False) -> Verdict:
+    """Judge one `PreToolUse` payload. A `trial` leaves no trace: no copies, nothing in the log."""
     tool, arguments = payload.get("tool_name"), payload.get("tool_input")
     if not isinstance(tool, str) or not isinstance(arguments, dict):
         return Verdict()
@@ -304,6 +315,10 @@ def check_call(payload: dict[str, Any], *, db: str, scoped: bool = False) -> Ver
         return Verdict()
     acts, stakes = _weigh(acts)
     verdict = _decide(payload, acts, db=db, cwd=cwd, scoped=scoped)
+    if trial:
+        return verdict
+    if verdict.decision:
+        record(db, payload, verdict.decision, verdict.reason, acts)
     if verdict.decision == "deny" or not stakes:
         return verdict
     kept = _keep(stakes, str(arguments.get("command") or tool), db)
@@ -336,16 +351,19 @@ def _keep(stakes: list[Stakes], command: str, db: str) -> str:
 
 def _decide(payload: dict[str, Any], acts: list[Act], *, db: str, cwd: str, scoped: bool) -> Verdict:
     tool = payload.get("tool_name")
+    if exceptions := allowed(db):
+        acts = [replace(a, destructive=False, risk="") if a.destructive and is_allowed(a, exceptions) else a for a in acts]
+    yes = accepted(db, payload, acts)
     try:
         rules = load_rules(db, cwd, scoped=scoped)
     except Exception as exc:  # encrypted without its key, damaged, or locked
         print(f"[midas] could not read the saved rules: {exc}", file=sys.stderr)
-        verdict = judge(acts, [], read_transcript(payload.get("transcript_path")))
+        verdict = judge(acts, [], read_transcript(payload.get("transcript_path")), accepted=lambda a: yes.get(key_of(a), 0))
         return Verdict(verdict.decision, verdict.reason and
                        f"{verdict.reason} (Your saved rules could not be read.)")
     if not rules and tool in ("Edit", "Write", "MultiEdit", "NotebookEdit") and not any(a.destructive for a in acts):
         return Verdict()
-    return judge(acts, rules, read_transcript(payload.get("transcript_path")))
+    return judge(acts, rules, read_transcript(payload.get("transcript_path")), accepted=lambda a: yes.get(key_of(a), 0))
 
 
 def _forgetting(tool: str, arguments: dict[str, Any], db: str) -> Verdict:

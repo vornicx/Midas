@@ -20,6 +20,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from midas import client_config
@@ -1111,9 +1112,14 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
 
     db = _store_path(args.db)
     if args.purge:
+        from midas.undo import undo_dir
+
         files = [f for suffix in ("", "-wal", "-shm") if (f := Path(db + suffix)).exists()]
-        for f in files:
+        kept = [f for name in ("guard.json", "guard.log") if (f := Path(db).parent / name).exists()]
+        for f in files + kept:
             f.unlink()
+        for entry in undo_dir(db).glob("*/manifest.json"):  # only what the guard put there
+            shutil.rmtree(entry.parent)
         print(f"\npurged the memory store: {db}" if files else f"\nno memory store at {db}")
     else:
         print(f"\nyour memory is kept at {db}  (use `--purge` to delete it too).")
@@ -1174,6 +1180,103 @@ def cmd_scope(args: argparse.Namespace) -> int:
                 print(record["id"], json.dumps(record["content"], ensure_ascii=False))
             print(f"{len(report['records'])} legacy memories in {json.dumps(legacy)}.")
     return 0
+
+
+def _when(at: float) -> str:
+    from datetime import datetime
+
+    return datetime.fromtimestamp(at).strftime("%Y-%m-%d %H:%M")
+
+
+def cmd_guard(args: argparse.Namespace) -> int:
+    from midas import guard_state
+    from midas.enforce import check_call, load_rules, prohibitions
+    from midas.hooks import guard_installed
+    from midas.undo import entries, undo_dir
+
+    db, what, words = _store_path(args.db), args.action, " ".join(args.words)
+    here = os.getcwd()
+    if what == "test":
+        verdict = check_call({"tool_name": "Bash", "tool_input": {"command": words}, "cwd": here}, db=db, trial=True)
+        print({"deny": "✗  would be blocked", "ask": "?  would ask you first"}.get(verdict.decision, "✓  would run without a word"))
+        if verdict.reason:
+            print(f"   {verdict.reason.removeprefix('Midas: ')}")
+        return 0
+    if what == "allow":
+        try:
+            guard_state.allow(db, words, here if args.here else "")
+        except ValueError as exc:
+            print(f"midas guard: {exc}", file=sys.stderr)
+            return 2
+        print(f'✓  "{words}" no longer needs your approval{" in this folder" if args.here else ""}. '
+              "Your saved rules still apply.")
+        return 0
+    if what == "disallow":
+        done = guard_state.disallow(db, words)
+        print(f'✓  "{words}" needs your approval again.' if done else f'no exception "{words}" — see `midas guard`')
+        return 0 if done else 1
+    if what == "log":
+        past = guard_state.history(db)[-args.limit:]
+        for entry in past:
+            print(f"{_when(entry['at'])}  {'blocked' if entry['decision'] == 'deny' else 'asked  '}  {entry['reason']}")
+        if not past:
+            print("nothing yet: the guard has not objected to anything")
+        return 0
+
+    rules = load_rules(db, here)
+    if what == "rules":
+        for rule in rules:
+            parsed = prohibitions(rule.text)
+            # A rule it cannot turn into acts is still given to the agent as text, but nothing enforces it.
+            about = " or ".join(" + ".join(sorted(p.words)) for p in parsed if not p.verbs)
+            mark, note = ("⚠", "cannot be checked against commands; it is only advice") if not parsed else \
+                ("✗", f"blocks only commands that mention: {about}") if about and rule.firm else \
+                ("?", "asks, since you said it in passing") if not rule.firm else \
+                ("?", "asks, since it has a condition") if all(p.conditional for p in parsed) else ("✗", "blocks")
+            print(f"{mark}  {rule.text}\n     {note} · memory {rule.id[:8]}")
+        if not rules:
+            print("no rules apply here. Tell your agent \"remember: never …\", or see the README.")
+        return 0
+
+    installed = guard_installed(_claude_settings_path())
+    print(f"{'✓' if installed else '○'}  {'on' if installed else 'off'} in Claude Code"
+          + ("" if installed else " — turn it on with `midas init --guard`"))
+    print(f"   {len(rules)} rule{'' if len(rules) == 1 else 's'} in this folder (midas guard rules)")
+    week = [e for e in guard_state.history(db) if e["at"] > time.time() - 7 * 86_400]
+    denied = sum(e["decision"] == "deny" for e in week)
+    print(f"   last 7 days: {denied} blocked, {len(week) - denied} asked (midas guard log)")
+    print(f"   {len(entries(undo_dir(db)))} copies of deleted or discarded work (midas undo)")
+    for e in guard_state.allowed(db):
+        print(f'   allowed: "{e["pattern"]}"' + (f" in {e['folder']}" if e.get("folder") else ""))
+    return 0
+
+
+def cmd_undo(args: argparse.Namespace) -> int:
+    from midas.project_scope import git_output
+    from midas.undo import entries, restore, undo_days, undo_dir
+
+    root = undo_dir(_store_path(args.db))
+    kept = entries(root)
+    if not args.id:
+        for e in kept:
+            what = ([f"{len(e['files'])} file{'' if len(e['files']) == 1 else 's'}"] if e["files"] else []) + [
+                f"{kind} {name}" if kind != "commit" else "commits" for kind, name, _ in e["refs"]]
+            print(f"{e['id']}  {', '.join(what)}\n    {_when(e['at'])}  {' '.join(e['command'].split())[:100]}")
+        print(f"\nmidas undo <id> brings one back; copies last {undo_days():g} days" if kept else
+              "nothing to undo: the guard copies files here before a command deletes them")
+        return 0
+    match = [e for e in kept if e["id"].startswith(args.id) or args.id == "last" and e is kept[0]]
+    if len(match) != 1:
+        print(f"no single copy called {args.id} — `midas undo` lists them", file=sys.stderr)
+        return 1
+    done = restore(root, match[0]["id"], git_output)
+    for name in done["restored"]:
+        print(f"✓  {name}")
+    for name in done["failed"]:
+        print(f"⚠  not restored: {name}", file=sys.stderr)
+    if not done["restored"] and not done["failed"]:
+        print("everything in it is already there")
+    return 1 if done["failed"] else 0
 
 
 def cmd_projects(args: argparse.Namespace) -> int:
@@ -1370,6 +1473,28 @@ def main() -> None:
     pun.add_argument("--db")
     pun.add_argument("--purge", action="store_true", help="also delete the memory store")
     pun.set_defaults(func=cmd_uninstall)
+
+    pg = sub.add_parser("guard", help="see what the command guard does, try it, and make exceptions")
+    pg.add_argument("--db")
+    pg.set_defaults(func=cmd_guard, action="status", words=[])
+    actions = pg.add_subparsers()
+    for action, about in (("rules", "the rules that apply in this folder, and what the guard does with each"),
+                          ("test", "what it would say to a command, without running it"), ("log", "what it has objected to"),
+                          ("allow", "stop asking about a command; your saved rules still apply"), ("disallow", "take that back")):
+        pa = actions.add_parser(action, help=about)
+        if action in ("test", "allow", "disallow"):
+            pa.add_argument("words", nargs="+", metavar="command", help="in quotes; in an exception, * matches anything")
+        if action == "allow":
+            pa.add_argument("--here", action="store_true", help="only in this folder")
+        if action == "log":
+            pa.add_argument("--limit", type=int, default=20)
+        pa.add_argument("--db", default=argparse.SUPPRESS)
+        pa.set_defaults(action=action)
+
+    pu2 = sub.add_parser("undo", help="bring back what a command deleted or discarded")
+    pu2.add_argument("id", nargs="?", help='which copy, or "last"; none lists them')
+    pu2.add_argument("--db")
+    pu2.set_defaults(func=cmd_undo)
 
     ppr = sub.add_parser("projects", help="list the projects Midas has memory for")
     ppr.add_argument("--db")
