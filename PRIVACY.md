@@ -1,6 +1,6 @@
 # Midas — Privacy Policy
 
-_Last updated: 2026-12-28_
+_Last updated: 2026-12-29_
 
 Midas is a **local-first** memory connector. It is designed so that your data never leaves your own
 computer. This policy describes exactly what Midas does and does not do with your data.
@@ -19,6 +19,9 @@ guard stores none of the conversation. Next to the memory store it keeps, readab
   command itself. They are removed after 7 days. `MIDAS_GUARD_UNDO_DAYS` changes that; `0` keeps no copies.
 - `guard.log`: when it objected, why, and in which folder. No command lines.
 - `guard.json`: the exceptions you made.
+
+The app (`midas`) is a small web server that listens only on your own computer and only answers to the window it opened.
+Its key is in `~/.midas/run/`, readable only by you. It sends nothing anywhere.
 
 `midas uninstall --purge` deletes all of it.
 

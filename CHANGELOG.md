@@ -8,6 +8,18 @@ breaking changes only land in a major. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+- **The Midas app.** `midas` opens a window from which everything can be set up and changed without commands: agents,
+  protection, rules, memories, recovery of deleted files, backups, updates. In English and Spanish, light and dark. It runs
+  only on your computer, behind a key, and closes by itself when unused. It can put an icon in your applications menu.
+- The guard understands "use pnpm instead of npm" ("usa pnpm en vez de npm"): it blocks npm. Before, it blocked nothing.
+
+### Changed
+- `midas` without arguments opens the app in a terminal. In a script it still prints the help.
+- **`midas inspect` opens with a one-time link.** Before, any user or program of the same computer could read the memory
+  while it was running. A script that called its `/api/` needs a browser session now.
+- `midas uninstall` also closes the app and removes its icon.
+
 ## [1.2.0]
 
 ### Added

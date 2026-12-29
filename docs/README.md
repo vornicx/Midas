@@ -3,7 +3,7 @@
 Midas is the local memory layer for long-horizon AI agents — no LLM at ingest, $0 per message,
 fully local, every recall traceable to its source. **Free and open source under MIT.**
 
-New here? The [main README](../README.md) has the 2-minute install (`midas init` wires up every MCP
+New here? The [main README](../README.md) has the 2-minute install (`midas` opens an app that wires up every MCP
 client it finds) and the headline numbers. This page is the map of everything else.
 
 ## Start here

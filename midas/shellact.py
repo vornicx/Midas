@@ -829,6 +829,9 @@ def _acts(command: str, site: Site) -> list[Act]:
 
 
 def _tampers(line: str, commands: list[list[str]]) -> bool:
+    # The app can turn all of this off: its keys, and its door.
+    if re.search(r"\.midas/run\b|(?:localhost|127\.0\.0\.1|\[::1\]):7777/(?:app|api)/", line):
+        return True
     if re.search(r">>?\s*['\"]?" + _PROTECTED.pattern.removeprefix(r"(?:^|[\s'\"=(])"), line):
         return True
     for argv in commands:

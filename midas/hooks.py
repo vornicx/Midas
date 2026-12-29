@@ -214,11 +214,29 @@ def uninstall_guard(settings_path: Path, client: str = "claude-code") -> str:
 def guard_installed(settings_path: Path, client: str = "claude-code") -> bool:
     if client == "copilot":
         return settings_path.exists()
+    return any(str(h.get("command", "")).startswith(f"midas-mcp --guard {client}")
+               for h in _handlers(settings_path, _GUARDS.get(client, ("PreToolUse",))[0]))
+
+
+def guard_strict(settings_path: Path, client: str = "claude-code") -> bool:
+    """Whether an installed guard blocks when the hook itself fails (see `install_guard`)."""
     try:
-        groups = client_config.load(settings_path)[0].get("hooks", {}).get(_GUARDS.get(client, ("PreToolUse",))[0]) or []
-        return any(str(h.get("command", "")).startswith(f"midas-mcp --guard {client}") for g in groups for h in g.get("hooks") or [])
-    except (OSError, ValueError, AttributeError):
+        text = settings_path.read_text(encoding="utf-8")
+    except OSError:
         return False
+    if client == "copilot":
+        return "|| true" not in text
+    owned = f"midas-mcp --guard {client}"
+    return any(owned in str(h.get("command")) and h.get("onFailure") == "block"
+               for h in _handlers(settings_path, _GUARDS.get(client, ("PreToolUse",))[0]))
+
+
+def _handlers(path: Path, event: str) -> list[dict]:
+    try:
+        groups = client_config.load(path)[0].get("hooks", {}).get(event) or []
+        return [h for g in groups for h in g.get("hooks") or []]
+    except (OSError, ValueError, AttributeError):
+        return []
 
 
 def guard_clients_here() -> list[str]:
@@ -226,6 +244,10 @@ def guard_clients_here() -> list[str]:
     found = {"codex": codex_hook_path().parent, "gemini-cli": guard_path("gemini-cli").parent,
              "copilot": guard_path("copilot").parent.parent}
     return [c for c, home in found.items() if home.is_dir() or c != "gemini-cli" and shutil.which(c)]
+
+
+def prompt_hook_installed(settings_path: Path, client: str = "claude-code") -> bool:
+    return any(str(h.get("command", "")).startswith(_prompt_command(client)) for h in _handlers(settings_path, "UserPromptSubmit"))
 
 
 def install_claude_hook(settings_path: Path, *, dry: bool = False, db: str | None = None,

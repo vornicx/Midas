@@ -192,6 +192,60 @@ def _cli_remove(exe: str, remove: list[str]) -> str | None:
     return "removed" if _run(remove).returncode == 0 else "not configured"
 
 
+def _cli_clients() -> list[tuple[str, str, Path, str, str, list[str], list[str]]]:
+    """Clients configured through their own CLI, cleaner than editing their files:
+    (name, client id, config path, key, env flag, add command, remove command)."""
+    return [
+        ("Claude Code", "claude-code", _claude_config_path(), "mcpServers", "-e",
+         ["claude", "mcp", "add", "midas", "-s", "user"],
+         ["claude", "mcp", "remove", "midas", "-s", "user"]),
+        ("Codex", "codex", _codex_config_path(), "mcp_servers", "--env",
+         ["codex", "mcp", "add", "midas"], ["codex", "mcp", "remove", "midas"]),
+        ("Grok Build", "grok-build", Path.home() / ".grok/config.toml", "mcp_servers", "-e",
+         ["grok", "mcp", "add", "--scope", "user", "midas"],
+         ["grok", "mcp", "remove", "--scope", "user", "midas"]),
+    ]
+
+
+def _wire_cli(spec: tuple, env: dict, *, explicit: tuple[str, ...] = (), dry: bool = False,
+              force: bool = False) -> tuple[str, bool, Path | None]:
+    """Wire one of `_cli_clients`: (message, whether it changed, backup of the previous config)."""
+    _name, _id, path, key, flag, add, remove = spec
+    existing = _server_entry(path, key)
+    block = _client_block("std", env)
+    entry = block if force else _merged_entry(existing, block, explicit)
+    if entry is None:
+        return "⚠  has a custom `midas` entry — left as is (`--force` replaces it)", False, None
+    if entry == existing or (existing and _same_launch(entry, existing)):
+        return "already configured", False, None
+    env_flags = [part for k, v in entry["env"].items() for part in (flag, f"{k}={v}")]
+    command = [*add, *env_flags, "--", entry["command"], *entry.get("args", [])]
+    backup = client_config.back_up(path) if existing and not dry else None
+    msg, ok = _cli_add(command, dry=dry, force=force or bool(existing), remove=remove)
+    return msg, ok and not dry, backup
+
+
+def _unwire_cli(spec: tuple) -> str | None:
+    """Remove Midas from one of `_cli_clients`. None if there is nothing to say about it."""
+    _name, _id, path, key, _flag, add, remove = spec
+    outcome = _cli_remove(add[0], remove)
+    if outcome != "removed" and _server_entry(path, key):
+        return f"⚠  still configured in {path} — `{add[0]}` could not remove it, delete `midas` by hand"
+    return outcome
+
+
+def _unwire_json(path: Path, key: str) -> str | None:
+    if not path.exists():
+        return None
+    try:
+        if "midas" not in client_config.servers(client_config.load(path)[0], key, path):
+            return None
+        client_config.set_server(path, key, None)
+        return "removed"
+    except (client_config.ConfigError, OSError) as exc:
+        return f"⚠  left as-is ({exc})"
+
+
 def _receipt(db: str, *, scope_mode: str, namespace: str | None, clients: list[dict],
              embedder: str, warnings: list[str] | None = None) -> dict:
     """The machine-readable client-wiring receipt: a compact, pasteable proof of what is wired where —
@@ -263,36 +317,13 @@ def cmd_init(args: argparse.Namespace) -> int:
             "wired": bool(entry) if wired is None else wired, "changed": changed,
             "backup_path": backup, "reason": None if changed or msg.startswith("already") else msg})
 
-    # Clients with their own CLI (cleanest, no file editing) — each stamped with its client id:
-    for name, client_id, cfg_path, key, flag, add, remove in (
-        ("Claude Code", "claude-code", _claude_config_path(), "mcpServers", "-e",
-         ["claude", "mcp", "add", "midas", "-s", "user"],
-         ["claude", "mcp", "remove", "midas", "-s", "user"]),
-        ("Codex", "codex", _codex_config_path(), "mcp_servers", "--env",
-         ["codex", "mcp", "add", "midas"], ["codex", "mcp", "remove", "midas"]),
-        ("Grok Build", "grok-build", Path.home() / ".grok/config.toml", "mcp_servers", "-e",
-         ["grok", "mcp", "add", "--scope", "user", "midas"],
-         ["grok", "mcp", "remove", "--scope", "user", "midas"]),
-    ):
+    for spec in _cli_clients():
+        name, client_id, cfg_path, key, _flag, add, _remove = spec
         if not shutil.which(add[0]):
             record(name, cfg_path, key, f"`{add[0]}` CLI not found", detected=False)
             continue
-        existing = _server_entry(cfg_path, key)
-        block = _client_block("std", env_for(client_id))
-        entry = block if force else _merged_entry(existing, block, explicit)
-        backup = None
-        if entry is None:
-            msg, ok = "⚠  has a custom `midas` entry — left as is (`--force` replaces it)", False
-        elif entry == existing or (existing and _same_launch(entry, existing)):
-            msg, ok = "already configured", False
-        else:
-            env_flags = [part for k, v in entry["env"].items() for part in (flag, f"{k}={v}")]
-            command = [*add, *env_flags, "--", entry["command"], *entry.get("args", [])]
-            if existing and not dry:
-                backup = client_config.back_up(cfg_path)
-            msg, ok = _cli_add(command, dry=dry, force=force or bool(existing), remove=remove)
+        msg, changed, backup = _wire_cli(spec, env_for(client_id), explicit=explicit, dry=dry, force=force)
         results.append((name, msg))
-        changed = ok and not dry
         record(name, cfg_path, key, msg, detected=True, changed=changed, wired=True if changed else None,
                backup=str(backup) if backup else None)
 
@@ -607,6 +638,16 @@ def cmd_inspect(args: argparse.Namespace) -> int:
         os.environ["MIDAS_MCP_EMBEDDER"] = args.embedder
     return inspector.serve(db, host=args.host, port=args.port, embedder=_load_embedder(db),
                            open_browser=not args.no_browser)
+
+
+def cmd_app(args: argparse.Namespace) -> int:
+    from midas.app import open_app
+
+    db = _store_path(args.db)
+    if db == ":memory:":
+        print("the app needs a store in a file", file=sys.stderr)
+        return 1
+    return open_app(db, browser=args.browser)
 
 
 # ---- shared client detection ------------------------------------------------------------------
@@ -1000,6 +1041,17 @@ def _import_native(args: argparse.Namespace, source: str) -> int:
     return 0
 
 
+def _embed_again(store, embedder, stale: list[tuple[str, str]], progress) -> int:
+    done = 0
+    for offset in range(0, len(stale), 32):
+        batch = stale[offset:offset + 32]
+        vectors = embedder.embed_many([content for _, content in batch])
+        done += store.set_embeddings([(i, content, vector)
+                                      for (i, content), vector in zip(batch, vectors, strict=True)])
+        progress(offset + len(batch), len(stale))
+    return done
+
+
 def cmd_reindex(args: argparse.Namespace) -> int:
     """Re-embed stored memories with the embedder the clients use. Vectors from different models cannot
     be compared, so after changing model the old records stop appearing in semantic recall."""
@@ -1025,14 +1077,12 @@ def cmd_reindex(args: argparse.Namespace) -> int:
             print(f"{len(stale)} of {len(records)} memories need new vectors for `{choice}` "
                   f"({embedder.dim} dimensions).")
             return 0
-        done = 0
-        for offset in range(0, len(stale), 32):
-            batch = stale[offset:offset + 32]
-            vectors = embedder.embed_many([content for _, content in batch])
-            done += store.set_embeddings([(i, content, vector)
-                                          for (i, content), vector in zip(batch, vectors, strict=True)])
+
+        def show(at: int, total: int) -> None:
             if sys.stderr.isatty():
-                print(f"\r{offset + len(batch)}/{len(stale)}", end="", file=sys.stderr, flush=True)
+                print(f"\r{at}/{total}", end="", file=sys.stderr, flush=True)
+
+        done = _embed_again(store, embedder, stale, show)
     print(f"re-embedded {done} of {len(records)} memories with `{choice}` ({embedder.dim} dimensions).")
     if _wired_env(db):
         print("Restart your MCP clients: a running one still searches with the previous vectors.")
@@ -1086,38 +1136,30 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     from midas.hooks import GUARDED, guard_path, uninstall_claude_hook, uninstall_codex_hook, uninstall_guard
 
     results: list[tuple[str, str]] = []
-    for name, exe, remove, path, key in (
-        ("Claude Code", "claude", ["claude", "mcp", "remove", "midas", "-s", "user"],
-         _claude_config_path(), "mcpServers"),
-        ("Codex", "codex", ["codex", "mcp", "remove", "midas"], _codex_config_path(), "mcp_servers"),
-        ("Grok Build", "grok", ["grok", "mcp", "remove", "--scope", "user", "midas"],
-         Path.home() / ".grok/config.toml", "mcp_servers"),
-    ):
-        outcome = _cli_remove(exe, remove)
-        if outcome != "removed" and _server_entry(path, key):
-            outcome = f"⚠  still configured in {path} — `{exe}` could not remove it, delete `midas` by hand"
-        if outcome:
-            results.append((name, outcome))
+    for spec in _cli_clients():
+        if outcome := _unwire_cli(spec):
+            results.append((spec[0], outcome))
     for name, outcome in (("Claude Code hook", uninstall_claude_hook(_claude_settings_path())),
                           *((f"{name} guard", uninstall_guard(guard_path(client), client)) for client, name in GUARDED.items()),
                           ("Codex hook", uninstall_codex_hook())):
         if outcome != "not installed":
             results.append((name, outcome))
     for name, _cid, path, key, _shape in _json_clients():
-        if not path.exists():
-            continue
-        try:
-            if "midas" in client_config.servers(client_config.load(path)[0], key, path):
-                client_config.set_server(path, key, None)
-                results.append((name, "removed"))
-        except (client_config.ConfigError, OSError) as exc:
-            results.append((name, f"⚠  left as-is ({exc})"))
+        if outcome := _unwire_json(path, key):
+            results.append((name, outcome))
+    from midas import app, shortcut
+
+    db = _store_path(args.db)
+    if shortcut.installed():
+        shortcut.remove()
+        results.append(("Midas icon", "removed"))
+    if db != ":memory:" and app.close(db):
+        results.append(("Midas app", "closed"))
     for name, msg in results:
         print(f"  • {name}: {msg}")
     if not results:
         print("  nothing to remove from known clients.")
 
-    db = _store_path(args.db)
     if args.purge:
         from midas.undo import undo_dir
 
@@ -1197,7 +1239,7 @@ def _when(at: float) -> str:
 
 def cmd_guard(args: argparse.Namespace) -> int:
     from midas import guard_state
-    from midas.enforce import check_call, load_rules, prohibitions
+    from midas.enforce import check_call, effect_of, load_rules
     from midas.hooks import GUARDED, guard_installed, guard_path
     from midas.undo import entries, undo_dir
 
@@ -1233,13 +1275,12 @@ def cmd_guard(args: argparse.Namespace) -> int:
     rules = load_rules(db, here)
     if what == "rules":
         for rule in rules:
-            parsed = prohibitions(rule.text)
+            effect, about = effect_of(rule)
             # A rule it cannot turn into acts is still given to the agent as text, but nothing enforces it.
-            about = " or ".join(" + ".join(sorted(p.words)) for p in parsed if not p.verbs)
-            mark, note = ("⚠", "cannot be checked against commands; it is only advice") if not parsed else \
-                ("✗", f"blocks only commands that mention: {about}") if about and rule.firm else \
+            mark, note = ("⚠", "cannot be checked against commands; it is only advice") if effect == "advice" else \
+                ("✗", f"blocks only commands that mention: {about}") if about else \
                 ("?", "asks, since you said it in passing") if not rule.firm else \
-                ("?", "asks, since it has a condition") if all(p.conditional for p in parsed) else ("✗", "blocks")
+                ("?", "asks, since it has a condition") if effect == "asks" else ("✗", "blocks")
             print(f"{mark}  {rule.text}\n     {note} · memory {rule.id[:8]}")
         if not rules:
             print("no rules apply here. Tell your agent \"remember: never …\", or see the README.")
@@ -1402,7 +1443,13 @@ def main() -> None:
     update_mode.add_argument("--dry-run", action="store_true", help="print the installer command")
     pu.set_defaults(func=cmd_update)
 
-    pn = sub.add_parser("inspect", help="open the local Memory Inspector")
+    pap = sub.add_parser("app", help="open the Midas app, where all of this is a switch or a button "
+                         "(`midas` alone does the same)")
+    pap.add_argument("--db")
+    pap.add_argument("--browser", action="store_true", help="in a normal browser tab, not a window of its own")
+    pap.set_defaults(func=cmd_app)
+
+    pn = sub.add_parser("inspect", help="open the technical Memory Inspector")
     pn.add_argument("--db")
     pn.add_argument("--host", default="127.0.0.1")
     pn.add_argument("--port", type=int, default=7777)
@@ -1516,8 +1563,10 @@ def main() -> None:
 
     args = p.parse_args()
     if not getattr(args, "func", None):
-        p.print_help()
-        return
+        if not sys.stdin.isatty() or not sys.stdout.isatty():  # a script or an agent asking what this is
+            p.print_help()
+            return
+        args = p.parse_args(["app"])
     try:
         raise SystemExit(args.func(args))
     except (sqlite3.Error, RuntimeError, OSError) as exc:  # a broken store or path, not a bug report

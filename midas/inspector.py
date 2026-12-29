@@ -18,6 +18,7 @@ import ipaddress
 import json
 import secrets
 import time
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlparse
@@ -969,6 +970,14 @@ route();
 """
 
 
+COOKIE = "midas_key"
+TICKET_SECONDS = 120
+LOCKED_HTML = """<!doctype html><html><head><meta charset="utf-8"><title>Midas</title></head><body>
+<h1>Midas</h1>
+<p>Abre Midas desde su icono, o escribe <code>midas</code> en un terminal.</p>
+<p>Open Midas from its icon, or type <code>midas</code> in a terminal.</p></body></html>"""
+
+
 # --- HTTP layer (thin router) ------------------------------------------------------------------
 
 def _is_own_host(header: str, bound: str) -> bool:
@@ -984,8 +993,47 @@ def _is_own_host(header: str, bound: str) -> bool:
     return False
 
 
-def _make_handler(mem: "Memory", *, db: str = "", embedder_name: str = ""):
+def _make_handler(mem: "Memory", *, db: str = "", embedder_name: str = "", token: str = ""):
+    """With `token`, only a browser that was opened with a ticket from us gets anything: other people and
+    programs of the same computer can reach localhost too."""
+    tickets: dict[str, float] = {}
+
     class Handler(BaseHTTPRequestHandler):
+        @staticmethod
+        def ticket() -> str:
+            """A one-time pass that goes in a link, so the key itself never does."""
+            now = time.time()
+            for old in [t for t, at in tickets.items() if at < now]:
+                tickets.pop(old, None)
+            fresh = secrets.token_urlsafe(24)
+            tickets[fresh] = now + TICKET_SECONDS
+            return fresh
+
+        def _let_in(self) -> bool:
+            """Whether the request may go on. Trades a ticket for a cookie."""
+            if not token:
+                return True
+            bearer = self.headers.get("Authorization", "").removeprefix("Bearer ")
+            name = f"{COOKIE}_{self.server.server_address[1]}"  # browsers share cookies between ports
+            cookie = SimpleCookie(self.headers.get("Cookie", "")).get(name)
+            if any(secrets.compare_digest(given.encode(), token.encode()) for given in (bearer, cookie.value if cookie else "")):
+                return True
+            url = urlparse(self.path)
+            given = parse_qs(url.query).get("ticket", [""])[0]
+            if self.command == "GET" and tickets.pop(given, 0) > time.time():
+                self.send_response(303)
+                self.send_header("Set-Cookie", f"{name}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000")
+                self.send_header("Location", url.path)
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return False
+            if url.path.startswith("/api/"):
+                self._json({"error": "locked"}, 401)
+            else:
+                self._send(LOCKED_HTML.encode(), "text/html; charset=utf-8", 401)
+            return False
+
         def _send(self, body: bytes, ctype: str, code: int = 200, nonce: str = "") -> None:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
@@ -1019,7 +1067,7 @@ def _make_handler(mem: "Memory", *, db: str = "", embedder_name: str = ""):
             return False
 
         def _answer(self, route: Any) -> None:
-            if self._refused():
+            if self._refused() or not self._let_in():
                 return
             try:
                 route()
@@ -1099,12 +1147,13 @@ def serve(db: str, *, host: str = "127.0.0.1", port: int = 7777, embedder: "Embe
 
     mem = Memory(store=SQLiteStore(db), embedder=embedder)
     name = getattr(embedder, "model_name", "hashing").rsplit("/", 1)[-1]
-    httpd = ThreadingHTTPServer((host, port), _make_handler(mem, db=db, embedder_name=name))
-    url = f"http://{host}:{httpd.server_address[1]}"
-    print(f"Midas Inspector — {db}\n  → {url}  (local only, zero egress; Ctrl-C to stop)", flush=True)
+    handler = _make_handler(mem, db=db, embedder_name=name, token=secrets.token_urlsafe(32))
+    httpd = ThreadingHTTPServer((host, port), handler)
+    url = f"http://{host}:{httpd.server_address[1]}/?ticket={handler.ticket()}"
+    print(f"Midas Inspector — {db}\n  → {url}  (this link works once, for two minutes; local only, zero egress; Ctrl-C to stop)", flush=True)
     if host not in ("127.0.0.1", "localhost", "::1"):
-        print("  ⚠  reachable from the network, without a password: anyone who can connect can read and "
-              "delete this memory", flush=True)
+        print("  ⚠  reachable from the network, without encryption: whoever can watch this network can read "
+              "what you see here", flush=True)
     if open_browser:
         import webbrowser
 

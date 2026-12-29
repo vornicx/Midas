@@ -18,11 +18,14 @@ ago — without piping every message through an LLM to "extract" facts. It costs
 
 ```bash
 uv tool install "midas-memory[mcp,local]"   # install
-midas init                                  # create the shared memory + wire up your MCP clients
+midas                                       # open the app: it finds your agents and sets everything up
 # or, no Python:    npx -y midas-memory-mcp     # TypeScript port
 # or, as a library: pip install "midas-memory[local]"
-midas update                   # Update Midas
 ```
+
+<p align="center">
+  <img src="docs/app.png" alt="The Midas app: memory, protection and connected agents, each with a switch" width="820">
+</p>
 
 <p align="center">
   <a href="#connect-it-to-your-coding-agent"><b>Install in your agent</b></a>
@@ -140,7 +143,21 @@ reproduce commands, and the head-to-head vs Mem0/Zep/Mastra are in **[BENCHMARKS
 
 ## Connect it to your coding agent
 
-**One command wires up everything:**
+**Type `midas`.** The app opens in its own window, shows the agents it found, and connects them with one button. From there
+everything is a switch or a button, in English and Spanish:
+
+- **Home**: whether all is well, what needs attention and how to fix it, and what Midas stopped.
+- **Memory**: search, add, correct and delete memories, settle contradictions, close what was left to do.
+- **Protection**: write a rule the way you would say it and see at once how Midas reads it, try a command without running
+  it, make exceptions, read the log.
+- **Recover**: bring back what a command deleted.
+- **Settings**: agents, one memory or one per project, backups, import `CLAUDE.md`, updates, and an icon to open Midas
+  without a terminal.
+
+It runs on your computer only, asks for no account, and closes by itself when you are not using it. Other users and
+websites cannot open it: it answers only to the window it opened.
+
+**Prefer commands, or setting up a server?** Everything has one:
 
 ```bash
 midas init        # creates the shared memory + configures every MCP client it finds
@@ -158,6 +175,8 @@ per-client paths to keep in sync. An existing `midas` entry keeps the settings y
 (`--force` resets it), and every config file is backed up before the first change.
 
 ### Stop commands that break your rules
+
+Switch **Protection** on in the app, or:
 
 ```bash
 midas init --guard                  # Claude Code, and Codex, Gemini CLI and Copilot CLI if you have them
@@ -230,7 +249,7 @@ or **`midas update`** to install through your current package manager. Close and
 MCP clients after updating. If the previous shared worker is still active, give it up to 30 seconds
 to exit after the last session closes. Set **`MIDAS_UPDATE_CHECK=0`** to disable automatic checks.
 
-See your memory anytime with **`midas inspect`**.
+See and change your memory anytime in the app (**`midas`**).
 
 Already carrying agent memory in files? **`midas import --from claude-md CLAUDE.md`** (or
 `--from cursorrules`, `--from jsonl`, `--from mem0`, `--from zep`) turns those rules and exports into
@@ -367,6 +386,7 @@ midas status          # what's wired + the store's record count
 
 | Symptom | Likely cause & fix |
 |---|---|
+| **The app does not open** | Run `midas app --browser` to use a normal browser tab. On a computer without a screen it prints a link that works once. |
 | Client says **"command not found"** | GUI apps don't inherit your shell `PATH`. Use the absolute path from `which midas-mcp` in the client config. |
 | **Recall feels weak / lexical** | The offline hashing embedder is in use. Install the local embedder: `uv tool install "midas-memory[mcp,local]"` (or `pip install "midas-memory[local]"`). `midas doctor` flags this. |
 | A client **doesn't see** another's memory | Confirm both point at the same store — `midas status` shows the path; the wiring receipt (`midas status --json`) shows each client's exact command + env. |
@@ -430,14 +450,14 @@ store = MidasStore(); store.put(("user", "123"), "pref", {"text": "prefers dark 
 
 ---
 
-## See &amp; control your memory — `midas inspect`
+## Audit your memory — the technical inspector
 
-Most memory is a black box of LLM-rewritten facts. Midas is **glass-box**: run a **local** inspector over
-your store and see exactly what your agent remembers, why, and from what source — then correct or
-forget it.
+Most memory is a black box of LLM-rewritten facts. Midas is **glass-box**. The app shows what your agents know; for
+exactly why, and from what source, open the inspector (in the app, *Settings → Technical inspector*), or run it over any
+store:
 
 ```bash
-midas inspect --db ~/.midas/memory.sqlite3      # opens http://localhost:7777 — local only, zero egress
+midas inspect --db ~/.midas/memory.sqlite3      # opens in your browser — local only, zero egress
 # before install:  python -m midas.inspector --db <your.sqlite3> --embedder hashing
 ```
 
@@ -464,7 +484,7 @@ No LLM, no account, runs on your file. The thing a black-box memory can't show.
 ## Free &amp; open source
 
 Midas is **fully free and open source under [MIT](LICENSE)** — the memory engine, the guard, the
-MCP server, the CLI, the inspector, the TypeScript port, and the entire [bench suite](docs/agent-memory-benches.md).
+MCP server, the app, the CLI, the inspector, the TypeScript port, and the entire [bench suite](docs/agent-memory-benches.md).
 No paid tiers, no feature gates, no telemetry, no account. Use it, fork it, embed it in commercial
 products — the license permits all of it.
 

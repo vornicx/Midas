@@ -1,0 +1,95 @@
+"""An icon to open Midas like any other program: Start menu, Launchpad or the applications menu."""
+from __future__ import annotations
+
+import os
+import plistlib
+import shlex
+import shutil
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+WEB = Path(__file__).parent / "web"
+# Only what we wrote is ever removed.
+_OURS = "midas.app"
+
+
+def _where() -> Path:
+    if sys.platform == "darwin":
+        return Path.home() / "Applications" / "Midas.app"
+    if os.name == "nt":
+        roaming = os.getenv("APPDATA") or str(Path.home() / "AppData/Roaming")
+        return Path(roaming) / "Microsoft/Windows/Start Menu/Programs/Midas.lnk"
+    return Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "applications" / "midas-memory.desktop"
+
+
+def _command() -> list[str]:
+    python = Path(sys.executable)
+    if os.name == "nt" and (quiet := python.with_name("pythonw.exe")).is_file():
+        python = quiet  # no console window
+    return [str(python), "-P", "-m", _OURS]
+
+
+def _icns(png: bytes) -> bytes:
+    """A macOS icon file: a table of PNGs, here one of 512 pixels."""
+    entry = b"ic09" + struct.pack(">I", len(png) + 8) + png
+    return b"icns" + struct.pack(">I", len(entry) + 8) + entry
+
+
+def _ico(png: bytes) -> bytes:
+    """A Windows icon file with one PNG of 256 pixels (written as 0)."""
+    return struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", 0, 0, 0, 0, 1, 32, len(png), 22) + png
+
+
+def installed() -> bool:
+    return _where().exists()
+
+
+def install() -> dict[str, object]:
+    path = _where()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "darwin":
+        inside = path / "Contents"
+        (inside / "MacOS").mkdir(parents=True, exist_ok=True)
+        (inside / "Resources").mkdir(exist_ok=True)
+        (inside / "Resources/midas.icns").write_bytes(_icns((WEB / "icon-512.png").read_bytes()))
+        (inside / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleName": "Midas", "CFBundleIdentifier": "io.github.vornicx.midas", "CFBundleExecutable": "Midas",
+            "CFBundleIconFile": "midas", "CFBundlePackageType": "APPL", "LSUIElement": True}))
+        script = inside / "MacOS/Midas"
+        script.write_text(f"#!/bin/sh\nexec {shlex.join(_command())}\n", encoding="utf-8")
+        script.chmod(0o755)
+    elif os.name == "nt":
+        icon = Path.home() / ".midas" / "midas.ico"
+        icon.parent.mkdir(parents=True, exist_ok=True)
+        icon.write_bytes(_ico((WEB / "icon-256.png").read_bytes()))
+        python, *args = _command()
+        # The values travel in the environment, so no path can be read as code.
+        script = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:MIDAS_LNK);$s.TargetPath=$env:MIDAS_EXE;"
+                  "$s.Arguments=$env:MIDAS_ARGS;$s.IconLocation=$env:MIDAS_ICO;$s.Description='Midas';$s.Save()")
+        done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True,
+                              errors="replace", timeout=60, env={**os.environ, "MIDAS_LNK": str(path), "MIDAS_EXE": python,
+                                                                 "MIDAS_ARGS": " ".join(args), "MIDAS_ICO": str(icon)})
+        if done.returncode or not path.exists():
+            raise RuntimeError("Windows did not let Midas create the icon")
+    else:
+        icon = path.parent.parent / "icons/hicolor/256x256/apps/midas-memory.png"
+        icon.parent.mkdir(parents=True, exist_ok=True)
+        icon.write_bytes((WEB / "icon-256.png").read_bytes())
+        # In a desktop entry, quotes and backslashes inside quotes need a backslash, and % is doubled.
+        command = " ".join('"' + "".join(f"\\{c}" if c in '"\\`$' else "%%" if c == "%" else c for c in part) + '"' for part in _command())
+        path.write_text("[Desktop Entry]\nType=Application\nName=Midas\nComment=Memory and protection for your AI agents\n"
+                        f"Exec={command}\nIcon=midas-memory\nTerminal=false\nCategories=Development;Utility;\n", encoding="utf-8")
+    return {"installed": True}
+
+
+def remove() -> dict[str, object]:
+    path = _where()
+    if path.is_dir():
+        script = path / "Contents/MacOS/Midas"
+        if script.is_file() and _OURS in script.read_text(encoding="utf-8"):
+            shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+    return {"installed": path.exists()}
