@@ -75,6 +75,12 @@ def _endpoint(db: str) -> Path:
     return run_dir / f"{key}.json"
 
 
+def _worker_endpoint(db: str) -> Path:
+    """Each version has its own worker, so an update never has to wait for the agents that are still open."""
+    endpoint = _endpoint(db)
+    return endpoint.with_name(f"{endpoint.stem}-{VERSION}.json")
+
+
 def _start_worker(db: str, endpoint: Path) -> subprocess.Popen:
     env = {**os.environ, "MIDAS_MCP_DB": db}
     # Detach from the MCP client and its pipes so other sessions survive that client's exit.
@@ -104,12 +110,14 @@ def _last_error(endpoint: Path) -> str:
 def connect(db: str | None = None, *, capture: bool = False) -> socket.socket:
     """Find or start the worker and authenticate before forwarding protocol traffic."""
     db = memory_db(db)
-    endpoint = _endpoint(db)
+    endpoint = current = _worker_endpoint(db)
     deadline = time.monotonic() + (2 if capture else 15)
-    worker = None
+    worker = refused = None
     while time.monotonic() < deadline:
         sock = None
         ready = False
+        if capture and not current.exists():  # agents opened before an update still listen on theirs
+            endpoint = next(iter(sorted(current.parent.glob(f"{_endpoint(db).stem}-[0-9]*.json"))), current)
         try:
             address = json.loads(endpoint.read_text(encoding="utf-8"))
             sock = socket.create_connection(("127.0.0.1", address["port"]), timeout=2)
@@ -122,8 +130,12 @@ def connect(db: str | None = None, *, capture: bool = False) -> socket.socket:
             }).encode() + b"\n")
             status = sock.recv(1)
             if status == b"!":
-                raise RuntimeError("Midas is already active with a different version or engine settings. "
-                                   "Close the Midas clients and allow the previous worker to exit.")
+                refused = refused or time.monotonic()
+                if capture or time.monotonic() - refused > 2:  # an agent being closed may still be leaving
+                    raise RuntimeError("Another agent is using this memory with different Midas settings. "
+                                       "Close it, or give both the same settings.")
+                time.sleep(0.2)
+                continue
             if status == b"+":
                 sock.settimeout(None)
                 ready = True

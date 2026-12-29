@@ -83,7 +83,7 @@ const TEXT = {
     technical: 'Explorador técnico', technical_text: 'Procedencia, historial y auditoría de cada recuerdo. En inglés.', open: 'Abrir',
     disconnect_all: 'Quitar Midas de mis agentes', disconnect_text: 'Los desconecta y apaga la protección. Tu memoria no se borra.', disconnect_title: '¿Quitar Midas de todos tus agentes?', disconnect: 'Quitar', disconnected: 'Midas ya no está en tus agentes',
 
-    job_reindex: 'Mejorando la búsqueda…', job_reindex_start: 'Descargando el buscador nuevo… puede tardar unos minutos', job_reindex_done: 'Búsqueda mejorada. Cierra y vuelve a abrir tus agentes.', job_update: 'Actualizando Midas…', job_update_done: 'Midas se ha actualizado. Cierra y vuelve a abrir tus agentes.',
+    job_reindex: 'Mejorando la búsqueda…', job_reindex_start: 'Descargando el buscador nuevo… puede tardar unos minutos', job_reindex_done: 'Búsqueda mejorada. Cierra y vuelve a abrir tus agentes.', job_update: 'Actualizando Midas…', job_update_done: 'Midas se ha actualizado. Los agentes abiertos siguen con la versión anterior hasta que los cierres y los vuelvas a abrir.',
     job_failed: 'No ha salido bien: {x}', update_failed: 'No se ha podido actualizar. Cierra tus agentes y escribe en un terminal: midas update',
     closed_title: 'Midas se ha cerrado', closed_text: 'Se cierra solo cuando no lo usas. Tus agentes siguen protegidos y con su memoria. Ábrelo otra vez desde su icono o escribiendo midas en un terminal.', reload: 'Volver a intentar',
     error: 'No ha salido bien: {x}', loading: 'Un momento…',
@@ -172,7 +172,7 @@ const TEXT = {
     technical: 'Technical inspector', technical_text: 'Where each memory came from, its history and audit.', open: 'Open',
     disconnect_all: 'Remove Midas from my agents', disconnect_text: 'Disconnects them and turns protection off. Your memory is not deleted.', disconnect_title: 'Remove Midas from all your agents?', disconnect: 'Remove', disconnected: 'Midas is no longer in your agents',
 
-    job_reindex: 'Improving search…', job_reindex_start: 'Downloading the new search model… it can take a few minutes', job_reindex_done: 'Search improved. Close your agents and open them again.', job_update: 'Updating Midas…', job_update_done: 'Midas has been updated. Close your agents and open them again.',
+    job_reindex: 'Improving search…', job_reindex_start: 'Downloading the new search model… it can take a few minutes', job_reindex_done: 'Search improved. Close your agents and open them again.', job_update: 'Updating Midas…', job_update_done: 'Midas has been updated. Open agents keep the previous version until you close them and open them again.',
     job_failed: 'That did not work: {x}', update_failed: 'The update did not work. Close your agents and type in a terminal: midas update',
     closed_title: 'Midas has closed', closed_text: 'It closes by itself when you are not using it. Your agents keep their memory and protection. Open it again from its icon, or by typing midas in a terminal.', reload: 'Try again',
     error: 'That did not work: {x}', loading: 'One moment…', err: { 'model unavailable': 'I could not load the search model. Check your connection.' },

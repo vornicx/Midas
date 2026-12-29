@@ -50,7 +50,7 @@ from collections import deque
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from functools import cache, partial, wraps
-from threading import RLock
+from threading import Event, RLock
 
 from midas import (
     AGENT_MEMORY_INSTRUCTIONS, MEMORY_KINDS, MEMORY_PROVENANCE, MEMORY_USES, Memory,
@@ -317,10 +317,24 @@ def _memory() -> Memory:
 
 
 _engine_lock = RLock()
+session_opened = Event()
+
+
+def _follow_reindex() -> None:
+    """`midas reindex` can change the vectors under a loaded engine. An agent opened after it gets the new model."""
+    if not session_opened.is_set():
+        return
+    session_opened.clear()
+    if _memory.cache_info().currsize:
+        mem = _memory()
+        widths = getattr(mem.store, "embedding_dimensions", set)()
+        if widths and mem.embedder.dim not in widths:
+            _memory.cache_clear()
 
 
 def _call_tool(func, **kwargs):
     with _engine_lock:
+        _follow_reindex()
         return func(**kwargs)
 
 # `instructions` are surfaced to the model by the MCP client on connect — this is how installing Midas

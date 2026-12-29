@@ -1,9 +1,9 @@
 name: Release
 
-# Tag a release to publish to PyPI, MCP Registry, and npm:
-#   git tag vX.Y.Z && git push origin vX.Y.Z
-# To publish only the Python and MCP releases, update .github/release-version on main.
-# PyPI uses trusted publishing unless a PyPI token secret is configured.
+# Update .github/release-version on main to publish to PyPI, the MCP Registry and npm.
+# npm is skipped when packages/midas-ts/package.json has a version that is already there.
+# A vX.Y.Z tag does the same.
+# PyPI and npm use trusted publishing; a token secret is used where that is not set up.
 
 on:
   push:
@@ -97,8 +97,10 @@ jobs:
 
   npm:
     name: Publish the TS port to npm
-    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (OIDC): configure the trusted publisher on npmjs.com once
     defaults:
       run:
         working-directory: packages/midas-ts
@@ -106,14 +108,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24" # its npm supports trusted publishing
           registry-url: "https://registry.npmjs.org"
       - run: npm ci
       - run: npm test # builds first
       - name: Publish if the version is new
         run: |
           V=$(node -p "require('./package.json').version")
-          if npm view "midas-memory-mcp@$V" version >/dev/null 2>&1; then
+          # Asked without credentials: an expired token would make a published version look new.
+          if curl --fail --silent --output /dev/null "https://registry.npmjs.org/midas-memory-mcp/$V"; then
             echo "midas-memory-mcp@$V is already on npm — skipping"
           else
             npm publish --access public

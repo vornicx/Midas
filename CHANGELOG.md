@@ -6,6 +6,18 @@ consolidate / supersession / forget), the guard (`guard_reliance`, `decide_memor
 breaking changes only land in a major. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+- **An update no longer cuts off the agents you open next.** While an agent of the previous version was open, and for 30
+  seconds after, a new one could not connect to Midas. Now each version has its own worker and they share the
+  memory. It works when updating from 1.1.1 and 1.2.0 too.
+- Changing the settings or the search model no longer needs that wait either: the next agent you open gets them.
+- What you type is still remembered in agents left open during an update. This starts with updates from this version.
+
+### Changed
+- npm is published together with PyPI and the MCP Registry.
+
 ## [1.2.0]
 
 ### Added

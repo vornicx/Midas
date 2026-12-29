@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import shutil
 import signal
 import sys
 from pathlib import Path
@@ -127,3 +128,115 @@ def test_concurrent_stdio_clients_share_worker_and_live_prompt_capture(tmp_path)
                     pass
 
     asyncio.run(asyncio.wait_for(check(), 30))
+
+
+def test_an_update_or_new_settings_never_cut_off_the_next_agent(tmp_path):
+    """An agent left open keeps its worker; one of another version gets its own over the same memory."""
+    newer = tmp_path / "newer"
+    shutil.copytree(ROOT / "midas_mcp", newer / "midas_mcp", ignore=shutil.ignore_patterns("__pycache__"))
+    (newer / "midas_mcp" / "_version.py").write_text('VERSION = "99.0.0"\n')
+    env = {
+        **os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "MIDAS_UPDATE_CHECK": "0",
+        "MIDAS_MCP_DB": str(tmp_path / "memory.sqlite3"), "MIDAS_MCP_EMBEDDER": "hashing",
+        "MIDAS_MCP_MODE": "shared", "MIDAS_MCP_NAMESPACE": "", "MIDAS_MCP_ACTOR": "",
+    }
+    ours, theirs = str(ROOT), os.pathsep.join((str(newer), str(ROOT)))
+    processes = []
+
+    async def start(path, *extra, **settings):
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, "-P", "-c", "from midas_mcp import main; main()", *extra, cwd=tmp_path,
+            env={**env, "PYTHONPATH": path, **settings}, stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        processes.append(process)
+        return process
+
+    async def leave(process):
+        process.stdin.close()
+        await asyncio.wait_for(process.wait(), 5)
+
+    def workers():
+        return {json.loads(path.read_text())["pid"] for path in (tmp_path / ".midas" / "run").glob("*.json")}
+
+    async def check():
+        started = set()
+        try:
+            open_one = await start(ours)
+            await initialize(open_one)
+            await tool(open_one, "remember", content="Deploys happen on Tuesday.", kind="fact")
+            started |= workers()
+
+            # The hook of the installed version reaches the agent that was already open.
+            hook = await start(theirs, "--capture-prompt", "codex")
+            await hook.communicate(json.dumps({
+                "prompt": "The Atlas production API rate limit is exactly 5000 requests per minute.",
+                "session_id": "thread", "cwd": str(tmp_path)}).encode())
+            for _ in range(60):
+                if await tool(open_one, "recall", query="Atlas production API rate limit", limit=1):
+                    break
+                await asyncio.sleep(0.05)
+            else:
+                pytest.fail("the prompt was lost after the update")
+
+            updated = await start(theirs)
+            await initialize(updated)
+            started |= workers()
+            assert len(workers()) == 2
+            assert "Tuesday" in (await tool(updated, "recall", query="deploys", limit=1))[0]
+            await tool(updated, "remember", content="The office is in Bilbao.", kind="fact")
+            assert "Bilbao" in (await tool(open_one, "recall", query="office", limit=1))[0]
+
+            # Two agents that disagree on the settings cannot share an engine while both are open...
+            other = await start(ours, MIDAS_MCP_PINNED="0")
+            _, error = await asyncio.wait_for(other.communicate(), 10)
+            assert other.returncode and b"different Midas settings" in error
+            # ...but nobody waits for one that has been closed.
+            await leave(open_one)
+            changed = await start(ours, MIDAS_MCP_PINNED="0")
+            await initialize(changed)
+            started |= workers()
+            assert "Bilbao" in (await tool(changed, "recall", query="office", limit=1))[0]
+            await leave(changed)
+            await leave(updated)
+        finally:
+            for process in processes:
+                if process.returncode is None:
+                    process.kill()
+                    await process.wait()
+            for pid in started | workers():
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except OSError:
+                    pass
+
+    asyncio.run(asyncio.wait_for(check(), 60))
+
+
+def test_an_agent_opened_after_a_reindex_gets_the_new_model(tmp_path, monkeypatch):
+    from midas import HashingEmbedder, Memory, mcp_server
+    from midas.sqlite_store import SQLiteStore
+
+    built = []
+
+    def build():
+        store = SQLiteStore(tmp_path / "m.sqlite3")
+        built.append(max(store.embedding_dimensions(), default=256))
+        return Memory(store=store, embedder=HashingEmbedder(dim=built[-1]))
+
+    monkeypatch.setattr(mcp_server, "build_memory", build)
+    mcp_server._memory.cache_clear()
+    try:
+        record = mcp_server._memory().remember("Deploys happen on Tuesday.")
+        with SQLiteStore(tmp_path / "m.sqlite3") as other:
+            other.set_embeddings([(record.id, record.content, HashingEmbedder(dim=64).embed(record.content))])
+        dimension = lambda: mcp_server._memory().embedder.dim  # noqa: E731
+        assert mcp_server._call_tool(dimension) == 256  # not looked up on every call
+        mcp_server.session_opened.set()
+        assert mcp_server._call_tool(dimension) == 64
+        mcp_server.session_opened.set()
+        mcp_server._call_tool(dimension)
+        assert built == [256, 64]
+    finally:
+        mcp_server.session_opened.clear()
+        mcp_server._memory.cache_clear()
