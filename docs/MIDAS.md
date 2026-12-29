@@ -278,9 +278,9 @@ leakage, seeded sampling): `docs/methodology.md`.
 | **BEAM** — 100K → 500K → 1M → **10M tokens** | 0% | **56% → 51% → 40% → 32%** |
 
 LongMemEval per-category: fact 97% · knowledge-update 93% · temporal 91% · multi-session 89% ·
-preference 0.89. The recency baseline finds essentially **none** of the buried evidence. The BEAM wedge
+preference 89%. The recency baseline finds essentially **none** of the buried evidence. The BEAM wedge
 **holds across a 100× scale-up**; at the 10M tier (where no context window fits) Midas still retrieves a
-third of the gold, with knowledge-update at 0.68.
+third of the gold, with knowledge-update at 68%.
 
 ### 5.2 Judged answer-rate (the cross-system metric) — SOTA-class at $0 ingest
 

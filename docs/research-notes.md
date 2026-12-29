@@ -73,7 +73,7 @@ what hybrid systems do. On LongMemEval-`s` it **did not help**:
 
 - With the **full candidate pool** (top-100), hybrid `recall@k` = 92% = semantic-only. That means
   **BM25 surfaced no gold the embedder's top-100 missed** — if lexical found unique evidence this would
-  exceed 0.92. So the residual ~8% is **inference-bound** (the gold shares neither lexical nor semantic
+  exceed 92%. So the residual ~8% is **inference-bound** (the gold shares neither lexical nor semantic
   surface with the query), not lexical-recoverable.
 - At a **tight budget** (top-20, the deployment config), naive `max(cosine, BM25)` fusion actually
   *hurt* (88% → 83%): lexical false-positives outscored and displaced true semantic gold.

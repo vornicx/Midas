@@ -1286,18 +1286,21 @@ def cmd_guard(args: argparse.Namespace) -> int:
         if verdict.reason:
             print(f"   {verdict.reason.removeprefix('Midas: ')}")
         return 0
-    if what == "allow":
+    if what in ("allow", "ask"):
         try:
-            guard_state.allow(db, words, here if args.here else "")
+            guard_state.allow(db, words, here if args.here else "", ask=what == "ask")
         except ValueError as exc:
             print(f"midas guard: {exc}", file=sys.stderr)
             return 2
+        if what == "ask":
+            print(f'✓  You will be asked about "{words}"{" in this folder" if args.here else ""}.')
+            return 0
         print(f'✓  "{words}" no longer needs your approval{" in this folder" if args.here else ""}. '
               "Your saved rules still apply.")
         return 0
     if what == "disallow":
         done = guard_state.disallow(db, words)
-        print(f'✓  "{words}" needs your approval again.' if done else f'no exception "{words}" — see `midas guard`')
+        print(f'✓  Forgotten: "{words}" is judged like any other command.' if done else f'no exception "{words}" — see `midas guard`')
         return 0 if done else 1
     if what == "log":
         past = guard_state.history(db)[-args.limit:]
@@ -1329,7 +1332,10 @@ def cmd_guard(args: argparse.Namespace) -> int:
     print(f"   last 7 days: {denied} blocked, {len(week) - denied} asked (midas guard log)")
     print(f"   {len(entries(undo_dir(db)))} copies of deleted or discarded work (midas undo)")
     for e in guard_state.allowed(db):
-        print(f'   allowed: "{e["pattern"]}"' + (f" in {e['folder']}" if e.get("folder") else ""))
+        what = f'"{e["pattern"]}"' if e["pattern"] else f'{e.get("reason", "")} (take it back: midas guard disallow {guard_state.name_of(e)})'
+        print(f"   allowed: {what}" + (f" in {e['folder']}" if e.get("folder") else ""))
+    for e in guard_state.asked_first(db):
+        print(f'   asks first: "{e["pattern"]}"' + (f" in {e['folder']}" if e.get("folder") else ""))
     return 0
 
 
@@ -1571,11 +1577,12 @@ def main() -> None:
     actions = pg.add_subparsers()
     for action, about in (("rules", "the rules that apply in this folder, and what the guard does with each"),
                           ("test", "what it would say to a command, without running it"), ("log", "what it has objected to"),
-                          ("allow", "stop asking about a command; your saved rules still apply"), ("disallow", "take that back")):
+                          ("allow", "stop asking about a command; your saved rules still apply"), ("ask", "always ask about a command"),
+                          ("disallow", "take either of them back")):
         pa = actions.add_parser(action, help=about)
-        if action in ("test", "allow", "disallow"):
+        if action in ("test", "allow", "ask", "disallow"):
             pa.add_argument("words", nargs="+", metavar="command", help="in quotes; in an exception, * matches anything")
-        if action == "allow":
+        if action in ("allow", "ask"):
             pa.add_argument("--here", action="store_true", help="only in this folder")
         if action == "log":
             pa.add_argument("--limit", type=int, default=20)

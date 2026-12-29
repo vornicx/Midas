@@ -6,6 +6,16 @@ consolidate / supersession / forget), the guard (`guard_reliance`, `decide_memor
 breaking changes only land in a major. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+- **Correct the protection from the app.** A question that was not needed has *Stop asking* in the log: that command, in that
+  folder, goes through from then on. A command you try can be set to always go through or to always ask you. In the terminal, the
+  second one is `midas guard ask "make seed*"`. Your rules still win, and the log still keeps no commands.
+
+### Fixed
+- Some results were still written as decimals in the documentation.
+
 ## [1.3.0]
 
 ### Added
@@ -639,13 +649,13 @@ Consolidates everything since 0.0.1 (0.0.1 and 0.0.2 were cut without per-releas
 
 ### Measured (see BENCHMARKS.md)
 - Retrieval `recall@k`: LongMemEval-`s` **95%** (n=40, time-aware) and LoCoMo **85%** (5
-  conversations) vs a recency-window baseline ≤0.03. Time-awareness lifts **temporal recall@k
+  conversations) vs a recency-window baseline ≤3%. Time-awareness lifts **temporal recall@k
   86%→95%** (deterministic A/B, `--midas-no-time`), no real regression elsewhere.
 - Answer correctness (reader = gpt-4.1-mini, n=40): Midas **82%** vs baseline **5%**. Per-category
   answer deltas are within run-to-run judge noise at n≤13, so we lead with `recall@k`.
 - **Same-reader head-to-head (judge=gpt-4o, structured answerer):** Midas **84% @ gpt-4o = SOTA
   Observational Memory's 84%**, with **zero LLM at ingest** (OM runs an LLM per conversation);
-  87–89% @ gpt-5-mini vs OM 0.95. Midas leads multi-session (89% vs 87.2%).
+  87–89% @ gpt-5-mini vs OM 95%. Midas leads multi-session (89% vs 87.2%).
 - Structured answerer (extract relevant dated entries + compute time deltas before answering) lifts
   non-reasoning readers (gpt-4o 76%→84%) and is neutral for reasoning readers.
 - Ingest cost: **0 LLM calls, $0 API, 0 data egress** (local embeddings only).

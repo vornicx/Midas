@@ -154,9 +154,9 @@ config):
 32% — graceful degradation while the recency baseline stays at literal zero at every tier). At
 the 10M tier — the regime where "no context window is large enough and only a real memory
 architecture works" — Midas still retrieves a third of the gold evidence, with knowledge-update
-holding at **68%** and extraction at 0.55. The belief categories degrade slowest across the whole
+holding at **68%** and extraction at 55%. The belief categories degrade slowest across the whole
 series: knowledge-update 89% → 76% → 73% → **68%** · contradiction 80% → 80% → 60% →
-0.48. Ingest stays embed-bound throughout (~100–140 ms/turn, **0 LLM calls, $0, zero egress**):
+48%. Ingest stays embed-bound throughout (~100–140 ms/turn, **0 LLM calls, $0, zero egress**):
 the entire 10M tier — 208,696 turns — ingested for **hours of local CPU**, where an LLM-at-ingest
 pipeline pays for ten million tokens of extraction *per conversation*. The honest weak side
 scales too: the aggregation abilities collapse at 10M (instruction-following 0% · event-ordering
@@ -276,10 +276,10 @@ Where it comes from:
 - **The embedding model.** `bge-base-en-v1.5` → `snowflake-arctic-embed-m-v2.0` (8-bit, multilingual, Apache-2.0).
   Without a reranker, all 1,536 questions, old version against new: recall@10 **56% → 70%** in English, **34% → 66%** in Spanish.
 - **Importance no longer outranks the answer.** With its old weight (0.3), recall@10 with the new model falls from 70% to
-  0.64. Without any importance it is 69% (Spanish: 63% against 66%), so a little helps and a lot hurts. It is now 0.1.
+  64%. Without any importance it is 69% (Spanish: 63% against 66%), so a little helps and a lot hurts. It is now 0.1.
   The recency weight went from 0.2 to 0.05.
 - **A multilingual reranker** (`mmarco-mMiniLMv2`). Same 240 questions, recall@5 with no reranker / the previous
-  English-only one / this one: English 58% / 67% / 66%, Spanish 55% / 51% / 0.59.
+  English-only one / this one: English 58% / 67% / 66%, Spanish 55% / 51% / 59%.
 
 **Where it does not improve: LongMemEval.** 120 questions in English (30 of each of four types, real dates, user turns only,
 no reranker):
@@ -320,7 +320,7 @@ is the standard "push past the embedding ceiling" lever — so we measured it in
 it. On **conversational long-horizon data it is a negative**: LongMemEval-`s` (n=40, bge-base,
 deterministic A/B) drops multi-session recall@k **97% → 81%** and temporal **95% → 86%** (fact
 89% → 90%, noise) — lexical rank-fusion displaces buried semantic evidence on paraphrased
-queries. On synthetic and conflicts-v1 it ties at recall@k 1.00. So hybrid stays **off by
+queries. On synthetic and conflicts-v1 it ties at recall@k 100%. So hybrid stays **off by
 default**; turn it on per-query when the query is an exact identifier (an error code, a ticket id,
 a function name) rather than a paraphrase — the case where BM25 catches what the bi-encoder ranks
 low. The BM25 index is cached on the store's change counter with per-term posting lists, so on a
@@ -496,7 +496,7 @@ converts to a large answer edge:
 | LongMemEval-`s` (n=40, seed 0) | 5% | **82%** |
 
 Per-category Midas answer (indicative, wide bars at n=4–13): fact **100%** · knowledge-update **100%** ·
-multi-session **89%** · temporal **~64–82%** (noisy) · preference 0.33. Same reader for both, so the
+multi-session **89%** · temporal **~64–82%** (noisy) · preference 33%. Same reader for both, so the
 ~16× gap (82% vs 5%) is the memory layer: a recency window almost never holds the buried evidence
 (recall@k 3%), so the reader cannot answer.
 For scale, 2026 SOTA on LongMemEval is **reader-dominated and LLM-ingest-based**: Mastra Observational

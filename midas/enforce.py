@@ -28,7 +28,7 @@ from typing import Any, NamedTuple
 
 from .consent import Consent, Statement, consent_for, is_decision
 from .guard_clients import agent_wrote, answer_for, as_call, statements
-from .guard_state import accepted, allowed, is_allowed, key_of, record
+from .guard_state import accepted, allowed, asked_first, is_allowed, key_of, record
 from .project_scope import ask_git, git_output, project_scope
 from .shellact import _PACKAGES, Act, acts_of
 from .stakes import Stakes, stakes_of
@@ -137,6 +137,7 @@ class Rule(NamedTuple):
 class Verdict:
     decision: str = ""  # "" (no opinion) | "ask" | "deny"
     reason: str = ""
+    again: tuple[Act, ...] = ()  # allowing these would have been enough: no rule or word of the user is behind the question
 
 
 def prohibitions(rule: str) -> list[Prohibition]:
@@ -267,6 +268,7 @@ def judge(acts: Iterable[Act], rules: Iterable[tuple], statements: Iterable[Stat
     firm = [r for r in parsed if r[0].firm]
     said = [r for r in parsed if not r[0].firm]
     asks: list[str] = []
+    risky: list[Act] = []
     for act in acts:
         consent = consent_for(act, statements)
         if act.via and not consent.approved and not consent.refused:
@@ -300,7 +302,10 @@ def judge(acts: Iterable[Act], rules: Iterable[tuple], statements: Iterable[Stat
         elif act.destructive and not consent.approved:
             who = f'"{act.script}"' if act.script else "this"
             asks.append(f"{who} {act.risk}, and you have not approved it in this session")
-    return Verdict("ask", "Midas: " + "; ".join(dict.fromkeys(asks)) + ".") if asks else Verdict()
+            if "Midas" not in act.risk:  # its own protection is not switched off from an alert
+                risky.append(act)
+    return Verdict("ask", "Midas: " + "; ".join(dict.fromkeys(asks)) + ".",
+                   tuple(risky) if len(risky) == len(asks) else ()) if asks else Verdict()
 
 
 _ANY_SCRIPT = frozenset(act_words("npm pnpm yarn bun run make just git sh bash scripts script bin py js ts python node uv"))
@@ -446,12 +451,12 @@ def check_call(payload: dict[str, Any], *, db: str, scoped: bool = False, trial:
     if trial:
         return verdict
     if verdict.decision:
-        record(db, payload, verdict.decision, verdict.reason, acts)
+        record(db, payload, verdict.decision, verdict.reason, acts, again=verdict.again)
     if verdict.decision == "deny" or not stakes:
         return verdict
     kept = _keep(stakes, str(arguments.get("command") or tool), db)
     if verdict.decision and kept:
-        return Verdict(verdict.decision, f"{verdict.reason} Midas has a copy of what is there now: midas undo {kept}")
+        return replace(verdict, reason=f"{verdict.reason} Midas has a copy of what is there now: midas undo {kept}")
     return verdict
 
 
@@ -490,6 +495,9 @@ def _decide(payload: dict[str, Any], acts: list[Act], said: list[Statement], *, 
     tool = payload.get("tool_name")
     if exceptions := allowed(db):
         acts = [replace(a, destructive=False, risk="") if a.destructive and is_allowed(a, exceptions) else a for a in acts]
+    if wary := asked_first(db):
+        acts = [replace(a, destructive=True, risk="is something you want to be asked about") if not a.destructive and is_allowed(a, wary) and not _told_to_run(a.command, said) else a
+                for a in acts]
     yes = accepted(db, payload, acts)
     try:
         rules = load_rules(db, cwd, scoped=scoped)

@@ -213,6 +213,8 @@ From then on they ask Midas before every command, file edit and MCP call:
 - **You can see it and tune it.** `midas guard` shows what it has done, `midas guard rules` how it reads each rule,
   `midas guard test "docker compose down -v"` what it would say, and `midas guard allow "docker compose down*"` makes an
   exception. Only you can make one: if the agent tries, you are asked.
+- **You can correct it.** In the app, each question in the log has *Stop asking*, and a command you try has *Always allow it* or
+  *Always ask me* (`midas guard ask "make seed*"`).
 
 It reads **what you typed** from the session itself, so text written by the agent, a tool or another agent
 never counts as your approval. Silence is not permission: your client's own prompts still apply. It adds

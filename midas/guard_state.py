@@ -37,36 +37,72 @@ def _settings(db: str) -> Path:
     return Path(db).expanduser().parent / "guard.json"
 
 
-def allowed(db: str) -> list[dict[str, str]]:
-    """[{"pattern": "docker compose down*", "folder": ""}]: acts that need no approval."""
+def _load(db: str, kind: str) -> list[dict[str, Any]]:
     try:
-        found = json.loads(_settings(db).read_text(encoding="utf-8")).get("allow")
+        found = json.loads(_settings(db).read_text(encoding="utf-8")).get(kind)
         return [e for e in found if isinstance(e, dict) and isinstance(e.get("pattern"), str)]
     except (OSError, ValueError, AttributeError, TypeError):
         return []
+
+
+def _save(db: str, allow: list[dict[str, Any]], ask: list[dict[str, Any]]) -> None:
+    _write(_settings(db), json.dumps({"allow": allow, **({"ask": ask} if ask else {})}, indent=2, ensure_ascii=False) + "\n")
+
+
+def allowed(db: str) -> list[dict[str, Any]]:
+    """Acts that need no approval: [{"pattern": "docker compose down*", "folder": ""}]. One made from an alert has
+    no pattern, since the log keeps no commands: it has the `acts` it is about and the `reason` that was given."""
+    return _load(db, "allow")
+
+
+def asked_first(db: str) -> list[dict[str, Any]]:
+    """Acts the user wants to be asked about, whatever the guard makes of them."""
+    return _load(db, "ask")
 
 
 def _tidy(pattern: str) -> str:
     return " ".join(pattern.split())
 
 
-def allow(db: str, pattern: str, folder: str = "") -> None:
+def allow(db: str, pattern: str, folder: str = "", *, ask: bool = False) -> None:
+    """Never ask about what matches the pattern or, with `ask`, always do."""
     pattern = _tidy(pattern)
     if not re.match(r"[\w./~-]+", pattern) or re.search(r"[;&|\n`]|\$\(", pattern):
         raise ValueError("a pattern starts with the program and covers one command, such as \"docker compose down*\"")
-    kept = [e for e in allowed(db) if (e["pattern"], e.get("folder", "")) != (pattern, folder)]
-    _write(_settings(db), json.dumps({"allow": [*kept, {"pattern": pattern, "folder": folder}]}, indent=2, ensure_ascii=False) + "\n")
+    lists = [[e for e in found if (e["pattern"], e.get("folder", "")) != (pattern, folder)] for found in (allowed(db), asked_first(db))]
+    lists[ask].append({"pattern": pattern, "folder": folder})
+    _save(db, *lists)
 
 
-def disallow(db: str, pattern: str) -> bool:
-    before = allowed(db)
-    after = [e for e in before if e["pattern"] != _tidy(pattern)]
-    if len(after) < len(before):
-        _write(_settings(db), json.dumps({"allow": after}, indent=2, ensure_ascii=False) + "\n")
-    return len(after) < len(before)
+def allow_again(db: str, at: float) -> bool:
+    """Stop asking about what the log has at that moment: the same command in the same folder."""
+    entry = next((e for e in reversed(history(db)) if e["at"] == at and e.get("again")), None)
+    if not entry:
+        return False
+    made = {"pattern": "", "folder": str(entry.get("folder") or ""), "acts": entry["again"], "reason": str(entry.get("reason") or "")}
+    _save(db, [*(e for e in allowed(db) if e.get("acts") != made["acts"]), made], asked_first(db))
+    return True
 
 
-def is_allowed(act: Act, exceptions: Iterable[dict[str, str]]) -> bool:
+def name_of(exception: dict[str, Any]) -> str:
+    """What to call it by, to take it back."""
+    return exception["pattern"] or str((exception.get("acts") or [""])[0])
+
+
+def disallow(db: str, name: str) -> bool:
+    """Forget what was said about a pattern, or about an alert."""
+    before = [allowed(db), asked_first(db)]
+    after = [[e for e in found if name_of(e) != _tidy(name)] for found in before]
+    if after != before:
+        _save(db, *after)
+    return after != before
+
+
+def is_allowed(act: Act, exceptions: Iterable[dict[str, Any]]) -> bool:
+    """Whether one of the exceptions, of either kind, is about this act."""
+    exceptions = list(exceptions)
+    if act.command and any(place_of(act) in (e.get("acts") or ()) for e in exceptions):
+        return True
     commands = [_tidy(a.command) for a in (act, act.via) if a and a.command]
     folder = os.path.abspath(os.path.expanduser(act.folder)) if act.folder and "$" not in act.folder else ""
     return any(fnmatchcase(command, e["pattern"]) and (not e.get("folder") or folder and Path(folder).is_relative_to(os.path.abspath(e["folder"])))
@@ -84,13 +120,20 @@ def key_of(act: Act) -> str:
     return hashlib.sha256("\0".join((act.command, act.folder, act.risk)).encode("utf-8", "replace")).hexdigest()[:16] if act.command else ""
 
 
-def record(db: str, payload: dict[str, Any], decision: str, reason: str, acts: Iterable[Act], *, now: float | None = None) -> None:
-    """Note an objection. Never in the way: a log that cannot be written is a log less."""
+def place_of(act: Act) -> str:
+    """The same command in the same place, whatever there is to lose this time."""
+    return hashlib.sha256("\0".join((act.command, act.folder)).encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def record(db: str, payload: dict[str, Any], decision: str, reason: str, acts: Iterable[Act], *, again: Iterable[Act] = (),
+           now: float | None = None) -> None:
+    """Note an objection. Never in the way: a log that cannot be written is a log less. `again`: the acts to
+    let through for the user not to be asked this any more, when that is up to them and not to a rule."""
     path = _log(db)
     entry = {"at": time.time() if now is None else now, "decision": decision, "reason": reason.removeprefix("Midas: "),
              "folder": str(payload.get("cwd") or ""), "session": str(payload.get("session_id") or ""),
              "call": str(payload.get("tool_use_id") or ""), "mode": str(payload.get("permission_mode") or ""),
-             "acts": sorted({k for k in map(key_of, acts) if k})}
+             "acts": sorted({k for k in map(key_of, acts) if k}), "again": sorted({place_of(a) for a in again if a.command})}
     try:
         if path.exists() and path.stat().st_size > MAX_LOG_BYTES:
             lines = path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)

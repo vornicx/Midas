@@ -139,3 +139,33 @@ def test_undo_from_the_terminal(db, tmp_path, monkeypatch, capsys):
     assert guard(monkeypatch, capsys, "undo", "nope", "--db", db)[0] == 1
     assert guard(monkeypatch, capsys, "undo", "last", "--db", db)[0] == 0 and file.read_text() == "mine"
     assert "already there" in guard(monkeypatch, capsys, "undo", entries(undo_dir(db))[0]["id"], "--db", db)[1]
+
+
+def test_an_alert_can_be_the_last_of_its_kind(db, tmp_path):
+    def last():
+        return guard_state.history(db)[-1]
+
+    assert call(db, COMMAND, tmp_path) == "ask" and guard_state.allow_again(db, last()["at"])
+    assert call(db, COMMAND, tmp_path) == "" and call(db, "docker compose down -v other", tmp_path) == "ask"
+    assert call(db, COMMAND, tmp_path, cwd="/srv/other") == "ask"  # only where it was
+    made, = guard_state.allowed(db)
+    assert COMMAND not in json.dumps(made) and "container" in made["reason"]
+    assert guard_state.disallow(db, guard_state.name_of(made)) and call(db, COMMAND, tmp_path) == "ask"
+
+
+def test_a_rule_is_not_silenced_from_an_alert(db, tmp_path):
+    said = [{"type": "user", "message": {"role": "user", "content": "do not take docker compose down"}}]
+    assert call(db, COMMAND, tmp_path, rows=said) == "ask"  # it is their word, not a guess of the guard
+    assert not guard_state.allow_again(db, guard_state.history(db)[-1]["at"])
+    assert call(db, "midas guard allow 'rm *'", tmp_path) == "ask"
+    assert not guard_state.allow_again(db, guard_state.history(db)[-1]["at"]) and not guard_state.allow_again(db, 1.5)
+
+
+def test_what_you_want_to_be_asked_about(db, tmp_path):
+    assert call(db, "make seed", tmp_path) == ""
+    guard_state.allow(db, "make seed*", ask=True)
+    assert call(db, "make seed", tmp_path) == "ask" and call(db, "make test", tmp_path) == ""
+    assert call(db, "make seed", tmp_path, rows=[{"type": "user", "message": {"role": "user", "content": "run make seed"}}]) == ""
+    guard_state.allow(db, "make seed*")  # changing your mind leaves one of the two
+    assert not guard_state.asked_first(db) and call(db, "make seed", tmp_path) == ""
+    assert guard_state.disallow(db, "make seed*") and not guard_state.allowed(db)
