@@ -6,6 +6,18 @@ consolidate / supersession / forget), the guard (`guard_reliance`, `decide_memor
 breaking changes only land in a major. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.2.1]
+
+### Fixed
+- **An update no longer cuts off the agents you open next.** While an agent of the previous version was open, and for 30
+  seconds after, a new one could not connect to Midas. Now each version has its own worker and they share the
+  memory. It works when updating from 1.1.1 and 1.2.0 too.
+- Changing the settings or the search model no longer needs that wait either: the next agent you open gets them.
+- What you type is still remembered in agents left open during an update. This starts with updates from this version.
+
+### Changed
+- npm is published together with PyPI and the MCP Registry. The TypeScript port goes there as 1.2.0, unchanged.
+
 ## [1.2.0]
 
 ### Added
@@ -81,7 +93,7 @@ breaking changes only land in a major. Format loosely follows
 - `eval.revision_eval`, part of `midas bench`. CI also runs the benches, a lint, Python 3.13 and the
   TypeScript tests.
 
-### TypeScript port (1.2.0, not on npm yet)
+### TypeScript port (1.2.0, on npm since 1.2.1)
 - Same 23 tools, revision, approval and forgetting rules as Python, checked against it by tests. It uses
   `~/.midas/memory.sqlite3` by default and can share that database with Python.
 - Writes and their audit entries are one transaction. Dependencies have no known vulnerabilities.

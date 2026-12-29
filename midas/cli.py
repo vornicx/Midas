@@ -625,8 +625,8 @@ def cmd_update(args: argparse.Namespace) -> int:
         print(f"Could not run the Midas installer: {exc}", file=sys.stderr)
         return 1
     if rc == 0:
-        print("Close all Midas clients, then reopen them to use the installed version. "
-              "A shared worker may take up to 30 seconds to exit.")
+        print("Agents that are open keep working with the previous version. Close and reopen them, one by "
+              "one if you like, to use the new one.")
     return rc
 
 

@@ -60,10 +60,14 @@ async def _serve(endpoint: Path) -> None:
                     str(hello.get("token", "")).encode(), token.encode()):
                 return
             capture = hello.get("capture") is True
-            if (hello.get("protocol") != PROTOCOL or hello.get("version") != VERSION
-                    or (not capture and hello.get("engine") != engine)):
-                writer.write(b"!")
-                await writer.drain()
+            # A captured message may come from the hook of a newer version, installed with this one still open.
+            if hello.get("protocol") != PROTOCOL or (
+                    not capture and (hello.get("version"), hello.get("engine")) != (VERSION, engine)):
+                if connections == 1 and not capture:
+                    stop.set()  # nobody else is here: make room for the new settings
+                else:
+                    writer.write(b"!")
+                    await writer.drain()
                 return
             writer.write(b"+")
             await writer.drain()
@@ -74,6 +78,7 @@ async def _serve(endpoint: Path) -> None:
             if update_check is None or update_check.done():
                 update_check = asyncio.create_task(asyncio.to_thread(check_updates))
             session = await asyncio.to_thread(mcp_server.session_context, hello)
+            mcp_server.session_opened.set()
             context = mcp_server._session.set(session)
             try:
                 async with stdio_server(_Input(reader), _Output(writer)) as (incoming, outgoing):

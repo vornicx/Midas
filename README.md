@@ -228,8 +228,8 @@ store and your clients disagree. Once downloaded, the model is loaded without co
 
 `midas-mcp` starts one local worker per SQLite database and connects all compatible sessions to it.
 Stdio clients launch a small relay. The worker loads the memory engine on its first tool call and
-exits 30 seconds after the last connection closes. After upgrading, restart open MCP clients once
-to replace the old per-session servers. The SQLite database and client commands carry over.
+exits 30 seconds after the last connection closes. After an update, sessions that are open keep the
+worker of their version and new ones get their own. Both read and write the same memory.
 
 Sessions sharing a database use the same engine settings. Client identity, actor, project scope,
 and conversation IDs stay separate. Set `MIDAS_MCP_DB=:memory:` for an isolated ephemeral session,
@@ -245,9 +245,9 @@ midas serve --http --token <secret>   # require `Authorization: Bearer <secret>`
 **`midas status`** and **`midas doctor`** flag newer stable Python releases. The shared MCP worker
 refreshes the same check on connection, and MCP clients can surface a cached notice in their logs.
 Automatic checks use a local 24-hour cache. Run **`midas update --check`** to refresh it on demand,
-or **`midas update`** to install through your current package manager. Close and reopen your
-MCP clients after updating. If the previous shared worker is still active, give it up to 30 seconds
-to exit after the last session closes. Set **`MIDAS_UPDATE_CHECK=0`** to disable automatic checks.
+or **`midas update`** to install through your current package manager. MCP clients
+that are open keep working with the previous version: close and reopen them, in any order, to use the
+new one. Set **`MIDAS_UPDATE_CHECK=0`** to disable automatic checks.
 
 See and change your memory anytime in the app (**`midas`**).
 
