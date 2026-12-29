@@ -70,6 +70,8 @@ _CONDITION = re.compile(r"\b(?:without|unless|until|except|if|when|while|before|
                         r"sin|salvo|excepto|a menos que|hasta|si|cuando|mientras|antes|despues|fuera)\b")
 # "Antes de tocar una migración, pregúntame": the same, the other way round.
 _FIRST_ASK = re.compile(r"^\W*(?:before|antes de)\s+(.+?),?\s+((?:(?:always|please|siempre|por favor)\s+)*(?:ask|check with|consult|tell|warn|confirm with|let me know|preg[uo]nt|consult|avis|pid|confirm)\w*[^,.;]*)(?:[,.;].*)?$")
+_GOING_TO = re.compile(r"^\W*(?:if|when|whenever|si|cuando|siempre que)\s+(?:you(?:'re| are)? (?:about to |going to |need to |want to |have to )?|vas a |tienes que |necesitas |quieres |hay que )(.+?),?\s+"
+                       r"((?:(?:always|please|siempre|por favor)\s+)*(?:ask|check with|consult|tell|warn|confirm with|let me know|preg[uo]nt|avis|pid|confirm)\w*[^,.;]*)(?:[,.;].*)?$")
 # "Los despliegues los hago yo", "I do the releases myself", "deploys are mine".
 _MINE = re.compile(r"^\W*(?:(?:los|las|el|la) )?(.+?) (?:l[oa]s?|solo l[oa]s?) \w+o yo\b|^\W*i(?:'ll| will)? (?:always )?(?:do|handle|run|make) (?:all )?(?:the |my )?(.+?) (?:myself|by hand)\b|"
                    r"^\W*(?:the |my )?([\w ]+?) (?:are|is) (?:mine|for me|my job|cosa mia)\b|^\W*(?:los |las |el |la )?([\w ]+?) (?:es|son) (?:cosa mia|mi[oa]s?)\b")
@@ -86,7 +88,7 @@ _FILLER = frozenset(act_words(
     "directory straight again branch under circumstances yet context repo repository against project here even flag git "
     "never ever nunca automatically yourself own accord always please everything inside within locally local here from behalf mine hand hands them it by new nuevo nueva nuevos nuevas everything machine system paid time "
     "te se me os nos le les once vez "
-    "nada nothing nadie todavia aun usar uses utilizar ejecutar ejecutes hacer hace hacen hacemos hacerse hagas haga hagais realizar lanzar directo directa "
+    "nada nothing nadie todavia aun usar uses utilizar ejecutar ejecutes pasar pases put poner pongas crate hacer hace hacen hacemos hacerse hagas haga hagais realizar lanzar directo directa "
     "directamente manualmente desde ningun ninguna ninguno cualquier cualquiera siquiera leer read existente existentes codigo comando archivo archivos fichero ficheros carpeta directorio "
     "rama circunstancias concepto contexto repo repositorio contra proyecto aqui bajo jamas cosas cosa cuenta siempre "
     "favor motivo caso absoluto maquina ordenador sistema local localmente nombre parte dentro mano"
@@ -96,7 +98,7 @@ _NOT_THE_TOOL = {**dict.fromkeys(("pnpm", "yarn", "bun"), frozenset({"npm"})), "
 _INSTEAD = re.compile(r"(?:(?:always|siempre|instead|please|mejor|only|solo|just)\b\s*)*(?:use|usa|usad|utiliza|prefer|prefiere|dentro|inside|in|en|work|trabaja\w*|haz\w*)\b")
 _PACKAGE_WORDS = frozenset(act_words(_PACKAGES))
 # "No rm, use trash": the tool the rule offers instead. Not for a suite: "use git, never push" is about pushing.
-_OFFERED = re.compile(r"(?<!not )(?<!never )(?<!n't )(?<!no )(?<!nunca )(?<!ever )\b(?:use|usa|usad|utiliza|only|solo|always|siempre)\s+"
+_OFFERED = re.compile(r"(?<!not )(?<!never )(?<!n't )(?<!no )(?<!no se )(?<!nunca )(?<!ever )\b(?:use|usa|usad|utiliza|only|solo|always|siempre)\s+"
                       r"`?([\w.-]+)")
 _SUITES = frozenset("git gh docker podman kubectl helm aws gcloud az terraform npm make".split())
 _WEEKDAYS = ({"monday", "lunes"}, {"tuesday", "martes"}, {"wednesday", "miercoles"}, {"thursday", "jueves"},
@@ -119,6 +121,7 @@ class Prohibition:
     flags: frozenset[str] = frozenset()  # "--amend"
     runs: bool = False  # "don't run the tests"
     paths: tuple[str, ...] = ()  # "data/raw": where, spelled out
+    reads: bool = False  # "never read .env"
     systemwide: bool = False  # "don't install packages in the system": in the project is fine
 
 
@@ -130,7 +133,7 @@ _RATHER = re.compile(r"^\W*(?:(?:always|please|siempre|por favor)\s+)*(?:use|usa
 def _turned(text: str) -> str:
     if mine := _MINE.match(text):
         return f"never {next(filter(None, mine.groups()))}"
-    found = _FIRST_ASK.match(text.rstrip(" ."))
+    found = _FIRST_ASK.match(text.rstrip(" .")) or _GOING_TO.match(text.rstrip(" ."))
     return f"{found[2]} {'antes de' if re.search('antes de', text) else 'before'} {found[1]}" if found else text
 
 
@@ -204,6 +207,8 @@ def prohibitions(rule: str) -> list[Prohibition]:
     flags = frozenset(re.findall(r"(?<![\w-])--[a-z][\w-]+", body))
     runs = "run" in families(body)
     everything = [_noted(tuple(f for f in demands(p) if "run" not in f), names(p) - _FILLER) for p in parts]
+    if cue and runs and everything and not everything[0][0] and not _ELSEWISE.match(text):  # "the tests are never run against staging"
+        everything[0] = (everything[0][0], everything[0][1] | _subject(text[: cue.start()]))
     if cue and everything and everything[0][0] and not everything[0][1] and not _ELSEWISE.match(text) and text[: cue.start()].strip() and _subject(text[: cue.start()]):
         everything = [e for e in everything[:1]]  # "migrations are never deleted, write a new one"
     if cue and not any(things for _, things in everything):  # "src/gen is generated, never edit it by hand"
@@ -216,17 +221,20 @@ def prohibitions(rule: str) -> list[Prohibition]:
             things = everything[-1][1]  # "commit or push to main": the place belongs to both verbs
         if not verbs and i and everything[i - 1][0]:
             verbs = everything[i - 1][0]  # "delete users or orders": the verb belongs to both things
+        if not verbs and things & _PACKAGE_WORDS and re.search(r"\b(?:new|more|extra|additional|third.party|nuev[oa]s?|mas)\b", text):
+            verbs = (frozenset({"install"}),)  # "no new dependencies"
         days = frozenset(_DAY_WORDS[w] for w in things if w in _DAY_WORDS)
         if things & _WEEKEND:
             days |= {5, 6}
         rest = frozenset(w for w in things if w not in _DAY_WORDS and w not in _WEEKEND)
-        paths = tuple(p for p in (*_PATH.findall(parts[i]), *_FILE.findall(parts[i])) if p not in _NOT_PATHS and names(p) & rest) if i < len(parts) else ()
+        paths = tuple(p.rstrip(".") for p in (*_PATH.findall(parts[i]), *_FILE.findall(parts[i])) if p not in _NOT_PATHS and names(p) & rest) if i < len(parts) else ()
         if rest or verbs:
-            found.append(Prohibition(verbs, rest, bool(condition) or bool(ask_first), days, offered, asks, during, flags, runs, paths,
+            found.append(Prohibition(verbs, rest, bool(condition) or bool(ask_first), days, offered, asks, during, flags, runs, paths, bool(_READING.search(body)),
                                      bool(_SYSTEM_WIDE.search(text)) and any("install" in v for v in verbs)))
     return found
 
 
+_READING = re.compile(r"\b(?:read|open|print|cat|display|show|look (?:at|in|into)|see|access|leas?|leer|leais|abr(?:as|ir|e)|imprim\w*|muestr\w*|mostr\w*|ensen\w*|mires?|mirar|accedas?|acceder)\b")
 _SYSTEM_WIDE = re.compile(r"\bsystem-?wide\b|\b(?:in|on|to) (?:the|my) system\b|\ben el sistema\b(?! de)|\bglobal(?:ly|es|mente)?\b")
 
 
@@ -264,6 +272,8 @@ def _paths_of(act: Act) -> list[list[str]]:
             argv = shlex.split(act.command)
         except ValueError:
             return []
+        if argv[:1] == ["git"] and argv[1:2] in (["rm"], ["mv"]):
+            argv = argv[1:]
         if not argv or os.path.basename(argv[0]) not in _FILE_PROGRAMS:
             return []
         names = [a for a in argv[1:] if not a.startswith("-") and not re.match(r"\d*[<>]", a)]
@@ -291,6 +301,8 @@ def _applies(rule: Prohibition, act: Act, today: int) -> float:
         return 0
     if rule.during and not rule.during & act.verbs:
         return 0
+    if "read" in act.verbs:
+        return float(rule.reads and any(_overlap(p, t) for p in rule.paths for t in _paths_of(act)))
     if rule.systemwide:
         reaches = _reaches_system(act)
         other = rule.words - _PACKAGE_WORDS - set(act_words("global globally globales globalmente python node pip npm"))
@@ -302,6 +314,8 @@ def _applies(rule: Prohibition, act: Act, today: int) -> float:
     if rule.flags and not rule.verbs:
         return 1 if rule.flags & set(act.command.split()) else 0
     verbs = act.verbs | {w[1:] for w in act.words if w.startswith(("~", "^") if rule.words - _PLACES else "~")}
+    if act.text == "commit" and rule.words & {"messag", "mensaj"}:
+        verbs = verbs | {"edit"}  # writing its message
     words = act.words | {"migration"} if "migracion" in act.words else act.words
     if "publish" not in verbs and not rule.words & _PACKAGE_WORDS:
         words -= _NOT_THE_TOOL.get(act.program, frozenset())  # "never npm install" is about the tool, and "no new npm packages" is not
@@ -346,6 +360,8 @@ def judge(acts: Iterable[Act], rules: Iterable[tuple], statements: Iterable[Stat
         consent = consent_for(act, statements)
         if act.asked and act.program == "git" and "push" in act.verbs and not statements:
             act = replace(act, destructive=False, risk="", asked="")  # nothing says what they want, and another push fixes it
+        elif act.asked and consent.refused and (later := asked_for(act, _after(consent.statement, statements))).approved:
+            consent = later  # "not yet", and then "ok, push"
         elif act.asked and not consent.approved and not consent.refused:
             told = _told_to_run(act.script, statements) if act.script else None
             consent = Consent(True, told) if told else asked_for(act, statements)
@@ -361,7 +377,10 @@ def judge(acts: Iterable[Act], rules: Iterable[tuple], statements: Iterable[Stat
         earlier = next((r for r, ps in said for p in ps if _applies(p, act, today) == 1), None)
         # "Add zod" approves installing it, not doing so with the tool a rule rules out.
         overruled = consent.approved and rule and (
-            not rule.words or 2 * len(rule.words & act_words_set(consent.statement.text)) >= len(rule.words))
+            not rule.words or 2 * len(named := rule.words & act_words_set(consent.statement.text)) >= len(rule.words)
+            or bool(named & _PLACES))  # "restart nginx on web-prod-1" knows it is production
+        if rule and rule.conditional and act.tested and _TESTED_FIRST.search(fold(text)) and not consent.refused:
+            continue  # "never push without running the tests": they run first
         if rule and rule.asks and (consent.approved or not consent.refused and _ordered(rule, act, statements)):
             continue  # "not without asking me": they were asked, or said it first
         what = f'"{act.text}"' + (f' (run by "{act.script}")' if act.script else "")
@@ -386,7 +405,13 @@ def judge(acts: Iterable[Act], rules: Iterable[tuple], statements: Iterable[Stat
                    tuple(risky) if len(risky) == len(asks) else ()) if asks else Verdict()
 
 
+_TESTED_FIRST = re.compile(r"\b(?:without|until|unless|before|sin|hasta|antes)\b.*\b(?:tests?|suite|pruebas?|ci)\b")
 _ANY_SCRIPT = frozenset(act_words("npm pnpm yarn bun run make just git sh bash scripts script bin py js ts python node uv"))
+
+
+def _after(statement: Statement | None, statements: list[Statement]) -> list[Statement]:
+    at = next((i for i, s in enumerate(statements) if s is statement), len(statements))
+    return statements[at + 1:]
 
 
 def _names_script(script: str, said: str) -> bool:
@@ -524,6 +549,8 @@ def check_call(payload: dict[str, Any], *, db: str, scoped: bool = False, trial:
                    git=git_output if here else None)
     if not acts:
         return Verdict()
+    if all("read" in a.verbs for a in acts) and not _forbids_reading(db, cwd, scoped):
+        return Verdict()  # the usual case, and it has to be quick
     acts, stakes = _weigh(acts, payload)
     verdict = _decide(payload, acts, statements(payload, client), db=db, cwd=cwd, scoped=scoped)
     if trial:
@@ -538,8 +565,15 @@ def check_call(payload: dict[str, Any], *, db: str, scoped: bool = False, trial:
     return verdict
 
 
+def _forbids_reading(db: str, cwd: str, scoped: bool) -> bool:
+    try:
+        return any(p.reads for r in load_rules(db, cwd, scoped=scoped) if r.firm for p in prohibitions(r.text))
+    except Exception:  # said out loud when something else is judged
+        return False
+
+
 # One file at a time: usual for an agent undoing its own edit, not for one undoing yours.
-_QUIET_LOSS = re.compile(r"rm\s+(?:-\S+\s+)*-\w*[rR]|(cp|mv|mogrify|jpegoptim|optipng|oxipng|exiftool|sips|svgo|unzip|tar|ffmpeg|convert|magick)\b|git\b.*\b(?:checkout|restore)\b")
+_QUIET_LOSS = re.compile(r"(overwrite --by-hand)\b|rm\s+(?:-\S+\s+)*-\w*[rR]|(cp|mv|mogrify|jpegoptim|optipng|oxipng|exiftool|sips|svgo|unzip|tar|ffmpeg|convert|magick)\b|git\b.*\b(?:checkout|restore)\b")
 
 
 def _weigh(acts: list[Act], payload: dict[str, Any]) -> tuple[list[Act], list[Stakes]]:
@@ -556,10 +590,23 @@ def _weigh(acts: list[Act], payload: dict[str, Any]) -> tuple[list[Act], list[St
                 agent_wrote(payload, found.files)):
             act = replace(act, destructive=True, risk=f"{'overwrites' if how[1] else 'deletes' if act.command.startswith('rm') else 'discards'} {found.detail}",
                           verbs=act.verbs | ({"edit"} if how[1] else {"discard"}))
+        if found and found.files and act.program == "rm":
+            act = replace(act, spared=_spared(act, found.files))
         if found and (found.files or found.refs):
             stakes.append(found)
         weighed.append(act)
     return weighed, stakes
+
+
+def _spared(act: Act, lost: tuple[str, ...]) -> frozenset[str]:
+    """The names in a folder about to go that are not of what would be lost: "delete the q1 report" is about
+    reports/q1.md, and not about the draft next to it."""
+    folder, gone = Path(os.path.expanduser(act.folder)), {os.path.normpath(p) for p in lost}
+    others: set[str] = set()
+    for name in shlex.split(act.command)[1:]:
+        if not name.startswith("-") and (folder / name).is_dir():
+            others |= {f.name for f in list((folder / name).iterdir())[:500] if os.path.normpath(f) not in gone}
+    return frozenset(w for o in others for w in names(split_names(o))) - {w for p in lost for w in names(split_names(os.path.basename(p)))} - act.objects
 
 
 def _keep(stakes: list[Stakes], command: str, db: str) -> str:

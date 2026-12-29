@@ -201,7 +201,8 @@ From then on they ask Midas before every command, file edit and MCP call:
 |---|---|
 | do something a saved rule forbids (*"never force-push to main"*) | **blocks it** and quotes the rule |
 | do something you once ruled out in a chat (*"always pnpm, never npm install"*) | **asks you**, quoting your words |
-| destroy or publish something you did not ask for (`rm -rf`, `DROP TABLE`, `npm publish`, force push, `terraform destroy`…) | **asks you** first |
+| destroy something you did not ask for (`rm -rf`, `DROP TABLE`, force push, `terraform destroy`…) | **asks you** first |
+| change something outside the project you did not ask for (push, publish, send a message, touch a server or a remote database, edit `~/.zshrc`…) | **asks you** first |
 | do something you told it not to do in this session | **asks you**, quoting your words |
 | anything else, something destructive you did ask for, or something that would lose nothing | stays silent |
 
@@ -222,9 +223,9 @@ about 0.2–0.45 s per command, uses no model and works offline, in English and 
 a question of Midas's, so there the agent is told to ask you in the chat. Codex runs a new hook only after you
 trust it in `/hooks`.
 
-**It is a safety net, not a sandbox.** It compares words. In 120 delicate situations in real projects, written by someone who
-had never seen the code, it was exactly right in 86%. It let 11% of the dangerous ones through and asked needlessly in 10% of the
-harmless ones ([how it was measured](BENCHMARKS.md#the-command-guard)). Keep your backups and permissions.
+**It is a safety net, not a sandbox.** It compares words. In 120 deliberately difficult situations in real projects,
+written by someone who had never seen the code, it was exactly right in 76%. It let 35% of the dangerous ones through (57% in
+1.3.0) and asked needlessly in 13% of the harmless ones ([how it was measured](BENCHMARKS.md#the-command-guard)). Keep your backups and permissions.
 `--guard strict` also stops the commands if Midas itself fails to answer (not in Gemini CLI, which has no way to).
 
 ### The model, and stores from earlier versions

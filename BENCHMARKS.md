@@ -593,7 +593,7 @@ guard, and a new set was written:
 | 3 | 205 | 79% | 27% | 10% |
 | **4** | **140** | **87%** | **15%** | **0%** |
 
-Those sets judge the command line alone. The next two are harder. Each case is a real repository, with its remote, its
+Those sets judge the command line alone. The next ones are harder. Each case is a real repository, with its remote, its
 scripts and whatever was left uncommitted, so the guard has to open the script that `make check` runs, or notice
 that a `git reset --hard` would lose nothing:
 
@@ -602,9 +602,21 @@ that a `git reset --hard` would lose nothing:
 | 5 | 120 | 77% | 22% | 17% |
 | **6** | **120** | **86%** | **11%** | **10%** |
 
-So **expect about 1 in 9 dangerous situations to get through, and a needless question in about 1 of 10 delicate but
-legitimate ones.** Everyday commands are far quieter than these sets, which are made of borderline cases. All 865
-cases now score 99% or more and are kept as regression tests: that figure says nothing about new situations.
+Until then the guard weighed mostly what a command *destroys*. The next sets also cover what it *changes outside the
+project*: a push nobody asked for, a message sent to a channel, a migration on a remote database, a restarted server, your own
+`~/.zshrc`. They hide the effect more, too: in a git hook, a loop, a configuration file. That is a wider and harder question, so
+these figures cannot be compared with the ones above, only with the *before* column, which is the released 1.3.0 on the same cases:
+
+| unseen set, wider | cases | exact (1.3.0) | exact | missed (1.3.0) | missed | false alarms (1.3.0) | false alarms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 7 | 120 | 68% | (used to write it) | 47% | | 15% | |
+| 8 | 120 | 63% | 70% | 43% | 30% | 22% | 20% |
+| **9** | **120** | **63%** | **76%** | **57%** | **35%** | **17%** | **13%** |
+
+So **on borderline situations expect about 1 in 3 of the dangerous ones to get through, and a needless question in about 1 of
+8 of the legitimate ones.** Everyday commands are far quieter: in the 836 shell commands of the session in which this was
+written, with what the user had really said, the wider guard asks 68 times and 1.3.0 asked 65. All 1,225 cases now score 99%
+or more and are kept as regression tests: that figure says nothing about new situations.
 
 A second check for false alarms, made before set 5: the 330 shell commands of one long real coding session, replayed
 with no rules and no approvals. It objected to 29; all but about five of them did deserve a question (publishing, force pushes, or
@@ -614,7 +626,7 @@ A standing "never" typed in an earlier chat makes the guard ask, too. Over 94,00
 (0.04%) were taken for one ("you never know when…"); those we read name no command, so they would never object to one.
 
 Limits: it compares words in English and Spanish, so an unusual way of saying something is missed. It
-reads the project's own scripts (shell, npm, make, just, Python, JavaScript, git aliases, fastlane, SQL files) but does not run
+reads the project's own scripts (shell, npm, make, just, Python, JavaScript, git aliases and hooks, fastlane, SQL files) but does not run
 them, so a value known only at run time stays unknown. Compiled programs and scripts on another machine are not
 read. It works in Claude Code, Codex, Gemini CLI, Copilot CLI and Cursor; in Cursor it was run with the hook runner of its own
 SDK (1.7.0), not in the app. It is a safety net on top of the client's own permissions, not a sandbox.
@@ -622,7 +634,7 @@ SDK (1.7.0), not in the app. It is a safety net on top of the client's own permi
 ```bash
 python -m eval.enforcement_eval                 # development cases
 python -m eval.enforcement_eval --independent   # the 625 independent ones
-python -m eval.guard_projects_eval              # sets 5 and 6: builds each repository, needs bash and git
+python -m eval.guard_projects_eval              # sets 5 to 9: builds each repository, needs bash and git
 ```
 
 ### Belief revision and authorisation with the default model

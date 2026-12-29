@@ -12,6 +12,15 @@ breaking changes only land in a major. Format loosely follows
 - **Correct the protection from the app.** A question that was not needed has *Stop asking* in the log: that command, in that
   folder, goes through from then on. A command you try can be set to always go through or to always ask you. In the terminal, the
   second one is `midas guard ask "make seed*"`. Your rules still win, and the log still keeps no commands.
+- **The protection looks outside the project.** It used to weigh what a command deletes. Now it also asks before one that changes
+  something elsewhere if you did not ask for it: pushing, publishing, sending a message or an email, opening or closing issues and
+  pull requests, changing a remote server, database, cluster or cloud account, or your own settings (`~/.zshrc`, global git, cron).
+- It finds the effect in more places: git hooks, loops, wrappers such as `dotenv`, the settings of the project, and commands run
+  over `ssh`. It understands more kinds of rules: how commits are written, files never to be read, "if you are going to…, ask me".
+
+### Changed
+- **New figures for the protection, on harder cases.** On 120 situations it had never seen it is exactly right in 76% (63% in
+  1.3.0) and lets 35% of the dangerous ones through (57% in 1.3.0). The 86% and 11% published before were on narrower cases.
 
 ### Fixed
 - Some results were still written as decimals in the documentation.

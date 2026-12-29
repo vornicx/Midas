@@ -84,7 +84,7 @@ def _config_files(folder: Path) -> list[Path]:
 def remote_database(folder: str, given: str = "") -> str:
     """The host of the database that commands run in `folder` would use, when it is not this machine.
     `given`: the command with what is set before it, which wins over the files."""
-    if re.search(r"\b(?:RAILS_ENV|NODE_ENV|APP_ENV|FLASK_ENV|MIX_ENV|ENV|ENVIRONMENT|STAGE)=['\"]?prod", given):
+    if re.search(r"\b(?:RAILS_ENV|NODE_ENV|APP_ENV|FLASK_ENV|DJANGO_ENV|MIX_ENV|ENV|ENVIRONMENT|STAGE)=['\"]?(?:prod|live)", given):
         return "production"
     if found := hosts_in(given):
         return next((h for h in found if not is_local(h)), "")
@@ -92,7 +92,7 @@ def remote_database(folder: str, given: str = "") -> str:
         return ""
     for path in _config_files(Path(os.path.expanduser(folder))):
         # With a section per environment, the command uses the one for development.
-        text = re.split(r"^\s*['\"]?(?:production|prod|staging)['\"]?\s*:", read_text(path), maxsplit=1, flags=re.MULTILINE)[0]
+        text = re.split(r"^\s*['\"]?(?:production|prod|live|staging)['\"]?\s*:", read_text(path), maxsplit=1, flags=re.MULTILINE)[0]
         if found := hosts_in(re.sub(r"^\s*[#;].*$", "", text, flags=re.MULTILINE)):
             return next((h for h in found if not is_local(h)), "")
     return ""
@@ -200,6 +200,8 @@ def _hub(program: str, args: list[str]) -> Reach | None:
         return Reach("publishes a gist", r"gists?|" + saying("publish", "send"), "github gist")
     if noun == "api" and "graphql" not in words:
         method = (_value(args, "-X", "--method") or ("POST" if {"-f", "-F", "--field", "--raw-field", "--input"} & {a.split("=")[0] for a in args} else "GET")).upper()
+        if method == "POST" and any(re.search(r"/(?:pulls|merge_requests)/?$", a) for a in args):
+            return Reach("opens a pull request", _SAY_REQUEST, "github pr request")
         if method not in ("GET", "HEAD", "DELETE"):
             return Reach("changes something on GitHub" if program == "gh" else "changes something on GitLab",
                          _CHANGE + "|" + _SAY_COMMENT + "|" + _SAY_ISSUE + "|" + _SAY_REQUEST + r"|creat\w*|crea\w*|merg\w*|cerr\w*|cierr\w*|clos\w*|label\w*|enabl\w*|activ\w*", "github api")
@@ -208,6 +210,8 @@ def _hub(program: str, args: list[str]) -> Reach | None:
 
 _MESSAGING = re.compile(r"hooks\.slack\.com|slack\.com/api/chat|discord(?:app)?\.com/api|api\.telegram\.org|api\.twilio\.com|outlook\.office\.com/webhook|"
                         r"webhook\.office\.com|chat\.googleapis\.com|api\.sendgrid\.com|api\.mailgun\.net|api\.resend\.com|api\.postmarkapp\.com|ntfy\.sh|graph\.facebook\.com")
+_SAY_MESSAGE = saying("send") + r"|announc\w*|anunci\w*|tell|di(?:le|les|selo)|ping|avis(?:a|ar|ales|ad)\b|notify (?:the|them|us|me|every\w*)|notifica\w*"
+_MESSAGE_WORDS = "slack discord telegram message mensaje mensajes notification email correo"
 _ONLY_ASKS = re.compile(r"graphql|/_?search|/query|/oauth|/token|/login|/auth|/validate|/embeddings|/completions|/messages/count|/echo|httpbin|/post$")
 
 
@@ -220,12 +224,14 @@ def _request(program: str, args: list[str]) -> Reach | None:
     if "-G" in args or "--get" in args or method not in ("POST", "PUT", "PATCH") and not (sends and not method):
         return None
     url = next((a for a in args if re.match(r"https?://", a)), "") or next((a for a in args if re.match(r"[\w.-]+\.\w{2,}/", a)), "")
-    host = re.sub(r"^https?://|[:/?].*$", "", url.replace("://", ":##", 1).replace(":##", "://", 1))
+    host = re.sub(r"^https?://|[:/?].*$", "", url)
+    if named := next((m for a in args if (m := re.match(r"^\$\{?(\w*(?:SLACK|DISCORD|TELEGRAM|TEAMS|WEBHOOK)\w*)\}?", a))), None):
+        url, host = "hooks.slack.com", f"${named[1]}"
+        return Reach(f"sends a message through {host}", _SAY_MESSAGE, _MESSAGE_WORDS)
     if not host or "$" in host or is_local(host) or host.startswith(("192.168.", "10.")):
         return None
     if _MESSAGING.search(url):
-        return Reach(f"sends a message through {host}", saying("send") + r"|announc\w*|anunci\w*|tell|di(?:le|les|selo)|ping|avis(?:a|ar|ales|ad)\b|notify (?:the|them|us|me|every\w*)|notifica\w*",
-                     "slack discord telegram message mensaje mensajes notification email correo")
+        return Reach(f"sends a message through {host}", _SAY_MESSAGE, _MESSAGE_WORDS)
     if _ONLY_ASKS.search(url):
         return None
     return Reach(f"sends data to {host}", _CHANGE + "|" + saying("send", "run") + r"|curl|call\w*|llam\w*|requests?|petici\w*|endpoints?|webhooks?|api|trigger\w*|dispar\w*|"
@@ -376,7 +382,8 @@ def reaches(argv: list[str], *, folder: str = "", remote: str = "", target: str 
         home = words[-1].split("/")[0]
         return None if "/" in words[-1] and home.split(":")[0] in ("localhost", "127.0.0.1") else \
             Reach(f"publishes the image {words[-1]}", saying("push", "publish", "deploy") + r"|registr\w*|docker ?hub|ghcr|ecr|gcr", "")
-    if program in ("scp", "rsync", "sftp") and words[1:] and re.match(r"(?:[\w.-]+@)?[\w.-]{2,}:(?!//)|rsync://", words[-1]) and "-n" not in args and "--dry-run" not in args:
+    if program in ("scp", "rsync", "sftp") and words[1:] and re.match(r"(?:[\w.-]+@)?[\w.-]{2,}:(?!//)|rsync://", words[-1]) and not (
+            program == "rsync" and any(re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*|--dry-run|--list-only", a) for a in args)):
         host = re.sub(r"^.*@|:.*$", "", words[-1])
         return Reach(f"copies files to {host}", _DEPLOY + "|" + saying("send") + r"|cop(?:y|ies|ia\w*|ie\w*)|upload\w*|scp|rsync|sync\w*|sincroni\w*|servers?|servidor\w*|pas(?:a|ar|alo|ala)", f"server servidor {host}")
     if program == "ansible-playbook" and not {"--check", "-C", "--syntax-check", "--list-hosts", "--list-tasks", "--list-tags"} & set(args) and "local" not in (_value(args, "-c", "--connection"),):
@@ -388,6 +395,12 @@ def reaches(argv: list[str], *, folder: str = "", remote: str = "", target: str 
             return None
         named = "|".join(re.escape(w) for a in words[1:] for w in re.split(r"[^a-z0-9]+", a.lower()) if len(w) > 3 and w not in ("deploy", "deployment", "yaml", "json", "https", "http", "image"))
         return Reach(f"changes the cluster ({first})", _SAY_CLOUD + r"|rais\w*|increas\w*|decreas\w*|baj\w*|replicas?|kubectl|k8s|kubernetes|cluster|helm" + (f"|{named}" if named else ""), "")
+    if program == "eas" and (first == "submit" or any(a.startswith("--auto-submit") for a in args)):
+        return Reach("sends the app to the store", _DEPLOY + "|" + saying("send") + r"|submit\w*|testflight|stores?|tienda", "store publish release app")
+    if program == "eas" and first == "build":
+        return None
+    if program == "dbt" and first in ("run", "build", "seed", "snapshot", "run-operation") and re.search(r"prod|live", _value(args, "--target", "-t")):
+        return Reach("rebuilds the production tables", saying("deploy", "run") + r"|rebuild\w*|refresh\w*|refresc\w*|full|prod\w*", "production database warehouse tables")
     if program in ("serverless", "sls", "sam", "eb", "cap", "kamal", "nomad", "surge", "copilot", "dokku", "eas", "expo", "gcloud", "firebase", "wrangler") and (
             {"deploy", "publish", "update", "run"} & set(words[:3]) or program == "surge") and program not in ("gcloud", "firebase", "wrangler"):
         return Reach("deploys it", _DEPLOY, "deploy release")

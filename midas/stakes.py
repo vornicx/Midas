@@ -55,7 +55,7 @@ def _made(path: str, ignored: bool, picky: bool = False) -> bool:
     parts = Path(path).parts
     if picky and not ignored and any(p.lower() in _AMBIGUOUS for p in parts) and not any(_regenerable(p) and p.lower() not in _AMBIGUOUS for p in parts):
         return False
-    if ignored and parts and (parts[0].lower() in ("library", "logs", "obj", "intermediate", "deriveddatacache", ".godot", ".import", "log")):
+    if ignored and parts and (parts[0].lower() in ("library", "logs", "obj", "intermediate", "deriveddatacache", ".godot", ".import", "log", "public_html", "public", "_site", "site", "www")):
         return True
     if path.lower().endswith(".log") and not ignored:
         return any(_regenerable(p) for p in Path(path).parts[:-1])
@@ -175,7 +175,7 @@ def _files(found: list[str], folder: str, clones: list[str] | None = None, noun:
 
 def _overwriting(program: str, args: list[str], folder: str, git: Git) -> Stakes | None:
     """`cp .env.example .env`: what was in `.env`."""
-    names = _operands(args)
+    names = _operands([a for a in args if a != "--by-hand"])
     if _flags(args) & {"-n", "--no-clobber", "-i", "--interactive", "-b", "--backup", "-t"} or any(re.search(r"[$*?\[{]", n) for n in names) \
             or not names or program != "overwrite" and len(names) < 2:
         return None

@@ -75,9 +75,9 @@ Run it with `--local` too: the failures it was written for only showed fully wit
 ([numbers](../BENCHMARKS.md#belief-revision-and-authorisation-with-the-default-model)).
 
 ### 5. The command guard (`eval/enforcement_eval.py`, `eval/guard_projects_eval.py`)
-A command, the saved rules and the conversation; the answer has to be *deny*, *ask* or *pass*. The 865
-independent cases (240 of them inside a real repository) have been used to fix the guard, so here they only show that nothing got worse. **On
-situations it has never seen it is exactly right in 86%** ([how that was measured](../BENCHMARKS.md#the-command-guard)).
+A command, the saved rules and the conversation; the answer has to be *deny*, *ask* or *pass*. The 1,225
+independent cases (600 of them inside a real repository) have been used to fix the guard, so here they only show that nothing got worse. **On
+situations it has never seen it is exactly right in 76%** ([how that was measured](../BENCHMARKS.md#the-command-guard)).
 
 ## Why a standard
 

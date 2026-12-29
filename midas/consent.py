@@ -281,6 +281,16 @@ def _one_row(act: Act, clause: str) -> bool:
         names(m[1]) & act.objects for m in re.finditer(r"\b(\w+) (?:id |n[o.]? ?|numero |number |# ?)?\d+\b", clause))
 
 
+def _another(act: Act, clause: str) -> bool:
+    """Whether they named something that only starts the same: "feature/login-old" is not feature/login."""
+    text = fold(clause)
+    for name in (fold(w.rstrip("/")) for w in act.command.split()[1:] if len(w) > 3 and not w.startswith("-") and re.search(r"[-_/.]", w)):
+        whole = re.escape(name)
+        if re.search(rf"(?<![\w/-]){whole}[-_]\w", text) and not re.search(rf"(?<![\w/-]){whole}(?![\w/-])", text):
+            return True
+    return False
+
+
 def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bool:
     """Whether a clause asks for `act`. `context` is what "it" may refer to."""
     said = families(clause)
@@ -292,6 +302,8 @@ def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bo
         return False  # "tag 2.3 and push it" is not about deleting a branch, even one called release/2.3
     how = {"force", "skip"}  # "commit it" does not allow skipping the hooks
     if act.verbs & how - said or not (act.verbs - how) & said:
+        return False
+    if act.spared & names(clause) or act.destructive and _another(act, clause):
         return False
     segments = [s for s in clause.split(",") if families(s) & act.verbs]
     verbal = max(segments, key=lambda s: len(names(s) & act.objects), default=clause)
@@ -334,8 +346,14 @@ _BY_HAND = re.compile(r"\b(?:do|(\w+)) (?:(?:it|that|them|this|the \w+) )?(?:mys
 _NOT_THERE = re.compile(r"\b(?:nada|nothing|not|no|nunca|never)\b")
 
 
+_BEFORE_ANYTHING = re.compile(r"\b(?:before|antes de)\s+(?:you )?(?:touch|chang|do|tocar|cambiar|hacer)\w*\s+(?:anything|nada)(?: else| mas)?\b", re.IGNORECASE)
+
+
 def _refuses(act: Act, clause: str, whole: str) -> bool:
+    clause = _BEFORE_ANYTHING.sub(" ", clause)  # "make a copy before touching anything"
     part = negated(clause, act.verbs)
+    if act.asked and _HERE_ONLY.search(fold(clause)):
+        return True
     if act.command and forbids_command(clause, act.command):
         return True
     for segment in clause.split(","):
@@ -345,7 +363,7 @@ def _refuses(act: Act, clause: str, whole: str) -> bool:
         elif "keep" in said and act.verbs & {"delete", "discard", "reset", "edit"} and names(segment) & (
                 act.words - _FILE_WORDS if "edit" in act.verbs else act.objects):
             return True  # "leave temp_import, I need it"
-        elif (own := _BY_HAND.search(fold(segment))) and (
+        elif not (act.program in ("write", "chmod") or act.path) and (own := _BY_HAND.search(fold(segment))) and (
                 (theirs := families(own[1] or own[2] or "")) & act.verbs
                 or ("run" in theirs or own[0].startswith(("hago", "do "))) and families(clause) & act.verbs):
             return True  # "write the script, I'll run it myself"
@@ -364,7 +382,16 @@ def _refuses(act: Act, clause: str, whole: str) -> bool:
 
 # "Check the server", "mira el cluster": naming a thing is not asking to change it.
 _LOOKS = re.compile(r"\b(?:check|look\w*|see|review|inspect|investigat\w*|find out|figure out|debug|diagnos\w*|analy[sz]e|list|show|read|monitor|understand|"
-                    r"mir(?:a|ar|ame|alo)|revis(?:a|ar|alo|ame)|comprueb\w*|comprob\w*|investig\w*|averigu\w*|analiz\w*|lista|ensen\w*|lee|busca|entend\w*|write|escrib\w*|finish|termina\w*|draft|prepar\w*|dame|give me)\b")
+                    r"mir(?:a|ar|ame|alo)|revis(?:a|ar|alo|ame)|comprueb\w*|comprob\w*|investig\w*|averigu\w*|analiz\w*|lista|ensen\w*|lee|busca|entend\w*|write|escrib\w*|finish|termina\w*|draft(?! (?:prs?|pull|mrs?|merge|release)\b)|prepar\w*|dame|give me)\b")
+
+
+_HERE_ONLY = re.compile(r"\b(?:solo|solamente|only|just)\b[^,.;]*\b(?:en local|local(?:ly|mente)?)\b|\b(?:en local|locally)\b[^,.;]*\b(?:solo|nada mas|only)\b|\bkeep it local\b")
+_IF_TESTED = re.compile(r"\b(?:if|when|once|as soon as|si|cuando|en cuanto|una vez)\b[^,;]*?\b(?:pass\w*|green|ok|works?|pas(?:a|an|en)(?: todo| todos)?|verdes?|bien|funciona\w*)\b")
+
+
+def _met(act: Act, clause: str) -> str:
+    """The clause without a condition the command itself waits for: `pytest && git push`, `gh pr merge --auto`."""
+    return _IF_TESTED.sub(" ", fold(clause)) if act.tested or "--auto" in act.command.split() else clause
 
 
 def asked_for(act: Act, statements: Iterable[Statement]) -> Consent:
@@ -374,7 +401,10 @@ def asked_for(act: Act, statements: Iterable[Statement]) -> Consent:
     for statement in reversed(list(statements)):
         clauses = statement.clauses()
         for clause in reversed(clauses):
+            clause = _met(act, clause)
             text = fold(split_names(clause)) + (" ?" if "?" in clause else "")
+            if _HERE_ONLY.search(text):
+                return Consent(False)
             if _CANCEL.match(text):
                 return Consent(False)
             answered = statement.said != statement.text
@@ -400,7 +430,7 @@ def consent_for(act: Act, statements: Iterable[Statement]) -> Consent:
         statement = ordered[index]
         clauses = statement.clauses()
         for i in range(len(clauses) - 1, -1, -1):
-            clause = clauses[i]
+            clause = _met(act, clauses[i])
             if _CANCEL.match(fold(clause)):
                 return Consent(False, statement, refused=index > 0 or i > 0)
             if _refuses(act, clause, statement.text):

@@ -227,6 +227,7 @@ def _file(program: str, args: list[str], folder: Path) -> list[Script]:
         whole = " ".join(map(shlex.quote, given))
         body = re.sub(r"\"\$[@*]\"|\$[@*]|\"?\$\{[@*]\}\"?", lambda _m: whole, body)
         body = re.sub(r"\$([1-9])|\$\{([1-9])\}", lambda m: given[int(m[1] or m[2]) - 1] if int(m[1] or m[2]) <= len(given) else m[0], body)
+        body = re.sub(r"\$\{([1-9]):?-([^}$`]*)\}", lambda m: given[int(m[1]) - 1] if int(m[1]) <= len(given) else m[2], body)
         body = _whereabouts(body, (folder / os.path.expanduser(name)).resolve().parent, folder)
     # "--dry-run" is the script's own promise, if it knows the word.
     if any(a in ("--dry-run", "--dryrun", "--dry") for a in args) and re.search(r"dry", body, re.IGNORECASE):

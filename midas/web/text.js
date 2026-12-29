@@ -200,6 +200,7 @@ const RISKS_ES = [  // see `risk` in midas/shellact.py
   [/^restarts or stops something on (.+)$/, 'reinicia o para algo en $1'], [/^changes what is installed on (.+)$/, 'cambia lo que hay instalado en $1'], [/^changes files on (.+)$/, 'cambia archivos en $1'], [/^copies files to (.+)$/, 'copia archivos a $1'],
   [/^changes the servers in the inventory$/, 'cambia los servidores del inventario'], [/^changes the cluster \((.+)\)$/, 'cambia el clúster ($1)'],
   [/^uploads to (.+)$/, 'sube archivos a $1'], [/^changes (.+) in the cloud \((.+)\)$/, 'cambia $1 en la nube ($2)'], [/^changes the app on Heroku \((.+)\)$/, 'cambia la aplicación en Heroku ($1)'],
+  [/^sends the app to the store$/, 'envía la aplicación a la tienda'], [/^rebuilds the production tables$/, 'rehace las tablas de producción'], [/^erases the connected board$/, 'borra la placa conectada'], [/^writes to the connected board$/, 'graba la placa conectada'],
   [/^deploys it$/, 'lo despliega'], [/^deploys to production$/, 'lo despliega en producción'], [/^changes what is running \((.+)\)$/, 'cambia lo que está en marcha ($1)'], [/^replaces what is published at (.+)$/, 'sustituye lo publicado en $1'],
   [/^empties the database at (.+) before the tests \((.+)\)$/, 'vacía la base de datos de $1 antes de las pruebas ($2)'], [/^changes the hosted database$/, 'cambia la base de datos del servidor'],
   [/^undoes or empties the production database$/, 'deshace o vacía la base de datos de producción'], [/^undoes or empties the database at (.+)$/, 'deshace o vacía la base de datos de $1'],
