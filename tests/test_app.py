@@ -360,7 +360,7 @@ def test_the_icon_opens_the_app_and_can_be_removed(home, monkeypatch) -> None:
     picture.parent.mkdir(parents=True, exist_ok=True)
     picture.write_bytes(b"left behind")
     shortcut.refresh()
-    assert not shortcut.installed()  # nobody asked for it
+    assert picture.read_bytes() == b"left behind"  # not ours any more, and nobody asked for it
 
 
 def test_the_installers_can_ask_for_the_icon_alone(home, monkeypatch, capsys) -> None:

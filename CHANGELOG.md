@@ -21,6 +21,7 @@ breaking changes only land in a major. Format loosely follows
 ### Fixed
 - On a Mac without developer tools, Midas no longer makes macOS ask to install them.
 - In Windows, the app finds the agents installed while it was open.
+- On a Mac, Midas leaves alone another application called `Midas.app` in your Applications folder.
 
 ## [1.2.1]
 

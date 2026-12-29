@@ -30,6 +30,12 @@ def _command() -> list[str]:
     return [str(python), "-P", "-m", _OURS]
 
 
+def _ours(app: Path) -> bool:
+    """Whether a Mac application is the one we wrote, and not another with the same name."""
+    script = app / "Contents/MacOS/Midas"
+    return script.is_file() and _OURS.encode() in script.read_bytes()
+
+
 def installed() -> bool:
     return place().exists()
 
@@ -77,6 +83,8 @@ def refresh() -> None:
     have, new = {"darwin": (place() / "Contents/Resources/midas.icns", "midas.icns"),
                  "win32": (Path.home() / ".midas/midas.ico", "midas.ico")}.get(
                      sys.platform, (place().parent.parent / "icons/hicolor/256x256/apps/midas-memory.png", "icon-256.png"))
+    if sys.platform == "darwin" and not _ours(place()):
+        return
     if installed() and have.is_file() and have.read_bytes() != (WEB / new).read_bytes():
         install()
 
@@ -84,8 +92,7 @@ def refresh() -> None:
 def remove() -> dict[str, object]:
     path = place()
     if path.is_dir():
-        script = path / "Contents/MacOS/Midas"
-        if script.is_file() and _OURS in script.read_text(encoding="utf-8"):
+        if _ours(path):
             shutil.rmtree(path)
     else:
         path.unlink(missing_ok=True)
