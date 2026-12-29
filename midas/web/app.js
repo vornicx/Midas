@@ -54,10 +54,12 @@ const toggle = (label, on, action, disabled = false) => el('button', {
   onclick: e => { const b = e.currentTarget; doing(b, () => action(b.getAttribute('aria-checked') !== 'true')); } });
 const choice = (label, options, current, pick) => el('div', { class: 'choice', role: 'group', 'aria-label': label }, options.map(([value, text]) =>
   el('button', { type: 'button', 'aria-pressed': String(value === current), onclick: e => doing(e.currentTarget, () => pick(value)) }, text)));
-const top_ = (title, text, ...actions) => el('div', { class: 'top' }, el('div', {}, el('h1', {}, title), text && el('p', {}, text)), actions);
+const art = (name, width = 1000, height = 454) => el('img', { src: `/${name}.webp`, alt: '', width, height });
+const top_ = (title, text, ...actions) => el('div', { class: 'hero side' }, art(page), el('div', { class: 'said' }, el('h1', {}, title), text && el('p', {}, text), actions.length > 0 && el('div', { class: 'actions' }, actions)));
 const panel = (title, text, ...body) => el('section', { class: 'panel' }, title && el('header', {}, el('h2', {}, title), text && el('p', {}, text)), body);
 const row = (title, text, ...end) => el('li', {}, el('div', { class: 'grow' }, el('h3', {}, title), text && el('p', {}, text)), end);
 const empty = (title, text, ...more) => el('div', { class: 'empty' }, el('h3', {}, title), text && el('p', {}, text), more);
+const calm = (title, text, ...more) => el('div', { class: 'hero side small' }, art('calm'), el('div', { class: 'said' }, el('h2', {}, title), text && el('p', {}, text), more));
 const list = names => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ` ${t('and')} ` + names.at(-1);
 
 function when(at) {
@@ -100,7 +102,7 @@ async function change(path, body, note) {
 
 function closed() {
   clearInterval(timer);
-  main.replaceChildren(empty(t('closed_title'), t('closed_text'), el('p', {}, el('br'), button(t('reload'), () => location.reload(), 'main'))));
+  main.replaceChildren(calm(t('closed_title'), t('closed_text'), el('p', {}, el('br'), button(t('reload'), () => location.reload(), 'main'))));
 }
 
 // ---- pieces used in more than one page -----------------------------------------------------------
@@ -171,7 +173,7 @@ const URGENT = ['not_on_path', 'no_agents', 'split'];
 const fresh = () => !state.agents.some(a => a.connected) && state.guard.mode === 'off' && !state.memories;
 
 // The hand of Midas, about to touch.
-const hands = () => el('img', { src: '/hands.webp', alt: '', width: 1720, height: 514 });
+const hands = () => art('hands', 1720, 514);
 
 function setupPage() {
   const found = state.agents.filter(a => a.installed && a.connected === false);
@@ -214,7 +216,7 @@ async function homePage() {
     panel('', '', el('ul', { class: 'rows' }, guardRow(), captureRow())),
     agentsPanel(),
     panel(t('last_alerts'), '', state.log.length ? el('ul', { class: 'rows' }, state.log.slice(0, 3).map(logRow), el('li', {}, el('a', { class: 'btn quiet', href: '#guard' }, t('see_all'))))
-      : el('div', { class: 'body dim' }, t('no_alerts'))),
+      : el('div', { class: 'body' }, calm(t('no_alerts')))),
   ];
 }
 
@@ -265,9 +267,9 @@ async function memoryPage() {
   if (view.tab === 'conflicts') return [...head, conflicts.length ? [el('p', { class: 'dim' }, t('conflicts_text')), conflicts.map(c => panel('', '', el('div', { class: 'body' }, el('div', { class: 'pair' },
     [[c.a, c.b], [c.b, c.a]].map(([keep, drop]) => el('div', {}, el('p', {}, keep.content), el('span', { class: 'dim small' }, when(keep.updated_at)),
       button(t('keep_this'), async () => { await call('memories/keep', { keep: keep.id, drop: drop.id }); toast(t('saved')); await refresh(); await draw(); })))))))]
-    : panel('', '', empty(t('no_conflicts')))];
+    : calm(t('no_conflicts'))];
   if (view.tab === 'pending') return [...head, pending.length ? [el('p', { class: 'dim' }, t('pending_text')), panel('', '', el('ul', { class: 'rows' }, pending.map(p => row(p.content, when(p.created_at),
-    button(t('close_it'), async () => { await call('pending/close', { id: p.id, text: '' }); toast(t('closed')); await refresh(); await draw(); })))))] : panel('', '', empty(t('no_pending')))];
+    button(t('close_it'), async () => { await call('pending/close', { id: p.id, text: '' }); toast(t('closed')); await refresh(); await draw(); })))))] : calm(t('no_pending'))];
 
   const results = el('div', {}), search = el('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'), value: view.q });
   const filters = el('div', { class: 'actions' });
@@ -344,7 +346,7 @@ async function guardPage() {
     panel(t('test'), t('test_text'), el('div', { class: 'body' }, el('div', { class: 'line' }, command, go), tried)),
     panel(t('exceptions'), t('exceptions_text'), el('div', { class: 'body' }, el('div', { class: 'line' }, pattern, allow)),
       p.exceptions.length > 0 && el('ul', { class: 'rows' }, p.exceptions.map(x => row(el('code', {}, x.pattern), x.folder ? t('only_in', { x: x.folder }) : '', button(t('take_off'), async () => { await call('exceptions/remove', { pattern: x.pattern }); await draw(); }, 'quiet'))))),
-    panel(t('log'), '', p.log.length ? el('ul', { class: 'rows' }, p.log.map(logRow)) : el('div', { class: 'body dim' }, t('no_alerts'))),
+    panel(t('log'), '', p.log.length ? el('ul', { class: 'rows' }, p.log.map(logRow)) : el('div', { class: 'body' }, calm(t('no_alerts')))),
   ];
 }
 
@@ -354,7 +356,7 @@ async function undoPage() {
   const short = path => path.split(/[\\/]/).slice(-2).join('/');
   const what = e => [e.count ? plural('files', e.count) : '', ...e.refs.map(([kind, name]) => t('ref_' + kind, { x: name }))].filter(Boolean).join(', ');
   return [top_(t('undo'), days ? t('undo_text', { n: num(days) }) : t('undo_off')),
-    panel('', '', items.length ? el('ul', { class: 'rows' }, items.map(e => el('li', {}, el('div', { class: 'grow' }, el('h3', {}, what(e)),
+    items.length ? panel('', '', el('ul', { class: 'rows' }, items.map(e => el('li', {}, el('div', { class: 'grow' }, el('h3', {}, what(e)),
       e.files.length > 0 && el('p', {}, e.files.slice(0, 3).map(short).join(', '), e.count > 3 ? ' ' + t('and_more', { n: num(e.count - 3) }) : ''), el('p', {}, el('code', {}, e.command)), el('p', {}, `${when(e.at)} · ${e.folder}`)),
       button(t('restore'), async () => {
         let done;
@@ -362,7 +364,7 @@ async function undoPage() {
         if (done.failed.length) toast(t('restore_failed', { x: done.failed.join(', ') }), true);
         else toast(done.restored.length ? t('restored', { x: done.restored.slice(0, 4).map(short).join(', ') + (done.restored.length > 4 ? '…' : '') }) : t('restored_none'));
         await refresh(); await draw();
-      })))) : empty(t('no_undo'), t('no_undo_text')))];
+      }))))) : calm(t('no_undo'), t('no_undo_text'))];
 }
 
 // ---- settings ------------------------------------------------------------------------------------

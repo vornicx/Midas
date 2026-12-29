@@ -18,6 +18,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License: MIT"></a>
 </p>
 
+<p align="center"><img src="https://raw.githubusercontent.com/vornicx/Midas/main/docs/brand/three.png" alt="Remember what matters, word for word. Protect: stop before something is lost. Recover what a command deleted." width="100%"></p>
+
 Your AI assistant forgets everything between sessions. **Midas is the memory that lives next to it, on
 your machine.** Your coding agent remembers the decisions, conventions, and bugs from three sessions
 ago — without piping every message through an LLM to "extract" facts. It costs **nothing per message**,

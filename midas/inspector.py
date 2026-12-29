@@ -269,12 +269,16 @@ def api_meta(mem: "Memory", *, db: str, embedder_name: str) -> dict[str, Any]:
 
 # --- The embedded UI ---------------------------------------------------------------------------
 
-def page() -> str:
-    """One file with everything inside: it asks for nothing else."""
-    def inside(name: str, kind: str = "") -> str:
+def complete(page: str) -> str:
+    """The page with everything inside: it asks for nothing else."""
+    def inside(name: str, kind: str) -> str:
         return kind + b64encode((Path(__file__).parent / "web" / name).read_bytes()).decode()
 
-    return INDEX_HTML.replace("{{ICON}}", inside("icon-64.png", "data:image/png;base64,")).replace("{{FONT}}", inside("display.woff2"))
+    for mark, name, kind in (("{{ICON}}", "icon-64.png", "data:image/png;base64,"), ("{{FONT}}", "display.woff2", ""),
+                             ("{{HANDS}}", "hands.webp", "data:image/webp;base64,")):
+        if mark in page:
+            page = page.replace(mark, inside(name, kind))
+    return page
 
 
 INDEX_HTML = r"""<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
@@ -980,10 +984,14 @@ route();
 
 COOKIE = "midas_key"
 TICKET_SECONDS = 120
-LOCKED_HTML = """<!doctype html><html><head><meta charset="utf-8"><title>Midas</title></head><body>
-<h1>Midas</h1>
+LOCKED_HTML = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Midas</title><link rel="icon" href="{{ICON}}"><style>
+@font-face{font-family:"Midas Display";src:url("data:font/woff2;base64,{{FONT}}")}
+body{margin:0;min-height:100vh;display:grid;place-content:center;background:#0b0b0c;color:#b9b4a8;text-align:center;font:16px/1.5 system-ui,sans-serif}
+img{width:min(860px,100vw)}h1{margin:8px 0 12px;font:400 64px/1 "Midas Display",Georgia,serif;color:#f0ebe0}p{margin:4px 20px}code{color:#ffb822}
+</style></head><body><main><img src="{{HANDS}}" alt=""><h1>Midas</h1>
 <p>Abre Midas desde su icono, o escribe <code>midas</code> en un terminal.</p>
-<p>Open Midas from its icon, or type <code>midas</code> in a terminal.</p></body></html>"""
+<p>Open Midas from its icon, or type <code>midas</code> in a terminal.</p></main></body></html>"""
 
 
 # --- HTTP layer (thin router) ------------------------------------------------------------------
@@ -1039,7 +1047,7 @@ def _make_handler(mem: "Memory", *, db: str = "", embedder_name: str = "", token
             if url.path.startswith("/api/"):
                 self._json({"error": "locked"}, 401)
             else:
-                self._send(LOCKED_HTML.encode(), "text/html; charset=utf-8", 401)
+                self._send(complete(LOCKED_HTML).encode(), "text/html; charset=utf-8", 401, secrets.token_urlsafe(16))
             return False
 
         def _send(self, body: bytes, ctype: str, code: int = 200, nonce: str = "") -> None:
@@ -1093,7 +1101,7 @@ def _make_handler(mem: "Memory", *, db: str = "", embedder_name: str = "", token
             qs = {k: v[0] for k, v in parse_qs(u.query).items()}
             if u.path in ("/", "/index.html"):
                 nonce = secrets.token_urlsafe(16)
-                return self._send(page().replace("<script>", f'<script nonce="{nonce}">').encode(),
+                return self._send(complete(INDEX_HTML).replace("<script>", f'<script nonce="{nonce}">').encode(),
                                   "text/html; charset=utf-8", nonce=nonce)
             if u.path == "/api/stats":
                 return self._json(api_stats(mem))

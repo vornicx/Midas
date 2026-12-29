@@ -59,9 +59,6 @@ svg.i { width: 19px; height: 19px; flex: none; fill: none; stroke: currentColor;
 /* page */
 #main { width: 100%; max-width: 860px; padding: 34px 36px 72px; outline: none; }
 #main > * + * { margin-top: 22px; }
-.top { display: flex; align-items: flex-start; gap: 16px; }
-.top > div { flex: 1; min-width: 0; }
-.top p { margin-top: 5px; color: var(--dim); max-width: 62ch; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
 .panel > header { padding: 16px 18px 0; }
 .panel > header p { margin-top: 3px; color: var(--dim); font-size: 14px; max-width: 66ch; }
@@ -112,6 +109,13 @@ select { width: auto; max-width: 100%; }
 .hero:not(.short) h1 { font-size: 46px; }
 .hero p { color: #b9b4a8; margin-top: 5px; max-width: 64ch; }
 .hero .badge { display: grid; place-items: center; width: 50px; height: 50px; border-radius: 14px; flex: none; background: #16291e; color: #5fce8b; }
+.hero.side { position: relative; display: flex; align-items: flex-end; min-height: 204px; }
+.hero.side > img { position: absolute; inset: 0 0 0 auto; width: auto; height: 100%; max-width: 74%; object-fit: cover; object-position: 100% 50%; mask-image: linear-gradient(90deg, transparent, #000 34%); }
+.hero.side .said { position: relative; display: block; width: 49%; padding: 22px 0 22px 24px; }
+.hero.side h1 { font-size: 46px; }
+.hero.side h2 { font: 400 25px/1.15 "Midas Display", Georgia, serif; }
+.hero.side .actions, .hero.side p > .btn { margin-top: 14px; }
+.hero.side.small { min-height: 132px; align-items: center; }
 .hero.warn .badge { background: var(--fill); color: var(--ink); }
 .hero .badge svg { width: 26px; height: 26px; }
 .notice { display: flex; gap: 14px; align-items: center; padding: 14px 18px; border-radius: 12px; background: var(--warn-bg); }
@@ -171,12 +175,16 @@ details > summary { cursor: pointer; font-weight: 600; }
   .facts b { font-size: 28px; }
   h1 { font-size: 32px; }
   .hero:not(.short) h1, .hero h1 { font-size: 30px; }
+  .hero.side { min-height: 168px; }
+  .hero.side h1 { font-size: 38px; }
+  .hero.side .said { width: 66%; padding: 18px 0 18px 16px; }
+  .hero.side > img { max-width: 80%; opacity: .5; }
   .pair { grid-template-columns: 1fr; }
   .hero .said { align-items: flex-start; padding: 6px 16px 18px; }
   .hero.short > img { aspect-ratio: 3.35; }
   .notice { flex-wrap: wrap; }
   .notice > div { flex-basis: 70%; }
-  .top, .rows > li:has(> .actions, > .choice) { flex-wrap: wrap; }
+  .rows > li:has(> .actions, > .choice) { flex-wrap: wrap; }
   .rows > li:has(> .actions, > .choice) > .grow { flex-basis: 100%; }
   .rows > li > .actions { margin-left: auto; }
   .memory footer .actions { margin-left: 0; width: 100%; }
