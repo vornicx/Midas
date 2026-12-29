@@ -501,7 +501,11 @@ MCP server, the app, the CLI, the inspector, the TypeScript port, and the entire
 No paid tiers, no feature gates, no telemetry, no account. Use it, fork it, embed it in commercial
 products — the license permits all of it.
 
-If Midas is useful to you, the best ways to give back are a ⭐, a
+If you want to help it go on, you can [**sponsor its development**](https://github.com/sponsors/vornicx), once or every
+month. Sponsoring unlocks nothing: everyone gets the same Midas. The first goal is to sign the installers, so that Windows
+and macOS stop showing a warning.
+
+There are more ways to give back: a ⭐, a
 [reproduced benchmark number](BENCHMARKS.md), a bug report, or a
 [measured contribution](CONTRIBUTING.md) — see the [roadmap](ROADMAP.md) for where help matters most.
 
@@ -537,13 +541,6 @@ python -m eval.runner --dataset beam --beam-tier 100K --local --dumb-reader   # 
 python -m eval.continuity                                                      # Agent Continuity Bench
 python -m eval.revision_eval --local                                           # revision + approval, default model
 ```
-
-## Support Midas
-
-Midas is free, open source and for everyone, and it will stay that way: nothing is kept for those who pay. If it is
-useful to you, you can [**sponsor its development**](https://github.com/sponsors/vornicx), once or every month. The first
-goal is to sign the installers, so that Windows and macOS stop showing a warning. A star, a bug report or telling someone
-about it helps too.
 
 ## Privacy & license
 
