@@ -587,13 +587,22 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 # ---- update -----------------------------------------------------------------------------------
 
+def _uv() -> list[str]:
+    """The uv on PATH, or the one Midas's installers for Windows and macOS leave for updates."""
+    if shutil.which("uv"):
+        return ["uv"]
+    ours = Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData/Local") / "Programs/Midas/uv.exe" \
+        if os.name == "nt" else Path.home() / ".midas/bin/uv"
+    return [str(ours), "--system-certs"] if ours.is_file() else ["uv"]  # some companies have their own certificates
+
+
 def _update_command(*, pip: bool = False) -> list[str]:
     import importlib.util
 
     prefix = Path(sys.prefix)
     if not pip:
         if (prefix / "uv-receipt.toml").is_file():
-            return ["uv", "tool", "upgrade", prefix.name]
+            return [*_uv(), "tool", "upgrade", prefix.name]
         if (prefix / "pipx_metadata.json").is_file():
             return ["pipx", "upgrade", prefix.name]
         if importlib.util.find_spec("pip") is None and shutil.which("uv"):
@@ -647,6 +656,13 @@ def cmd_inspect(args: argparse.Namespace) -> int:
 
 def cmd_app(args: argparse.Namespace) -> int:
     from midas.app import open_app
+
+    if args.icon:
+        from midas import shortcut
+
+        shortcut.install()
+        print(f"The Midas icon is in {shortcut.place()}")
+        return 0
 
     db = _store_path(args.db)
     if db == ":memory:":
@@ -1455,6 +1471,7 @@ def main() -> None:
                          "(`midas` alone does the same)")
     pap.add_argument("--db")
     pap.add_argument("--browser", action="store_true", help="in a normal browser tab, not a window of its own")
+    pap.add_argument("--icon", action="store_true", help="only put its icon among your programs")
     pap.set_defaults(func=cmd_app)
 
     pn = sub.add_parser("inspect", help="open the technical Memory Inspector")

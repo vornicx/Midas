@@ -345,10 +345,10 @@ def test_the_icon_opens_the_app_and_can_be_removed(home, monkeypatch) -> None:
     assert not shortcut.installed()
     assert shortcut.install() == {"installed": True} and shortcut.installed()
     if sys.platform == "darwin":
-        assert subprocess.run(["plutil", "-lint", str(shortcut._where() / "Contents/Info.plist")]).returncode == 0
-        assert os.access(shortcut._where() / "Contents/MacOS/Midas", os.X_OK)
+        assert subprocess.run(["plutil", "-lint", str(shortcut.place() / "Contents/Info.plist")]).returncode == 0
+        assert os.access(shortcut.place() / "Contents/MacOS/Midas", os.X_OK)
     elif os.name != "nt":
-        assert "midas.app" in shortcut._where().read_text(encoding="utf-8")
+        assert "midas.app" in shortcut.place().read_text(encoding="utf-8")
     assert shortcut.remove() == {"installed": False}
 
 

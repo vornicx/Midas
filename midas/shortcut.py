@@ -15,7 +15,7 @@ WEB = Path(__file__).parent / "web"
 _OURS = "midas.app"
 
 
-def _where() -> Path:
+def place() -> Path:
     if sys.platform == "darwin":
         return Path.home() / "Applications" / "Midas.app"
     if os.name == "nt":
@@ -43,11 +43,11 @@ def _ico(png: bytes) -> bytes:
 
 
 def installed() -> bool:
-    return _where().exists()
+    return place().exists()
 
 
 def install() -> dict[str, object]:
-    path = _where()
+    path = place()
     path.parent.mkdir(parents=True, exist_ok=True)
     if sys.platform == "darwin":
         inside = path / "Contents"
@@ -85,7 +85,7 @@ def install() -> dict[str, object]:
 
 
 def remove() -> dict[str, object]:
-    path = _where()
+    path = place()
     if path.is_dir():
         script = path / "Contents/MacOS/Midas"
         if script.is_file() and _OURS in script.read_text(encoding="utf-8"):

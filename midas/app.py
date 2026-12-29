@@ -108,6 +108,10 @@ class Jobs:
 
 # ---- the server ----------------------------------------------------------------------------------
 
+_DOWNLOAD = ("import json, os; from midas.embeddings import HashingEmbedder, mcp_embeddings; "
+             "raise SystemExit(isinstance(mcp_embeddings(widths=json.loads(os.environ['MIDAS_WIDTHS']))[0], HashingEmbedder))")
+
+
 class _Server(inspector.Server):
     allow_reuse_address = os.name != "nt"  # on Windows it would let two programs share the port
 
@@ -135,6 +139,15 @@ def _handler(db: str, token: str) -> type:
         if done.returncode:
             tail = (done.stderr or done.stdout or "").strip().splitlines()
             raise control.Refused(tail[-1] if tail else "the installer failed")
+
+    def download(_progress: Callable[[int, int], None]) -> None:
+        # Apart, so the memory the models take is given back.
+        done = subprocess.run([sys.executable, "-P", "-c", _DOWNLOAD], capture_output=True, timeout=3600, env={
+            **os.environ, "MIDAS_MCP_EMBEDDER": cli._embedder_choice(db),
+            "MIDAS_WIDTHS": json.dumps(sorted(cli._stored_widths(db)))})
+        if done.returncode:
+            raise control.Refused("model unavailable")
+        model.forget()
 
     def job(name: str, work: Callable[..., None]) -> dict[str, Any]:
         jobs.start(name, work)
@@ -205,6 +218,7 @@ def _handler(db: str, token: str) -> type:
         "undo": lambda b: control.undo(db, b["id"]),
         "model": warm,
         "reindex": lambda b: job("reindex", reindex),
+        "download": lambda b: job("download", download),
         "update/check": lambda b: _check_updates(),
         "update": lambda b: job("update", update),
         "icon": lambda b: shortcut.install() if b["on"] is True else shortcut.remove(),
@@ -286,8 +300,18 @@ def _check_updates() -> dict[str, Any]:
 
 
 def _find_programs() -> None:
-    """An app started from an icon gets a bare PATH on macOS and Linux, without the agents' commands."""
+    """An app started from an icon gets a bare PATH on macOS and Linux, without the agents' commands. On
+    Windows, one started by the installer gets the PATH from before it."""
     if os.name == "nt":
+        import winreg
+
+        parts = os.environ.get("PATH", "").split(os.pathsep)
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+                parts += winreg.ExpandEnvironmentStrings(winreg.QueryValueEx(key, "Path")[0]).split(os.pathsep)
+        except OSError:
+            pass  # this user has no PATH of their own
+        os.environ["PATH"] = os.pathsep.join(dict.fromkeys(p for p in parts if p))
         return
     home = Path.home()
     found = os.environ.get("PATH", "").split(os.pathsep)

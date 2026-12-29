@@ -188,6 +188,7 @@ function setupPage() {
       for (const agent of chosen) { try { state = await call('connect', { agent, on: true }); } catch (e) { failed.push(e.message); } }
       if (want.guard && guardable().length) state = await call('guard', { mode: 'standard' });
       if (want.capture && listening().length) state = await call('capture', { on: true });
+      if (state.agents.some(a => a.connected) && !state.model.ready) await startJob('download').catch(() => {});  // or the first agent would wait for it
       if (want.icon) { try { await call('icon', { on: true }); } catch (e) { failed.push(e.message); } }
       failed.forEach(f => toast(problem(f), true));
       drawNav(); await draw();
@@ -377,7 +378,7 @@ async function settingsPage() {
       row(t('share'), t('share_text'), toggle(t('share'), state.per_project, async on => {
         if (await dialog({ title: t('share_title'), text: t(on ? 'share_on' : 'share_off'), ok: t('change') })) await change('per_project', { on }, t('restart_all'));
       }, !state.agents.some(a => a.connected))),
-      row(t('searcher'), t(m.choice === 'hashing' ? 'searcher_words' : m.old ? 'searcher_old' : m.ready ? 'searcher_ready' : 'searcher_missing'), m.old && job.state !== 'running' && button(t('p_old_model_go'), () => startJob('reindex'), 'main')))),
+      row(t('searcher'), t(m.choice === 'hashing' ? 'searcher_words' : m.old ? 'searcher_old' : m.ready ? 'searcher_ready' : 'searcher_missing'), job.state !== 'running' && (m.old ? button(t('p_old_model_go'), () => startJob('reindex'), 'main') : !m.ready && button(t('get_now'), () => startJob('download')))))),
     panel(t('backup'), '', el('ul', { class: 'rows' }, row(t('download'), t('backup_text'), el('a', { class: 'btn', href: '/app/backup', download: '' }, t('download'))), row(t('bring'), t('bring_text'), bring, pickFile))),
     panel(t('app'), '', el('ul', { class: 'rows' },
       row(t('icon'), t('icon_text'), toggle(t('icon'), made.installed, async on => { await call('icon', { on }); toast(t(on ? 'icon_on' : 'icon_off')); await draw(); })),
