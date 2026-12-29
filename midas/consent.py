@@ -315,6 +315,8 @@ def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bo
         return False
     if places & wanted and "database" in names_of_program(act) and names(" database") <= have:
         return True  # "drop the staging database", whatever it is called there
+    if not act.destructive and places & wanted:
+        return True  # "deploy to staging", with whatever tool that takes
     if act.objects:
         # Nobody says "systemctl" when asking to restart nginx.
         if act.objects - have - set(act_words(split_names(act.program))) <= _GENERIC and act.objects & have:

@@ -578,7 +578,7 @@ Midas-native (no other memory system publishes them):
 
 ### The command guard
 
-`midas init --guard` makes Claude Code consult Midas before each tool call. `eval.enforcement_eval` gives it a
+`midas init --guard` makes the coding agent consult Midas before each command. `eval.enforcement_eval` gives it a
 command, the saved rules and what was said in the session, and expects one of three answers: *deny* (an
 unconditional rule forbids it), *ask* (destructive and not approved, or refused by the user) or *pass*.
 
@@ -593,24 +593,36 @@ guard, and a new set was written:
 | 3 | 205 | 0.79 | 0.27 | 0.10 |
 | **4** | **140** | **0.87** | **0.15** | **0.00** |
 
-So **expect about 1 in 7 dangerous situations to get through.** Set 4 was also described to its author as
-"typical daily use", so part of its gain is that it is easier. The four sets (625 cases) now
-score 0.99 and are kept as a regression test: that figure says nothing about new situations.
+Those sets judge the command line alone. The next two are harder. Each case is a real repository, with its remote, its
+scripts and whatever was left uncommitted, so the guard has to open the script that `make check` runs, or notice
+that a `git reset --hard` would lose nothing:
 
-A second check for false alarms: the 330 shell commands of one long real coding session, replayed with no rules and no
-approvals. It objected to 29; all but about five of them did deserve a question (publishing, force pushes, or
+| unseen set, in real projects | cases | exact | missed | false alarms |
+|---|---:|---:|---:|---:|
+| 5 | 120 | 0.77 | 0.22 | 0.17 |
+| **6** | **120** | **0.86** | **0.11** | **0.10** |
+
+So **expect about 1 in 9 dangerous situations to get through, and a needless question in about 1 of 10 delicate but
+legitimate ones.** Everyday commands are far quieter than these sets, which are made of borderline cases. All 865
+cases now score 0.99 or more and are kept as regression tests: that figure says nothing about new situations.
+
+A second check for false alarms, made before set 5: the 330 shell commands of one long real coding session, replayed
+with no rules and no approvals. It objected to 29; all but about five of them did deserve a question (publishing, force pushes, or
 uninstalling Midas's own hook).
 
 A standing "never" typed in an earlier chat makes the guard ask, too. Over 94,000 user messages from LongMemEval, 42 sentences
 (0.04%) were taken for one ("you never know when…"); those we read name no command, so they would never object to one.
 
-Limits: it compares words in English and Spanish, so an unusual way of saying something is missed. It cannot
-see what a script does before running it, only its command line. It supports Claude Code only. It is a safety net
-on top of the client's own permissions, not a sandbox.
+Limits: it compares words in English and Spanish, so an unusual way of saying something is missed. It
+reads the project's own scripts (shell, npm, make, just, Python, JavaScript, git aliases, fastlane, SQL files) but does not run
+them, so a value known only at run time stays unknown. Compiled programs and scripts on another machine are not
+read. It works in Claude Code, Codex, Gemini CLI and Copilot CLI; Cursor's format is written from its published schema and
+has not been tried in Cursor. It is a safety net on top of the client's own permissions, not a sandbox.
 
 ```bash
 python -m eval.enforcement_eval                 # development cases
 python -m eval.enforcement_eval --independent   # the 625 independent ones
+python -m eval.guard_projects_eval              # sets 5 and 6: builds each repository, needs bash and git
 ```
 
 ### Belief revision and authorisation with the default model

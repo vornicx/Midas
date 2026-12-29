@@ -416,8 +416,8 @@ recall@k 0.80, **0 API calls / $0 / nothing leaves the box**.
 - **Aggregation / summarization is a structural weakness** — top-k returns turns, not abstracts; at 10M
   the aggregation categories collapse (instruction-following 0.00, event-ordering 0.02, summarization
   0.03). This is *the* ceiling, and it's gated on a capable extractor Midas won't run at ingest.
-- **The command guard misses things** — on 140 unseen situations it was exactly right in 87%, and let
-  through 15% of the ones it had to stop. It is a safety net, not a sandbox. Cursor is written to its published schema but untested.
+- **The command guard misses things** — on 120 unseen situations in real projects it was exactly right in 86%, let
+  through 11% of the ones it had to stop and asked needlessly in 10% of the others. It is a safety net, not a sandbox. Cursor is written to its published schema but untested.
 - **Governance is mostly mechanical; semantics is hard** — outside Claude Code with `--claude-hook`, the guard
   trusts a `user_confirmation` stamp the agent wrote. Whether a confirmation covers the
   proposed action is decided on its words, so a paraphrased approval may be asked for again.

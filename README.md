@@ -189,9 +189,9 @@ about 0.2–0.45 s per command, uses no model and works offline, in English and 
 a question of Midas's, so there the agent is told to ask you in the chat. Codex runs a new hook only after you
 trust it in `/hooks`.
 
-**It is a safety net, not a sandbox.** It compares words. In 140 situations written by someone who had never
-seen the code it raised no false alarm and got 87% exactly right; most of the rest were dangerous commands it
-let through ([how it was measured](BENCHMARKS.md#the-command-guard)). Keep your backups and permissions.
+**It is a safety net, not a sandbox.** It compares words. In 120 delicate situations in real projects, written by someone who
+had never seen the code, it was exactly right in 86%. It let 11% of the dangerous ones through and asked needlessly in 10% of the
+harmless ones ([how it was measured](BENCHMARKS.md#the-command-guard)). Keep your backups and permissions.
 `--guard strict` also stops the commands if Midas itself fails to answer (not in Gemini CLI, which has no way to).
 
 ### The model, and stores from earlier versions

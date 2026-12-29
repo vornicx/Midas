@@ -26,7 +26,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from .consent import Statement, consent_for, is_decision
+from .consent import Consent, Statement, consent_for, is_decision
 from .guard_clients import agent_wrote, answer_for, as_call, statements
 from .guard_state import accepted, allowed, is_allowed, key_of, record
 from .project_scope import ask_git, git_output, project_scope
@@ -38,6 +38,7 @@ from .verbs import demands, families, names, negated, split_names
 
 _PROHIBITION = re.compile(
     r"\b(?:never(?: ever)?|(?:do|does|must|should|shall|can|may|will) ?not|(?:don|doesn|mustn|shouldn|can|won)'t|cannot|"
+    r"nothing (?:(?:ever|gets?|is|are|goes|should|must|may|can|to|be) )+|no ?(?:one|body) (?:should|must|may|can)|nada se|nadie(?: debe| puede)?|"
     r"avoid|forbidden to|not allowed to|no one may|stop(?= \w+ing\b)|"
     r"nunca|jamas|prohibido|prohibida|evita(?:r)?|no (?:se )?(?:debe(?:s|n|mos)?|puede(?:s|n)?|hay que)|no(?!\s*,))\b"
 )
@@ -76,16 +77,16 @@ _DURING = re.compile(r"\b(?:when|while|cuando|mientras|al)\b\s+(.*)")
 _FILLER = frozenset(act_words(
     "use using usa usad utiliza run running execute do make perform directly manually ever any anything exist existing our code command file files folder "
     "directory straight again branch under circumstances yet context repo repository against project here even flag git "
-    "never ever nunca automatically yourself own accord always please everything within locally local here from behalf mine hand hands them it by new nuevo nueva nuevos nuevas everything machine system paid time "
+    "never ever nunca automatically yourself own accord always please everything inside within locally local here from behalf mine hand hands them it by new nuevo nueva nuevos nuevas everything machine system paid time "
     "te se me os nos le les "
     "nada nothing nadie todavia aun usar uses utilizar ejecutar ejecutes hacer hagas haga hagais realizar lanzar directo directa "
-    "directamente manualmente ningun ninguna ninguno cualquier cualquiera siquiera leer read existente existentes codigo comando archivo archivos fichero ficheros carpeta directorio "
+    "directamente manualmente desde ningun ninguna ninguno cualquier cualquiera siquiera leer read existente existentes codigo comando archivo archivos fichero ficheros carpeta directorio "
     "rama circunstancias concepto contexto repo repositorio contra proyecto aqui bajo jamas cosas cosa cuenta siempre "
     "favor motivo caso absoluto maquina ordenador sistema local localmente nombre parte dentro mano"
 ))
 # Tools described with another's name: `pnpm add` gets npm packages, `uv pip install` is not pip.
 _NOT_THE_TOOL = {**dict.fromkeys(("pnpm", "yarn", "bun"), frozenset({"npm"})), "uv": frozenset({"pip"})}
-_INSTEAD = re.compile(r"(?:(?:always|siempre|instead|please|mejor|only|solo|just)\b\s*)*(?:use|usa|usad|utiliza|prefer|prefiere)\b")
+_INSTEAD = re.compile(r"(?:(?:always|siempre|instead|please|mejor|only|solo|just)\b\s*)*(?:use|usa|usad|utiliza|prefer|prefiere|dentro|inside|in|en)\b")
 _PACKAGE_WORDS = frozenset(act_words(_PACKAGES))
 # "No rm, use trash": the tool the rule offers instead. Not for a suite: "use git, never push" is about pushing.
 _OFFERED = re.compile(r"(?<!not )(?<!never )(?<!n't )(?<!no )(?<!nunca )(?<!ever )\b(?:use|usa|usad|utiliza|only|solo)\s+"
@@ -110,6 +111,7 @@ class Prohibition:
     during: frozenset[str] = frozenset()  # "when committing": only in an act of these families
     flags: frozenset[str] = frozenset()  # "--amend"
     runs: bool = False  # "don't run the tests"
+    systemwide: bool = False  # "don't install packages in the system": in the project is fine
 
 
 class Rule(NamedTuple):
@@ -173,8 +175,21 @@ def prohibitions(rule: str) -> list[Prohibition]:
             days |= {5, 6}
         rest = frozenset(w for w in things if w not in _DAY_WORDS and w not in _WEEKEND)
         if rest or verbs:
-            found.append(Prohibition(verbs, rest, bool(condition) or bool(ask_first), days, offered, asks, during, flags, runs))
+            found.append(Prohibition(verbs, rest, bool(condition) or bool(ask_first), days, offered, asks, during, flags, runs,
+                                     bool(_SYSTEM_WIDE.search(text)) and any("install" in v for v in verbs)))
     return found
+
+
+_SYSTEM_WIDE = re.compile(r"\bsystem-?wide\b|\b(?:in|on|to) (?:the|my) system\b|\ben el sistema\b(?! de)|\bglobal(?:ly|es|mente)?\b")
+
+
+def _reaches_system(act: Act) -> bool | None:
+    """Whether an install goes to the whole machine. None: it depends on what is active in the shell."""
+    argv = set(act.command.split())
+    if argv & {"-g", "--global", "--location=global", "--break-system-packages"} or act.program in ("brew", "apt", "apt-get", "dnf", "pacman") \
+            or "!sudo" in act.words:
+        return True
+    return None if act.program in ("pip", "pip3") and "!venv" not in act.words else False
 
 
 # "Don't run the tests" is about these.
@@ -191,6 +206,12 @@ def _applies(rule: Prohibition, act: Act, today: int) -> float:
         return 0
     if rule.during and not rule.during & act.verbs:
         return 0
+    if rule.systemwide:
+        reaches = _reaches_system(act)
+        other = rule.words - _PACKAGE_WORDS - set(act_words("global globally globales globalmente python node pip npm"))
+        if "install" not in act.verbs or reaches is False or not other <= act.words:
+            return 0
+        return 1 if reaches else 0.5
     if rule.flags and not rule.verbs:
         return 1 if rule.flags & set(act.command.split()) else 0
     verbs = act.verbs | {w[1:] for w in act.words if w.startswith(("~", "^") if rule.words - _PLACES else "~")}
@@ -239,6 +260,8 @@ def judge(acts: Iterable[Act], rules: Iterable[tuple], statements: Iterable[Stat
             asked = consent_for(act.via, statements)  # "run the reset script" asks for what is in it
             if asked.refused or asked.approved and _names_script(act.script, asked.statement.text):
                 consent = asked
+            elif told := _told_to_run(act.script, statements):
+                consent = Consent(True, told)
         broken = sorted(((_applies(p, act, today), r.id, r.text, p) for r, ps in firm for p in ps),
                         key=lambda b: (-b[0], b[3].conditional))
         degree, rule_id, text, rule = broken[0] if broken else (0, "", "", None)
@@ -277,6 +300,17 @@ def _names_script(script: str, said: str) -> bool:
         return True
     done = families(split_names(script)) - {"delete", "discard", "reset", "rollback"}
     return bool(own & said_words or done & families(said))
+
+
+def _told_to_run(script: str, statements: list[Statement]) -> Statement | None:
+    """The message that says to run this very script, by the name it has: "run scripts/seed.js"."""
+    name = re.escape(fold(os.path.basename(script)))
+    for statement in reversed(statements):
+        for clause in reversed(statement.clauses()):
+            if re.search(rf"(?<![\w-]){name}(?![\w-])", fold(clause)):
+                return statement if "run" in families(fold(clause).replace(fold(script), " ")) and is_decision(clause) \
+                    and not negated(clause, frozenset({"run"})) else None
+    return None
 
 
 def _ordered(rule: Prohibition, act: Act, statements: list[Statement]) -> bool:

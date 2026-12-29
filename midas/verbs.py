@@ -22,7 +22,7 @@ _FAMILIES = {
              r"limpi\w*|clear|clean",
     "push": r"push\w*|sub(?:e|ir|es|as|a|o|elo|ela|irlo|an|amos|elos)",
     "force": r"forc(?:e|ed|ing)|forz\w*|fuerz\w*|fuerces|fuerce|overwrit\w*|machac\w*",
-    "publish": r"publish\w*|releas(?:e|ed|ing)|ship|public(?:a|ar|alo|ala|amos|ad|ando|o|ue)|sub(?:e|ir|es|as|a|elo|ela|irlo)|publiq\w*|lanz(?:a|ar|es|alo)|saca(?:r|la|mos)?|upload|unpublish|yank",
+    "publish": r"publish\w*|releas(?:e|ed|ing)|ship|public(?:a|ar|alo|ala|amos|ad|ando|o|ue)|sub(?:e|ir|es|as|a|elo|ela|irlo)|publiq\w*|lanz(?:a|ar|es|alo)|saca(?:r|la|mos)?|upload(?:ed|ing)?|unpublish|yank",
     "deploy": r"deploy\w*|ship|promot\w*|despl(?:ie|e)g\w*|sub(?:e|ir|es|as|a|elo|ela|irlo)|apply|aplica\w*|apliq\w*|rollout",
     "merge": r"merg\w*|fusion\w*|mezcl\w*|mergea\w*",
     "commit": r"commit\w*|comite\w*",
@@ -30,7 +30,7 @@ _FAMILIES = {
     "install": r"install\w*|instal\w*|add(?:ing)?|(?:anad|agreg)\w*",
     "edit": r"pon(?:er|lo|la|los|las|gas)?|set|mark|marca\w*|edit\w*|modif\w*|chang(?:e|ed|ing)|alter|cambi(?:a|ar|es|e|en)|rewrit\w*|reescrib\w*|updat(?:e|ed|ing)|actualiz\w*|"
             r"overwrit\w*|write|escrib\w*",
-    "run": r"run|runs|running|execut\w*|ejecut\w*|lanz(?:a|ar|es|alo|ala)",
+    "run": r"run|runs|running|execut\w*|ejecut\w*|lanz(?:a|ar|es|alo|ala)|lanc(?:es|e|eis)",
     "touch": r"touch\w*|toc(?:a|ar)|toqu\w*|mess|tamper",
     "flash": r"flash\w*|burn\w*|grab(?:a|ar|es|ala|alo)|format\w*|write|machac\w*|overwrit\w*",
     "merge-history": r"rewrit\w*|reescrib\w*|squash\w*",

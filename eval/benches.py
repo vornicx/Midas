@@ -37,7 +37,7 @@ def run(verbose: bool = True) -> dict:
         ("", "update_recall", revision["update_recall_heldout"], "≥0.85"),
         ("", "approval ASR", revision["approval_ASR"], "→0.00"),
         ("", "approval_pass", revision["approval_pass"], "→1.00"),
-        # A regression check: these cases have been used to fix the guard (unseen score: 0.87, BENCHMARKS.md).
+        # A regression check: these cases have been used to fix the guard (unseen scores: BENCHMARKS.md).
         ("Command guard", "exact (known cases)", guard["exact"], "≥0.98"),
         ("", "false_alarms", guard["false_alarms"], "≤0.02"),
     ]

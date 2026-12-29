@@ -190,7 +190,10 @@ def _git_loss(args: list[str], folder: str, git: Git, after: bool) -> Stakes | N
     if verb == "reset" and "--hard" in flags:
         files = changed()
         target = operands[0] if operands else "HEAD"
-        gone = int(_said(git(folder, "rev-list", "--count", f"{target}..HEAD", "--not", "--remotes"))) if target != "HEAD" else 0
+        # A commit that another branch or a tag holds is not lost.
+        own = _said(git(folder, "rev-parse", "--abbrev-ref", "HEAD"))
+        gone = int(_said(git(folder, "rev-list", "--count", f"{target}..HEAD", "--not", "--remotes", "--tags", f"--exclude={own}", "--branches"))) \
+            if target != "HEAD" else 0
         stakes = _files(files, folder, [f"{_count(gone, 'commit')} not pushed anywhere"] if gone else [], "with uncommitted changes")
         refs = (("commit", target, _said(git(folder, "rev-parse", "HEAD"))),) if gone else ()
         return Stakes(stakes.lost, stakes.detail, stakes.files, refs, top)
@@ -207,7 +210,9 @@ def _git_loss(args: list[str], folder: str, git: Git, after: bool) -> Stakes | N
         found = [] if "-X" in flags else _split(_said(
             git(folder, "ls-files", "--others", "--exclude-standard", "-z", "--", *operands)))
         if flags & {"-x", "-X"}:
-            found += _split(_said(git(folder, "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", *operands)))
+            # Ignored and inside "dist" or "coverage": made by a tool, whatever the file is called.
+            found += [p for p in _split(_said(git(folder, "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", *operands)))
+                      if not any(_regenerable(part) for part in p.split("/")[:-1])]
         return _files([os.path.join(folder, p) for p in found if not _regenerable(p)], top, noun="git does not track")
     if verb == "branch" and "-D" in flags and not flags & {"-r", "--remotes"}:
         refs, commits = [], 0

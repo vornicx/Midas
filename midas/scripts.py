@@ -35,7 +35,7 @@ class Script:
     certain: bool = True  # False when a condition or an argument decides what runs
 
 
-def _read(path: Path) -> str:
+def read_text(path: Path) -> str:
     try:
         if not path.is_file() or path.stat().st_size > MAX_SCRIPT_BYTES:
             return ""
@@ -106,7 +106,7 @@ def _node(program: str, args: list[str], folder: Path) -> list[Script]:
     if not name or not manifest:
         return []
     try:
-        scripts = json.loads(_read(manifest) or "{}").get("scripts")
+        scripts = json.loads(read_text(manifest) or "{}").get("scripts")
     except (ValueError, AttributeError):
         return []
     if not isinstance(scripts, dict):
@@ -165,7 +165,7 @@ def _make(program: str, args: list[str], folder: Path) -> list[Script]:
         (folder / n for n in ("GNUmakefile", "makefile", "Makefile") if (folder / n).is_file()), None)
     if "-n" in args or "--dry-run" in args or path is None:
         return []
-    recipes, default = _recipes(_read(path))
+    recipes, default = _recipes(read_text(path))
     wanted = [w for w in _words(args, ("-C", "-f", "-j", "--directory", "--file", "-d", "--justfile")) if "=" not in w and w in recipes]
     seen: list[str] = []
 
@@ -194,7 +194,7 @@ def _file(program: str, args: list[str], folder: Path) -> list[Script]:
         return []
     if not name:
         return []
-    body = _read(folder / os.path.expanduser(name))
+    body = read_text(folder / os.path.expanduser(name))
     if not body:
         return []
     first = body.split("\n", 1)[0]
@@ -248,6 +248,29 @@ _GIT_COMMANDS = frozenset(
     "show-ref stash status submodule switch symbolic-ref tag update-index update-ref version whatchanged worktree".split())
 
 
+_RUNS_WITH = {("bundle", "exec"), ("poetry", "run"), ("pipenv", "run"), ("pdm", "run"), ("hatch", "run"), ("pnpm", "exec"), ("yarn", "exec")}
+# What each fastlane action publishes, as the command that does the same.
+_LANE_ACTIONS = {"upload_to_testflight": "pilot", "testflight": "pilot", "pilot": "pilot", "upload_to_app_store": "deliver", "appstore": "deliver",
+                 "deliver": "deliver", "upload_to_play_store": "supply", "supply": "supply"}
+
+
+def _lane(args: list[str], folder: Path) -> list[Script]:
+    path = _upwards(folder, "fastlane/Fastfile", "Fastfile")
+    lanes = dict(re.findall(r"^\s*(?:private_)?lane\s+:(\w+)\s+do\b(.*?)(?=^\s*(?:private_)?lane\s+:|\Z)", read_text(path) if path else "",
+                            re.DOTALL | re.MULTILINE))
+    name = next((w for w in _words(args) if w in lanes), "")
+    seen: list[str] = []
+
+    def steps(lane: str) -> list[str]:
+        seen.append(lane)
+        found = []
+        for word in re.findall(r"^\s*(\w+)", lanes[lane], re.MULTILINE):
+            found += [f"fastlane {_LANE_ACTIONS[word]}"] if word in _LANE_ACTIONS else steps(word) if word in lanes and word not in seen else []
+        return found
+
+    return [Script(f"fastlane {name}", "\n".join(steps(name)), folder=str(folder))] if name else []
+
+
 def scripts_of(argv: list[str], folder: str, git: Callable[..., str]) -> list[Script]:
     """The scripts of this project that `argv` runs, or [] when it is not one of theirs."""
     if not argv or not folder or not os.path.isdir(folder):
@@ -257,6 +280,12 @@ def scripts_of(argv: list[str], folder: str, git: Callable[..., str]) -> list[Sc
     try:
         if base in _NODE_RUNNERS and (found := _node(base, args, here)):
             return found
+        if args[1:] and (base, args[0]) in _RUNS_WITH:
+            return scripts_of(args[1:], folder, git)
+        if base == "npx" and args[1:] and args[0] in ("tsx", "ts-node"):
+            return _file(args[0], args[1:], here)
+        if base == "fastlane":
+            return _lane(args, here)
         if base in ("make", "gmake", "just"):
             return _make(base, args, here)
         if base == "git":

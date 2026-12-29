@@ -17,10 +17,10 @@ import re
 import shlex
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .scripts import scripts_of
+from .scripts import read_text, scripts_of
 from .textmatch import act_words, fold
 from .verbs import families, names, split_names
 
@@ -56,6 +56,7 @@ class Site:
     depth: int = 0
     changed: bool = False  # by an earlier command
     saved: bool = False  # see `Act`
+    isolated: bool = False  # in a Python virtual environment
 
 
 _SHELLS = frozenset("bash sh zsh dash ksh fish pwsh powershell cmd".split())
@@ -78,7 +79,9 @@ _SQL_LOSS = re.compile(
     r"\b(?:(drop)\s+(table|database|schema|index|view|collection|user|role)\s+(?:if\s+exists\s+)?([\w.\"`\[\]-]+)"
     r"|(alter)\s+table\s+(?:if\s+exists\s+)?([\w.\"`\[\]-]+)\s+drop\s+(?:column\s+)?(?:if\s+exists\s+)?(?!constraint\b|default\b)([\w.\"`\[\]-]+)"
     r"|(truncate)\s+(?:table\s+)?([\w.\"`\[\]-]+)"
-    r"|(delete)\s+from\s+([\w.\"`\[\]-]+)(\s+where\b(?!\s+(?:1\s*=\s*1|true)\b))?"
+    r"|(delete)\s+(?:(?!from\b)[\w.*]+(?:\s*,\s*[\w.*]+)*\s+)?from\s+([\w.\"`\[\]-]+)"
+    r"((?:\s+(?:as\s+)?(?!where\b|using\b|(?:inner|left|right|cross)\b|join\b)\w+)?\s+"
+    r"(?:where\b(?!\s+(?:1\s*=\s*1|true)\b)|using\b|(?:(?:inner|left|right|cross)\s+)?join\b))?"
     r"|(update)\s+([\w.\"`\[\]-]+)\s+set\b(?![\s\S]*\bwhere\b)"
     r"|(flushall|flushdb|dropdatabase|deletemany)\b)", re.IGNORECASE)
 # Deleting through a language runtime instead of the shell.
@@ -116,7 +119,7 @@ _KINDS = {
     "changes": r"changes?|cambios|work|edits|everything|todo|trabajo|hard|cero|clean|limpio",
     "infrastructure": r"infra\w*|terraform|pulumi|cdk|stack|entorno|environment|env|plan|everything|todo",
     "volumes": r"volum\w*|datos|data|db|database|bd", "history": r"histor\w*", "release": r"", "tag": r"tag\w*|etiqueta\w*",
-    "image": r"", "repo": r"", "secret": r"", "directory": r"", "current": r"", "deploy": r"", "deployment": r"",
+    "mail": r"send\w*|envi\w*|mand\w*|dispar\w*|lanz\w*|post", "image": r"", "repo": r"", "secret": r"", "directory": r"", "current": r"", "deploy": r"", "deployment": r"",
 }
 # Words a rule may use for whatever this program works on.
 _PACKAGES = "package packages paquete paquetes dependency dependencies dependencia dependencias library libreria"
@@ -132,7 +135,7 @@ _CONCEPTS = {
     "ssh": "server box boxes servidor machine", "supabase": "database", "npm": _PACKAGES, "pnpm": _PACKAGES + " npm",
     "yarn": _PACKAGES + " npm", "bun": _PACKAGES + " npm", "poetry": _PACKAGES, "cargo": _PACKAGES, "uv": _PACKAGES,
     "esptool.py": "device board esp32 firmware", "st-flash": "device board firmware", "avrdude": "device board firmware",
-    "pip": "package paquete", "brew": "package paquete", "slack": "slack message messages mensaje mensajes", "s3": "bucket buckets", "gsutil": "bucket buckets", "rm": "folder file directory carpeta fichero archivo",
+    "pip": "package paquete python", "pip3": "package paquete python", "brew": "package paquete", "slack": "slack message messages mensaje mensajes", "s3": "bucket buckets", "gsutil": "bucket buckets", "rm": "folder file directory carpeta fichero archivo",
 }
 
 
@@ -221,7 +224,8 @@ def _only_looks(argv: list[str]) -> bool:
         return False
     if argv[0] == "git":
         words = [a for a in argv[1:] if not a.startswith("-")]
-        return bool(words) and (words[0] in _GIT_LOOKS or words[0] == "reset" and "--hard" in argv)
+        return bool(words) and (words[0] in _GIT_LOOKS or words[:2] in (["stash", "list"], ["stash", "show"], ["worktree", "list"])
+                                or words in (["branch"], ["tag"]) or words[0] == "reset" and "--hard" in argv)
     return argv[0] in _LOOKS
 
 
@@ -336,7 +340,9 @@ def _git(args: list[str], site: Site) -> Act | None:
         return _act("discard changes", f"git {verb} {' '.join(operands)}", "git", "discards uncommitted changes")
     if verb == "worktree" and operands[:1] == ["remove"] and flags & {"-f", "--force"}:
         return _act(f"delete worktree {' '.join(operands[1:])}", "git", "git", "deletes a worktree with its changes")
-    if verb == "clean" and flags & {"-f", "--force"} and not flags & {"-n", "--dry-run"}:
+    if verb == "clean" and flags & {"-n", "--dry-run"}:
+        return None
+    if verb == "clean" and flags & {"-f", "--force"}:
         return _act("clean untracked files", "git delete", "git", "deletes untracked files for good")
     if verb == "branch" and flags & {"-D"}:
         return _act(f"delete branch {' '.join(operands)}", "git", "git", "deletes a branch that may not be merged")
@@ -400,6 +406,22 @@ def _sql_losses(program: str, text: str) -> list[Act]:
 _SQL_WRITE = re.compile(r"\b(insert\s+into|update|alter\s+table|create\s+table|merge\s+into|grant)\s+([\w.\"`]+)", re.IGNORECASE)
 
 
+def _statements(program: str, text: str, words: str) -> list[Act]:
+    """What SQL loses or, if nothing, what it changes."""
+    return _sql(program, text) or [
+        replace(_act(f"update {split_names(m[2])}", f"{m[1]} {program} {words} database sql", program), verbs=frozenset({"edit"}))
+        for m in _SQL_WRITE.finditer(text)]
+
+
+def _fed(args: list[str], site: Site) -> list[tuple[str, str]]:
+    """The files a database client is told to run: `-f changes.sql`, `< dump.sql`."""
+    if site.git is None or "$" in site.folder:
+        return []
+    names = [args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-f", "--file", "<", "-i")]
+    names += [a.split("=", 1)[1] for a in args if a.startswith("--file=")] + [a[1:] for a in args if re.match(r"<[^<(]", a)]
+    return [(n, text) for n in names if "$" not in n and (text := read_text(Path(os.path.expanduser(site.folder), os.path.expanduser(n))))]
+
+
 def _program_acts(argv: list[str], site: Site) -> list[Act]:
     """The acts of one program, each knowing every short argument (`--context prod`). Long quoted
     arguments are prose or code, such as an issue body, and naming a rule in them breaks nothing."""
@@ -411,12 +433,22 @@ def _program_acts(argv: list[str], site: Site) -> list[Act]:
     extra = frozenset(act_words(split_names(f"{short} {concepts}")))
     if flags_global := {"-g", "--global", "global"} & set(argv[1:]):
         concepts += f" global globally globales {len(flags_global)}"
+    if program in ("kubectl", "oc", "helm") and {"-n", "--namespace"} & {a.split("=")[0] for a in argv}:
+        extra |= {"namespac"}
     more = (families("connect") if program in _SQL_PROGRAMS | {"ssh"} else frozenset()) | families(split_names(" ".join(a for a in argv if len(a.split()) == 1 and not a.startswith("-"))))
     if program in ("kubectl", "oc", "helm", "aws", "gcloud", "az") and _MUTATES & {w for a in argv for w in a.split("-")}:
         more |= {"edit"}
     # Verbs seen anywhere in the call help a rule match; an approval must still name the act itself.
     return [replace(a, words=a.words | extra | {f"~{v}" for v in more}) for a in _acts_of_program(argv, site)]
 
+
+# What puts firmware on a board, and with which word.
+_FLASHERS = {
+    "openocd": r"\bprogram\b|\bflash\b", "esptool.py": r"write[_-]flash|erase[_-]flash", "esptool": r"write[_-]flash|erase[_-]flash",
+    "st-flash": r"\bwrite\b|\berase\b", "avrdude": r"-U", "dfu-util": r"-D", "west": r"\bflash\b", "idf.py": r"\bflash\b",
+    "pio": r"\bupload\b", "platformio": r"\bupload\b", "arduino-cli": r"\bupload\b", "probe-rs": r"\b(?:download|run|erase)\b",
+    "nrfjprog": r"--program|--eraseall", "jlinkexe": r".", "picotool": r"\bload\b", "espflash": r"\bflash\b", "bossac": r"-w",
+}
 
 _SHORT_NAMES = {"ns": "namespace", "po": "pod", "svc": "service", "cm": "configmap", "deploy": "deployment", "sts": "statefulset",
                 "pvc": "volume claim", "pv": "volume", "ing": "ingress", "sa": "serviceaccount", "rs": "replicaset", "ds": "daemonset"}
@@ -478,11 +510,11 @@ def _acts_of_program(argv: list[str], site: Site) -> list[Act]:
         return [_act(f"delete {' '.join(map(_target, operands[:-1] or operands))}", joined, program,
                      f"empties {joined}")]
     if program in _SQL_PROGRAMS:
-        if found := _sql(program, " ".join(args)):
+        if found := _statements(program, " ".join(args), joined):
             return found
-        if changes := [replace(_act(f"update {split_names(m[2])}", f"{m[1]} {program} {joined}", program), verbs=frozenset({"edit"}))
-                       for m in _SQL_WRITE.finditer(" ".join(args))]:
-            return changes
+        for name, text in _fed(args, site):
+            if found := _statements(program, text, joined):
+                return [replace(a, script=name, via=_act(f"run {name}", "", program)) for a in found]
         return [_act(f"query {program}", joined, program)]
     if program in ("dropdb", "dropuser"):
         name = operands[-1] if operands else ""
@@ -497,6 +529,12 @@ def _acts_of_program(argv: list[str], site: Site) -> list[Act]:
         act = _act("publish", f"package packages paquete paquetes release {release} {program} {joined} {store}", program,
                    "publishes a release")
         return [replace(act, verbs=act.verbs | {"push", "deploy", "send"} if program in ("fastlane", "eas") else act.verbs)]
+    if program in ("gh-pages", "mkdocs", "ghp-import") and (program != "mkdocs" or first == "gh-deploy") or program == "npx" and first == "gh-pages":
+        return [replace(_act("publish", f"site web pages docs github sitio pagina documentacion {program} {joined}", program, "publishes the site"),
+                        verbs=frozenset({"publish", "deploy", "push"}))]
+    if program in _FLASHERS and re.search(_FLASHERS[program], " ".join(args)):
+        return [replace(_act("flash", f"board device chip firmware placa micro microcontrolador dispositivo {program} {joined}", program),
+                        verbs=frozenset({"flash", *(families("erase") if "erase" in joined else ())}))]
     if program == "gh":
         return [_gh(args, operands)]
     if program in ("terraform", "tofu", "terragrunt", "pulumi", "cdk", "sst"):
@@ -555,6 +593,12 @@ def _acts_of_program(argv: list[str], site: Site) -> list[Act]:
     return [_act(script, joined, program)]
 
 
+_DATABASE_CLIENT = re.compile(r"\b(?:pg|postgres|mysql2?|mariadb|mongodb|mongoose|redis|ioredis|knex|sequelize|typeorm|psycopg2?|pymysql|"
+                              r"asyncpg|sqlalchemy|pymongo|mssql|pyodbc)\b")
+_HOST = re.compile(r"""\b(?:host|hostname|server)['"]?\s*[:=]\s*['"]([\w.-]+)['"]|\b\w+(?:\+\w+)?://[^\s'"@/]*@([\w.-]+)""", re.IGNORECASE)
+_MAILER = re.compile(r"@sendgrid/mail|nodemailer|mailgun|postmark|\bresend\b|\bsmtplib\b|\bsendgrid\b|client-ses|django\.core\.mail|\bmailchimp|"
+                     r"\byagmail\b", re.IGNORECASE)
+_MAILS = re.compile(r"\.(?:send(?:Mail|Multiple|_message|_mail|_email|Email|mail|Batch)?|emails\.send)\s*\(|\bsend_(?:mass_)?mail\(")
 _ON_DISK = frozenset("rmtree removedirs rmSync rmdirSync unlinkSync rm_rf rm_r remove_dir_all remove_entry_secure os.remove os.unlink fs.rm "
                      "File.delete".split())
 
@@ -571,7 +615,13 @@ def _paths_in(expression: str, source: str, depth: int = 0) -> list[str]:
 
 def _code(program: str, source: str) -> list[Act]:
     """Losses in a script passed on the command line or through a heredoc."""
-    acts = _sql(program, source) if re.search(r"execute|query|\braw\b|\.run\(|cursor|\bsql\b", source) else []
+    acts = _statements(program, source, "") if re.search(r"execute|query|\braw\b|\.run\(|cursor|\bsql\b", source) else []
+    if _DATABASE_CLIENT.search(source) and (hosts := " ".join(h[0] or h[1] for h in _HOST.findall(source))):
+        where = frozenset(act_words(split_names(hosts)))
+        acts = [replace(a, words=a.words | where) for a in acts] + [
+            replace(_act("connect database", f"{split_names(hosts)} database sql", program), verbs=frozenset({"connect"}))]
+    if _MAILER.search(source) and _MAILS.search(source):
+        acts.append(_act("send mail", "email emails correo correos newsletter", program, "sends email"))
     for m in _CODE_LOSS.finditer(source):
         call, argument = m.groups()
         if call in _ON_DISK and source[m.start(2) - 1: m.start(2)] not in ("'", '"', "`"):
@@ -734,6 +784,10 @@ def _acts(command: str, site: Site) -> list[Act]:
             found = _acts(shlex.join(inner), replace(site, git=None)) if inner else []
             # Another machine's files, or git told to look elsewhere: not what is in this folder.
             where = "$" if inner or any(a.startswith("GIT_") for a in outer) else site.folder
+            if argv[0] in ("source", ".") and any("activate" in a for a in argv[1:]):
+                site = replace(site, isolated=True)
+            if site.isolated or re.search(r"(?:^|/)\.?v?env/", argv[0]):
+                before |= {"!venv"}
             here = [replace(a, words=a.words | before | (set(act_words(split_names(f"{' '.join(argv[:3])} {_CONCEPTS.get(argv[0], '')}"))) if inner else set()),
                             command=a.command or shlex.join(argv), folder="$" if inner else a.folder or where,
                             after=a.after or site.changed or "xargs" in outer, saved=a.saved or site.saved)
@@ -758,7 +812,8 @@ def _acts(command: str, site: Site) -> list[Act]:
                 acts.append(_act("run downloaded script", f"pipe piped shell bash internet remote curl install {' '.join(commands[i - 1])}", "curl"))
             if program in _SQL_PROGRAMS and i and commands[i - 1][0] in ("echo", "printf"):
                 acts += _sql(program, " ".join(commands[i - 1][1:]))  # echo "DROP …" | psql
-    for how, *path in re.findall(r"(?<![0-9&>])(>>?)\s*([\w./~-]+)|\btee\s+(?:-a\s+)?([\w./~-]+)|\s-o\s+([\w./~-]+)", flat):
+    for how, *path in re.findall(r"(?<![0-9&>])(>>?)\s*([\w./~-]+)|\btee\s+(?:-a\s+)?([\w./~-]+)|\s-o\s+([\w./~-]+)",
+                                re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", "''", flat)):
         target = next(p for p in path if p)
         if not target.startswith("/dev/"):
             acts.append(replace(_act(f"edit {target}", "file", "write", path=target), verbs=frozenset({"edit"}),

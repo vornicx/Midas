@@ -13,11 +13,11 @@ breaking changes only land in a major. Format loosely follows
 ### Added
 - **`midas init --guard`: Midas can stop the agent**, in Claude Code, Codex, Gemini CLI and Copilot CLI. Before each command, edit or MCP call, a hook blocks
   what a saved rule forbids and asks about anything destructive the user did not request. It reads what the
-  user typed from the session, never what the agent wrote. On 140 unseen situations: no false alarm, 87%
-  exact, 15% of the dangerous ones missed. It also asks about what you ruled out for good in an earlier
+  user typed from the session, never what the agent wrote. On 120 unseen situations in real projects:
+  86% exact, 11% of the dangerous ones missed, 10% needless questions. It also asks about what you ruled out for good in an earlier
   chat ("always pnpm, never npm install"). See BENCHMARKS, "The command guard".
-- **The guard looks inside scripts**: npm, pnpm, yarn and bun scripts, make and just targets, shell and Python files,
-  git aliases. Nothing is run to find out.
+- **The guard looks inside scripts**: npm, pnpm, yarn and bun scripts, make and just targets, shell, Python and JavaScript
+  files, git aliases, fastlane lanes, SQL files. Nothing is run to find out.
 - **It asks only if something would be lost**, and says what: it checks git and the disk first.
 - **`midas undo`** brings back files, uncommitted changes, branches, commits and stashes that a command deleted in the
   last week.
