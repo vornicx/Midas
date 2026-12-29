@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -110,3 +112,28 @@ def test_every_warning_is_said_in_spanish_too() -> None:
     vague = ("deletes", "changes {words", "{")
     assert not [r for r in risks if not r.startswith(vague) and not any(k.match(re.sub(r"\{[^{}]*\}", "x", r.replace("{place}", "the database at x").replace(
         "{thing}", "an issue").replace("{noun}", "secret"))) for k in known)]
+
+
+def test_on_windows_the_find_of_git_is_used(tmp_path, monkeypatch) -> None:
+    from midas import project_scope
+
+    for name in ("cmd/git.exe", "usr/bin/find.exe"):  # as Git for Windows is laid out; System32 has an unrelated find.exe
+        (tmp_path / "Git" / name).parent.mkdir(parents=True)
+        (tmp_path / "Git" / name).touch()
+    monkeypatch.setattr(project_scope.shutil, "which", lambda name: str(tmp_path / "Git/cmd" / f"{name}.exe"))
+    look = project_scope._find_program.__wrapped__
+    assert look() == "find" or os.name == "nt"
+    monkeypatch.setattr(project_scope, "os", SimpleNamespace(name="nt"))
+    assert Path(look()) == (tmp_path / "Git/usr/bin/find.exe").resolve()
+    (tmp_path / "Git/usr/bin/find.exe").unlink()
+    assert look() is None
+
+
+def test_find_gets_its_pattern_as_written(tmp_path) -> None:
+    from midas.project_scope import find_files
+
+    for name in ("a.csv", "b.csv", "deep/c.csv"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).touch()
+    found, complete = find_files([".", "-name", "*.csv"], str(tmp_path))
+    assert complete and sorted(found) == ["./a.csv", "./b.csv", "./deep/c.csv"]

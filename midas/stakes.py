@@ -11,13 +11,13 @@ import glob
 import os
 import re
 import shlex
-import subprocess
 import tarfile
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .project_scope import find_files
 from .shellact import _IN_PLACE, Act, _flags, _operands, _regenerable
 
 Git = Callable[..., "str | None"]  # see `project_scope.ask_git`
@@ -236,24 +236,16 @@ def _find(args: list[str], folder: str, git: Git) -> Stakes:
         action = args[at + 1:]
         if action[:1] != ["rm"] or "{}" not in action or action[-1] not in (";", "+") or "-exec" in action or any("$" in a for a in args):
             return Stakes()
-        try:
-            listed = subprocess.run(["find", *args[:at], "-print0"], cwd=folder, capture_output=True, timeout=2, encoding="utf-8", errors="surrogateescape")
-        except (OSError, subprocess.SubprocessError):
-            return Stakes()
-        paths = _split(listed.stdout)
-        if listed.returncode or len(paths) > 200:
+        paths, complete = find_files(args[:at], folder)
+        if not complete or len(paths) > 200:
             return Stakes()
         return _removal([glob.escape(p) if re.search(r"[*?\[]", p) else p for p in paths], folder, git) if paths else Stakes(False)
     if "-delete" not in args or any(a.startswith(("-exec", "-ok", "-fprint", "-fls")) for a in args) or any("$" in a for a in args):
         return Stakes()
-    try:
-        listed = subprocess.run(["find", *(a for a in args if a not in ("-delete", "-print", "-ls")), "-type", "f", "-print0"],
-                                cwd=folder, capture_output=True, timeout=2, encoding="utf-8", errors="surrogateescape")
-    except (OSError, subprocess.SubprocessError):
+    listed, complete = find_files([*(a for a in args if a not in ("-delete", "-print", "-ls")), "-type", "f"], folder)
+    if not complete:
         return Stakes()
-    if listed.returncode:
-        return Stakes()
-    paths = [os.path.normpath(os.path.join(folder, p)) for p in _split(listed.stdout) if not _regenerable(p) or p.endswith(".log")]
+    paths = [os.path.normpath(os.path.join(folder, p)) for p in listed if not _regenerable(p) or p.endswith(".log")]
     if len(paths) > MAX_FILES or not git(folder, "rev-parse", "--show-toplevel"):
         paths = [p for p in paths if not _regenerable(p)]
         return _files(paths, folder)

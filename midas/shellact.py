@@ -16,13 +16,13 @@ import os
 import re
 import json
 import shlex
-import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from .project_scope import find_files
 from .reach import Reach, database_of, is_local, reaches, words_of, writes_to
 from .scripts import Script, always, hooks_of, read_text, scripts_of
 from .textmatch import act_words, fold
@@ -564,12 +564,8 @@ def _reached(args: list[str], site: Site) -> tuple[str, ...]:
     if site.git is None or "$" in site.folder or any("$" in a for a in args):
         return ()
     ends = [i for i, a in enumerate(args) if a in ("-delete", "-exec", "-execdir", "-ok", "-print0", "-print", "-fprint", "-fls", "-okdir")]
-    try:
-        listed = subprocess.run(["find", *args[: ends[0] if ends else None], "-print0"], cwd=os.path.expanduser(site.folder) or None,
-                                capture_output=True, timeout=2, encoding="utf-8", errors="surrogateescape")
-    except (OSError, subprocess.SubprocessError):
-        return ()
-    found = tuple(p for p in listed.stdout.split("\0") if p and "/.git/" not in p)
+    listed, _ = find_files(args[: ends[0] if ends else None], os.path.expanduser(site.folder) or None)
+    found = tuple(p for p in listed if "/.git/" not in p)
     return found if len(found) <= 5000 else ()
 
 

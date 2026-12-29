@@ -23,6 +23,7 @@ breaking changes only land in a major. Format loosely follows
   1.3.0) and lets 35% of the dangerous ones through (57% in 1.3.0). The 86% and 11% published before were on narrower cases.
 
 ### Fixed
+- In Windows, the protection sees which files a `find … -delete` would take. It was starting another program that Windows also calls `find`.
 - Some results were still written as decimals in the documentation.
 
 ## [1.3.0]

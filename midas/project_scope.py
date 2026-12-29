@@ -69,3 +69,24 @@ def project_scope(directory: str | Path) -> ProjectScope:
         prefix = "folder"
     digest = hashlib.sha256(os.fsencode(os.path.normcase(str(identity)))).hexdigest()[:24]
     return ProjectScope(f"{prefix}:{digest}", name, worktree.name or name)
+
+
+@cache
+def _find_program() -> str | None:
+    """Unix's find. Windows has another program of that name in System32, and starts it first: Git for Windows brings the good one."""
+    if os.name != "nt":
+        return "find"
+    above = Path(shutil.which("git") or "").resolve().parents
+    return next((str(f) for folder in list(above)[:4] if (f := folder / "usr/bin/find.exe").is_file()), None)
+
+
+def find_files(args: list[str], folder: str | None) -> tuple[list[str], bool]:
+    """What `find` lists with these conditions, and whether that is all of it."""
+    program = _find_program()
+    env = {**os.environ, "MSYS": "noglob", "CYGWIN": "noglob"}  # on Windows it would expand `*.csv` itself, as a shell does
+    try:
+        listed = subprocess.run([program, *args, "-print0"], cwd=folder, env=env, capture_output=True, timeout=2, encoding="utf-8",
+                                errors="surrogateescape") if program else None
+    except (OSError, subprocess.SubprocessError):
+        return [], False
+    return ([p for p in listed.stdout.split("\0") if p], not listed.returncode) if listed else ([], False)
