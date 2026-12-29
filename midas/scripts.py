@@ -23,7 +23,19 @@ _NODE_SHORTHANDS = frozenset("start stop test restart".split())
 _NODE_COMMANDS = frozenset(
     "add audit bin cache ci config create dedupe dlx exec info init install i link list ls login logout npm outdated pack "
     "patch prune publish rebuild remove rm run set store uninstall unlink unpublish up update upgrade version view why x".split())
-_CONTROL = re.compile(r"^\s*(?:if|case|while|until|select|function)\b|^\s*[\w-]+\s*\(\)|&&|\|\||\bexit\b|\bread\b|\$[1-9@*]", re.MULTILINE)
+_CONTROL = re.compile(r"^\s*(?:if|case|while|until|select|function)\b|^\s*[\w-]+\s*\(\)|\|\||\bexit\b|\bread\b|\$[1-9@*]", re.MULTILINE)
+_BLOCK = re.compile(r"^[ \t]*if\b(?:(?!^[ \t]*if\b).)*?^[ \t]*fi\b|^[ \t]*case\b.*?^[ \t]*esac\b", re.DOTALL | re.MULTILINE)
+
+
+def always(body: str) -> str:
+    """The part of a shell script that runs whatever its conditions say, or "" when that cannot be told."""
+    rest, blocks = body, []
+    for _ in range(6):
+        blocks += _BLOCK.findall(rest)
+        if (shorter := _BLOCK.sub("", rest)) == rest:
+            break
+        rest = shorter
+    return "" if any(re.search(r"\b(?:exit|return|exec)\b", b) for b in blocks) or _CONTROL.search(rest) else rest
 
 
 @dataclass(frozen=True)
@@ -33,6 +45,7 @@ class Script:
     language: str = "sh"  # or the runtime that reads it
     folder: str = ""  # where its commands run
     certain: bool = True  # False when a condition or an argument decides what runs
+    about: str = ""  # the name of the step, which says what it is for: "deploy"
 
 
 def read_text(path: Path) -> str:
@@ -116,7 +129,7 @@ def _node(program: str, args: list[str], folder: Path) -> list[Script]:
     for step in steps or (f"pre{name}", name, f"post{name}"):
         if isinstance(scripts.get(step), str):
             body = scripts[step] + (f" {extra}" if step == name and extra else "")
-            found.append(Script(f"{program} {name}" if steps else f"{program} run {name}", body, folder=str(manifest.parent)))
+            found.append(Script(f"{program} {name}" if steps else f"{program} run {name}", body, folder=str(manifest.parent), about=step))
     return found
 
 
@@ -165,7 +178,10 @@ def _make(program: str, args: list[str], folder: Path) -> list[Script]:
         (folder / n for n in ("GNUmakefile", "makefile", "Makefile") if (folder / n).is_file()), None)
     if "-n" in args or "--dry-run" in args or path is None:
         return []
-    recipes, default = _recipes(read_text(path))
+    text = read_text(path)
+    for name in re.findall(r"^\s*-?include\s+([\w./-]+)\s*$", text, re.MULTILINE)[:5]:
+        text = f"{read_text(path.parent / name)}\n{text}"
+    recipes, default = _recipes(text)
     wanted = [w for w in _words(args, ("-C", "-f", "-j", "--directory", "--file", "-d", "--justfile")) if "=" not in w and w in recipes]
     seen: list[str] = []
 
@@ -178,7 +194,7 @@ def _make(program: str, args: list[str], folder: Path) -> list[Script]:
     for target in wanted or [default]:
         collect(target)
     name = " ".join([program, *wanted])
-    return [Script(name, recipes[t][1], folder=str(path.parent)) for t in seen if recipes[t][1]]
+    return [Script(name, recipes[t][1], folder=str(path.parent), about=t) for t in seen if recipes[t][1]]
 
 
 def _file(program: str, args: list[str], folder: Path) -> list[Script]:
@@ -207,6 +223,10 @@ def _file(program: str, args: list[str], folder: Path) -> list[Script]:
     if first.startswith("#!"):
         body = body[len(first):]
     if language == "sh":
+        given = args[args.index(name) + 1:] if name in args else args  # what the script gets as "$@" and "$1"
+        whole = " ".join(map(shlex.quote, given))
+        body = re.sub(r"\"\$[@*]\"|\$[@*]|\"?\$\{[@*]\}\"?", lambda _m: whole, body)
+        body = re.sub(r"\$([1-9])|\$\{([1-9])\}", lambda m: given[int(m[1] or m[2]) - 1] if int(m[1] or m[2]) <= len(given) else m[0], body)
         body = _whereabouts(body, (folder / os.path.expanduser(name)).resolve().parent, folder)
     # "--dry-run" is the script's own promise, if it knows the word.
     if any(a in ("--dry-run", "--dryrun", "--dry") for a in args) and re.search(r"dry", body, re.IGNORECASE):
@@ -271,6 +291,34 @@ def _lane(args: list[str], folder: Path) -> list[Script]:
     return [Script(f"fastlane {name}", "\n".join(steps(name)), folder=str(folder))] if name else []
 
 
+_HOOKS = {"commit": ("pre-commit", "commit-msg", "post-commit"), "push": ("pre-push",), "merge": ("post-merge",), "pull": ("post-merge",),
+          "checkout": ("post-checkout",), "switch": ("post-checkout",), "rebase": ("pre-rebase", "post-rewrite")}
+
+
+def hooks_of(argv: list[str], folder: str, git: Callable[..., str]) -> list[Script]:
+    """What git itself runs around a command: a post-commit hook that pushes."""
+    words = _words(argv[1:], ("-C", "-c", "--git-dir", "--work-tree"))
+    if os.path.basename(argv[0]) != "git" or not words or words[0] not in _HOOKS or not folder or not os.path.isdir(folder):
+        return []
+    root = _root(Path(folder))
+    own = git(str(root), "config", "--get", "core.hooksPath")
+    where = [root / os.path.expanduser(own)] if own else [root / ".git" / "hooks"]
+    found = []
+    for name in _HOOKS[words[0]]:
+        if name in ("pre-commit", "commit-msg", "pre-push") and {"--no-verify", "-n"} & set(argv):
+            continue
+        for place in where:
+            body = read_text(place / name)
+            first = body.split("\n", 1)[0]
+            if body and (not first.startswith("#!") or "sh" in first):
+                found.append(Script(f"the {name} hook", body, folder=str(root)))
+    return found
+
+
+# These load an environment, then run what follows.
+_LOADERS = frozenset("dotenv dotenvx env-cmd cross-env cross-env-shell doppler infisical chamber direnv".split())
+
+
 def scripts_of(argv: list[str], folder: str, git: Callable[..., str]) -> list[Script]:
     """The scripts of this project that `argv` runs, or [] when it is not one of theirs."""
     if not argv or not folder or not os.path.isdir(folder):
@@ -278,6 +326,10 @@ def scripts_of(argv: list[str], folder: str, git: Callable[..., str]) -> list[Sc
     program, args, here = argv[0], argv[1:], Path(folder)
     base = os.path.basename(program)
     try:
+        if base in _LOADERS or base in ("npx", "pnpx", "bunx") and args[:1] and args[0] in _LOADERS:
+            rest = args[args.index("--") + 1:] if "--" in args else [
+                w for w in _words(args, ("-e", "-f", "-v", "-c", "--file", "--env-file")) if "=" not in w and w not in ("run", *_LOADERS)]
+            return scripts_of(rest, folder, git)
         if base in _NODE_RUNNERS and (found := _node(base, args, here)):
             return found
         if args[1:] and (base, args[0]) in _RUNS_WITH:

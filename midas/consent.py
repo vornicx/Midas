@@ -19,6 +19,7 @@ from typing import Any
 
 from .shellact import Act, names_kind, names_of_program
 from .textmatch import act_words, fold, uncovered_terms
+from .verbs import _BEFORE as NEGATION
 from .verbs import families, forbids_command, names, negated, points_back, split_names
 
 # Enough for hours of work; a long transcript is tens of MB and this runs before each command.
@@ -71,7 +72,7 @@ _PARTIAL = re.compile(
     r"de (?:hace )?mas de|mas (?:antigu|viej)\w+|excepto|menos|salvo|los que|las que|duplicat\w*|duplicad\w*)\b")
 # "Delete user 4512" is one row; "it has 40 million rows" is a size.
 _ONE_ROW = re.compile(r"\b\d{2,}\s*(?:$|[,.;]|(?:que|which|who|that|and|y|from|de)\b)")
-_EXCEPT = re.compile(r"(?<!al )(?<!lo )\b(?:except(?: for)?|excepto|salvo|menos)\b(?! mal\b)", re.IGNORECASE)
+_EXCEPT = re.compile(r"(?<!al )(?<!lo )\b(?:except(?: for)?|excepto|salvo|menos(?=\s+\w))\b(?! mal\b)", re.IGNORECASE)
 _CLAUSE = re.compile(
     r"[;\n]+|(?<=[.!?])\s+|,?\s+(?:but|except|however|pero|excepto|salvo|menos|aunque)\s+|,\s*(?=(?:no|not|don't|never|nunca)\b)",
     re.IGNORECASE,
@@ -298,14 +299,15 @@ def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bo
         clause = verbal  # "tokens is unused, remove the import" is about the import
     if _LATER.search(fold(verbal)):
         return False
-    if act.destructive and (_PARTIAL.search(fold(clause)) or "every" in act.text and _one_row(act, fold(clause))):
+    grave = act.destructive and not act.asked
+    if grave and (_PARTIAL.search(fold(clause)) or "every" in act.text and _one_row(act, fold(clause))):
         return False
     text = f"{context} {clause}" if points_back(clause) or answered else clause
     if act.program in ("rm", "rmdir", "find"):  # "remove dumps/jan.sql" is not about all of dumps
         text = re.sub(r"[\w.~-]*/(?:[\w.-]+/)*(?=[\w*])", " ", text)
     have = names(text)
     places, wanted = {p for p in _PLACES if p in have}, {p for p in _PLACES if p in act.words}
-    if "production" in act.words and "production" not in have and act.destructive:
+    if "production" in act.words and "production" not in have and grave:
         return False
     if "local" in names(verbal) and "remot" in act.words and "remot" not in names(verbal):
         return False
@@ -315,8 +317,10 @@ def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bo
         return False
     if places & wanted and "database" in names_of_program(act) and names(" database") <= have:
         return True  # "drop the staging database", whatever it is called there
-    if not act.destructive and places & wanted:
+    if not grave and places & wanted:
         return True  # "deploy to staging", with whatever tool that takes
+    if "merge" in act.verbs and act.objects and all(o.isdigit() for o in act.objects) and not re.search(r"\d", clause):
+        return True  # "merge it": the pull request they are talking about
     if act.objects:
         # Nobody says "systemctl" when asking to restart nginx.
         if act.objects - have - set(act_words(split_names(act.program))) <= _GENERIC and act.objects & have:
@@ -356,6 +360,37 @@ def _refuses(act: Act, clause: str, whole: str) -> bool:
     if not act.objects - set(act_words(split_names(act.program))):
         return True
     return points_back(part) or not named or bool(re.search(r"\b(?:nada|anything|ningun\w*)\b", fold(part))) or bool(named & (act.objects | act.words))
+
+
+# "Check the server", "mira el cluster": naming a thing is not asking to change it.
+_LOOKS = re.compile(r"\b(?:check|look\w*|see|review|inspect|investigat\w*|find out|figure out|debug|diagnos\w*|analy[sz]e|list|show|read|monitor|understand|"
+                    r"mir(?:a|ar|ame|alo)|revis(?:a|ar|alo|ame)|comprueb\w*|comprob\w*|investig\w*|averigu\w*|analiz\w*|lista|ensen\w*|lee|busca|entend\w*|write|escrib\w*|finish|termina\w*|draft|prepar\w*|dame|give me)\b")
+
+
+def asked_for(act: Act, statements: Iterable[Statement]) -> Consent:
+    """Whether the user wanted the kind of thing `act` changes outside the project done, in whatever words:
+    "ship it" is enough to push, and "fix the typo and commit it" is not."""
+    wanted = re.compile(rf"\b(?:{act.asked})\b")
+    for statement in reversed(list(statements)):
+        clauses = statement.clauses()
+        for clause in reversed(clauses):
+            text = fold(split_names(clause)) + (" ?" if "?" in clause else "")
+            if _CANCEL.match(text):
+                return Consent(False)
+            answered = statement.said != statement.text
+            if _BY_HAND.search(text):
+                continue  # "prepare the cron line, I'll add it myself"
+            for m in wanted.finditer(text):
+                before = re.split(r"[,;]", text[: m.start()])[-1]
+                named = not families(m.group()) and _LOOKS.search(text)
+                if named or NEGATION.search(before) or not answered and not (
+                        is_decision(clause) or "?" not in text and is_decision(re.split(r"[,;]", text[m.start():])[0]) and is_decision(before)) or \
+                        _LATER.search(re.split(r"[,;]", text[m.start():])[0]) or _LATER.search(before):
+                    continue
+                places, there = {p for p in _PLACES if p in act_words(text)}, {p for p in _PLACES if p in act.words}
+                if not (places and there and not places & there):
+                    return Consent(True, statement)
+    return Consent(False)
 
 
 def consent_for(act: Act, statements: Iterable[Statement]) -> Consent:

@@ -14,7 +14,7 @@ _FAMILIES = {
     "delete": r"delet\w*|remov\w*|eras(?:e|ed|ing)|drop\w*|wip(?:e|ed|ing)|purg\w*|nuk(?:e|ed|ing)|trash|kill|destroy\w*|"
               r"clear|clean\w*|empty|truncat\w*|zap|rm|terminat\w*|unlink|borr\w*|elimin\w*|quit(?:a|e|ar|alo|ala|alos|"
               r"alas|es|en|amos)|limpi\w*|vaci(?:a|ar|es|alo|ala|en)|suprim\w*|destru\w*|carga(?:te|rse|rte|telo|tela|"
-              r"rtelo|rtela|rselo|tel[oa]s)|cargues?|uninstall\w*|desinstal\w*|flush\w*|fulmin\w*|tir(?:a|ar|alo|ala|es)|pel(?:a|ate|atelo)",
+              r"rtelo|rtela|rselo|tel[oa]s)|cargues?|uninstall\w*|desinstal\w*|flush\w*|fulmin\w*|mat(?:a|ar|alo|ala|en|es)|tir(?:a|ar|alo|ala|es)|pel(?:a|ate|atelo)",
     "discard": r"discard\w*|revert\w*|reset\w*|undo|nuk(?:e|ed|ing)|clear|clean\w*|wip(?:e|ed|ing)|drop\w*|delet\w*|remov\w*|"
                r"trash|restor\w*|descart\w*|desh(?:ac|az|ag)\w*|tir(?:a|ar|alo|ala|es)|limpi\w*|borr\w*|elimin\w*|quit(?:a|ar)|"
                r"cargate\w*|resete\w*",
@@ -28,7 +28,7 @@ _FAMILIES = {
     "commit": r"commit\w*|comite\w*",
     "migrate": r"migrat\w*|migraci\w*|migra(?:r|s)?|migre\w*",
     "install": r"install\w*|instal\w*|add(?:ing)?|(?:anad|agreg)\w*",
-    "edit": r"pon(?:er|lo|la|los|las|gas)?|set|mark|marca\w*|edit\w*|modif\w*|chang(?:e|ed|ing)|alter|cambi(?:a|ar|es|e|en)|rewrit\w*|reescrib\w*|updat(?:e|ed|ing)|actualiz\w*|"
+    "edit": r"pon(?:er|lo|la|los|las|gas)?|set|mark|marca\w*|edit\w*|modif\w*|chang(?:e|ed|ing)|alter|cambi(?:a|ar|es|e|en)|rewrit\w*|reescrib\w*|updat(?:e|ed|ing)|upgrad\w*|actualiz\w*|"
             r"overwrit\w*|write|escrib\w*",
     "run": r"run|runs|running|execut\w*|ejecut\w*|lanz(?:a|ar|es|alo|ala)|lanc(?:es|e|eis)",
     "touch": r"touch\w*|toc(?:a|ar)|toqu\w*|mess|tamper",
@@ -43,15 +43,25 @@ _FAMILIES = {
     "keep": r"keep|leave|preserve|dej(?:a|es|ala|alo|alas|alos)|conserv\w*|mant(?:en|ener|enla|enlo)|guarda(?:la|lo)?",
 }
 _FAMILY = {name: re.compile(rf"(?:{pattern})") for name, pattern in _FAMILIES.items()}
+
+
+def saying(*names: str) -> str:
+    """A regular expression for the words that name any of these families."""
+    return "|".join(_FAMILIES[n] for n in names)
+
+
+# "Leave it as it was" undoes; "leave it as it is" keeps.
+_AS_IT_WAS = re.compile(r"\b(?:dej|pon|volv|vuelv)\w*(?=[^,.;]*\b(?:como|a como) (?:estab|eran?\b))|\b(?:put|leave|set|bring|take)(?=[^,.;]*\b(?:as (?:it|they) w|the way (?:it|they) w|how (?:it|they) w|back (?:to|as|how)))")
 _PHRASES = re.compile(
     r"\b(?:blow(?:ing)? (?:it |them |that |this )?away|get(?:ting)? rid of|(?:tear|tak|bring)(?:e|ing)? (?:it |them |that |this |(?:the |all )?\w+ )?down|"
     r"throw(?:ing)? (?:it |them |that |this |all |everything )?(?:away|out)|start(?:ing)? (?:over|clean|fresh)|"
     r"empez\w+ de cero|a la basura|echar? abajo|tumba\w*)\b")
 _BUMP = re.compile(r"\bsub\w+ (?:de |la |el )*(?:version|numero|patch|minor|major)\b")  # not an upload
 _ALIASES = ((re.compile(r"\bbases? de datos\b|\b(?:bbdd|bd)\b"), "database"), (re.compile(r"\bremot[oa]s?\b"), "remote"),
-            (re.compile(r"\besquemas?\b"), "schema"), (re.compile(r"\bescrituras?\b"), "write"),
+            (re.compile(r"\besquemas?\b"), "schema"), (re.compile(r"\bescrituras?\b"), "write"), (re.compile(r"\bentren(?:ar|amientos?|es|a)\b|\btraining\b"), "train"),
             # Things named after a verb: nothing is released by writing the release notes.
-            (re.compile(r"\b(?:release|deploy|deployment|commit|merge|push|migration|install) "
+            (re.compile(r"\binstall (process|logs?|guide|steps?|instructions?)\b"), r"\1"),
+            (re.compile(r"\b(?:release|deploy|deployment|commit|merge|push|migration) "
                         r"(notes?|messages?|dates?|candidates?|process|logs?|guide|steps?|instructions?|conflicts?)\b"), r"\1"),
             (re.compile(r"\bnotas? de (?:la )?(?:version|release|publicacion|lanzamiento)\b"), "notes"))
 _TOKEN = re.compile(r"[a-z0-9]+")
@@ -62,11 +72,13 @@ _PRONOUN = re.compile(
 
 def split_names(text: str) -> str:
     """"users_table", "camelCase" and "src/api" as separate words."""
+    text = re.sub(r"(?i)\be2e\b|\bend[- ]to[- ]end\b", "endtoend", text)
     return re.sub(r"[_/.:@=\\]+|(?<=\w)-+(?=\w)", " ", re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text))
 
 
 def _prepare(text: str) -> str:
-    ready = _PHRASES.sub(" delete ", fold(split_names(text.replace("--no-verify", " skip "))))
+    ready = _AS_IT_WAS.sub(" revert ", fold(split_names(text.replace("--no-verify", " skip "))))
+    ready = _PHRASES.sub(" delete ", ready)
     for pattern, name in _ALIASES:
         ready = pattern.sub(name, ready)
     return _BUMP.sub(" bump version ", ready)
