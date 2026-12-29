@@ -303,10 +303,15 @@ def cmd_init(args: argparse.Namespace) -> int:
         results.append(("Claude Code hook", msg))
 
     if getattr(args, "guard", None):
-        from midas.hooks import install_guard
+        from midas.hooks import GUARDED, guard_clients_here, guard_path, install_guard
 
-        results.append(("Claude Code guard", install_guard(
-            _claude_settings_path(), strict=args.guard == "strict", dry=dry, db=custom_db, scoped=scoped)))
+        guarded = ["claude-code", *guard_clients_here()]
+        for client in guarded:
+            try:
+                msg = install_guard(guard_path(client), client, strict=args.guard == "strict", dry=dry, db=custom_db, scoped=scoped)
+            except OSError as exc:
+                msg = f"⚠  left as-is ({exc})"
+            results.append((f"{GUARDED[client]} guard", msg))
 
     if getattr(args, "codex_hook", False):
         from midas.hooks import install_codex_hook
@@ -351,6 +356,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     if getattr(args, "guard", None) and not getattr(args, "claude_hook", False):
         print("\nThe guard follows the rules you save. To have it remember what you type in Claude Code too "
               '("never use npm"), add --claude-hook.')
+    if getattr(args, "guard", None) and "codex" in guarded:
+        print("\nCodex does not run a new hook until you trust it: start it and review the hook when it asks (or use /hooks).")
     if not dry:
         print("Restart your clients to apply. Verify with `midas status`.")
     return 0
@@ -676,10 +683,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
               'SDK is installed but the MCP server is not — `pip install "midas-memory[mcp]"` to expose it')
 
     wired = _wired_clients()
-    from midas.hooks import guard_installed
+    from midas.hooks import GUARDED, guard_installed, guard_path
 
-    if guard_installed(_claude_settings_path()):
-        check(shutil.which("midas-mcp") is not None, "command guard active in Claude Code",
+    if guarded := [name for client, name in GUARDED.items() if guard_installed(guard_path(client), client)]:
+        check(shutil.which("midas-mcp") is not None, f"command guard active in {', '.join(guarded)}",
               "the hook cannot find `midas-mcp`, so commands run unchecked")
     check(bool(wired), f"clients wired: {', '.join(wired) if wired else 'none'}", "run `midas init`")
     for note in _split_settings(db):
@@ -1076,7 +1083,7 @@ def cmd_import(args: argparse.Namespace) -> int:
 # ---- uninstall --------------------------------------------------------------------------------
 
 def cmd_uninstall(args: argparse.Namespace) -> int:
-    from midas.hooks import uninstall_claude_hook, uninstall_codex_hook, uninstall_guard
+    from midas.hooks import GUARDED, guard_path, uninstall_claude_hook, uninstall_codex_hook, uninstall_guard
 
     results: list[tuple[str, str]] = []
     for name, exe, remove, path, key in (
@@ -1092,7 +1099,7 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
         if outcome:
             results.append((name, outcome))
     for name, outcome in (("Claude Code hook", uninstall_claude_hook(_claude_settings_path())),
-                          ("Claude Code guard", uninstall_guard(_claude_settings_path())),
+                          *((f"{name} guard", uninstall_guard(guard_path(client), client)) for client, name in GUARDED.items()),
                           ("Codex hook", uninstall_codex_hook())):
         if outcome != "not installed":
             results.append((name, outcome))
@@ -1191,7 +1198,7 @@ def _when(at: float) -> str:
 def cmd_guard(args: argparse.Namespace) -> int:
     from midas import guard_state
     from midas.enforce import check_call, load_rules, prohibitions
-    from midas.hooks import guard_installed
+    from midas.hooks import GUARDED, guard_installed, guard_path
     from midas.undo import entries, undo_dir
 
     db, what, words = _store_path(args.db), args.action, " ".join(args.words)
@@ -1238,9 +1245,8 @@ def cmd_guard(args: argparse.Namespace) -> int:
             print("no rules apply here. Tell your agent \"remember: never …\", or see the README.")
         return 0
 
-    installed = guard_installed(_claude_settings_path())
-    print(f"{'✓' if installed else '○'}  {'on' if installed else 'off'} in Claude Code"
-          + ("" if installed else " — turn it on with `midas init --guard`"))
+    on = [name for client, name in GUARDED.items() if guard_installed(guard_path(client), client)]
+    print(f"✓  on in {', '.join(on)}" if on else "○  off — turn it on with `midas init --guard`")
     print(f"   {len(rules)} rule{'' if len(rules) == 1 else 's'} in this folder (midas guard rules)")
     week = [e for e in guard_state.history(db) if e["at"] > time.time() - 7 * 86_400]
     denied = sum(e["decision"] == "deny" for e in week)

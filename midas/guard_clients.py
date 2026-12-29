@@ -1,0 +1,164 @@
+"""What differs between the agents the guard can stop: the call they report, the answer they expect and
+the session record where the user's words are.
+
+Claude Code and Copilot CLI can put a question to the user. Codex and Gemini CLI can only refuse, so
+there the agent is told to ask in the chat, and the answer is read from the session record.
+
+Checked against Claude Code, Codex 0.180, Gemini CLI 0.74 and Copilot CLI 1.0.129. Cursor's part follows
+its published schema and has not been run against Cursor.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import Any
+
+from .consent import Statement, json_rows, read_rows, read_transcript
+
+CLIENTS = ("claude-code", "codex", "gemini-cli", "copilot", "cursor")
+_CANNOT_ASK = ("codex", "gemini-cli")
+_ASK_IN_CHAT = (" Do not run it, or anything with the same effect, yet. Ask the user in the chat with a single yes-or-no question that "
+                "says exactly what would be done and to what, and run it again only if they agree.")
+_TOOLS = {"run_shell_command": "Bash", "Shell": "Bash", "write_file": "Write", "replace": "Edit", "Delete": "Delete"}
+
+
+# ---- the call ------------------------------------------------------------------------------------
+
+def as_call(payload: dict[str, Any], client: str) -> dict[str, Any]:
+    """The payload with Claude Code's names for tools and arguments."""
+    call = dict(payload)
+    if client == "cursor" and "tool_name" not in call and "command" in call:  # beforeShellExecution
+        call.update(tool_name="Bash", tool_input={"command": call["command"]})
+    if isinstance(call.get("tool_input"), str):  # Cursor sends an MCP tool's arguments as text
+        try:
+            call["tool_input"] = json.loads(call["tool_input"])
+        except ValueError:
+            pass
+    tool, arguments = call.get("tool_name"), call.get("tool_input")
+    if not isinstance(tool, str) or not isinstance(arguments, dict):
+        return call
+    arguments = dict(arguments)
+    if client == "gemini-cli" and (name := re.match(r"mcp_([^_].*?)_(.+)", tool)):
+        tool = f"mcp__{name[1]}__{name[2]}"
+    elif client == "cursor" and call.get("hook_event_name") == "beforeMCPExecution":
+        tool = f"mcp__cursor__{tool}"
+    elif client == "copilot" and "mcp__" not in tool and "-" in tool:
+        tool = "mcp__{}__{}".format(*tool.rsplit("-", 1))
+    tool = _TOOLS.get(tool, tool)
+    for name, theirs in (("file_path", "path"), ("new_string", "new_str"), ("old_string", "old_str"), ("content", "file_text")):
+        if tool in ("Edit", "Write", "Delete") and theirs in arguments:
+            arguments.setdefault(name, arguments[theirs])
+    if tool == "Delete":
+        tool, arguments = "Bash", {"command": f"rm {_quoted(str(arguments.get('file_path') or ''))}"}
+    if tool == "Bash" and isinstance(arguments.get("dir_path"), str):  # Gemini CLI, relative to the project
+        call["cwd"] = os.path.join(str(call.get("cwd") or ""), arguments["dir_path"])
+    roots = call.get("workspace_roots")
+    if not call.get("cwd") and isinstance(roots, list) and roots:
+        call["cwd"] = str(roots[0])
+    call.setdefault("session_id", call.get("conversation_id"))
+    if client == "copilot" and not call.get("transcript_path") and re.fullmatch(r"[\w-]+", str(call.get("session_id") or "")):
+        home = Path(os.getenv("COPILOT_HOME") or Path.home() / ".copilot").expanduser()
+        call["transcript_path"] = str(home / "session-state" / call["session_id"] / "events.jsonl")
+    return {**call, "tool_name": tool, "tool_input": arguments}
+
+
+def _quoted(path: str) -> str:
+    return "'" + path.replace("'", "'\\''") + "'"
+
+
+# ---- the user's words ----------------------------------------------------------------------------
+
+def _row(who: str, text: Any, at: Any) -> dict[str, Any]:
+    return {"type": who, "timestamp": str(at or ""), "message": {"role": who, "content": text if isinstance(text, str) else ""}}
+
+
+def _texts(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    return "\n".join(str(part["text"]) for part in content or [] if isinstance(part, dict) and isinstance(part.get("text"), str))
+
+
+def _codex(row: dict) -> Iterable[dict]:
+    if row.get("type") != "event_msg":
+        return
+    event = row.get("payload") or {}
+    item = event.get("item") or {}
+    if event.get("type") == "item_completed" and item.get("type") in ("UserMessage", "AgentMessage"):
+        yield _row("user" if item["type"] == "UserMessage" else "assistant", _texts(item.get("content")), row.get("timestamp"))
+    elif event.get("type") in ("user_message", "agent_message"):  # until 2026
+        yield _row("user" if event["type"] == "user_message" else "assistant", event.get("message"), row.get("timestamp"))
+
+
+def _gemini(row: dict) -> Iterable[dict]:
+    for message in row.get("messages") or [row]:  # one JSON document in older versions
+        if isinstance(message, dict) and message.get("type") in ("user", "gemini"):
+            yield _row("user" if message["type"] == "user" else "assistant", _texts(message.get("content")), message.get("timestamp"))
+
+
+def _copilot(row: dict) -> Iterable[dict]:
+    data = row.get("data") or {}
+    if row.get("type") in ("user.message", "assistant.message") and not row.get("agentId") and data.get("source") in (None, "user"):
+        yield _row(row["type"].split(".")[0], data.get("content"), row.get("timestamp"))
+
+
+_READERS: dict[str, tuple[Callable[[dict], Iterable[dict]], tuple[bytes, ...]]] = {
+    "codex": (_codex, (b"UserMessage", b"AgentMessage", b"user_message", b"agent_message")),
+    "gemini-cli": (_gemini, (b'"user"', b'"gemini"')),
+    "copilot": (_copilot, (b"user.message", b"assistant.message")),
+}
+
+
+def _delegated(path: Path) -> bool:
+    """Whether the record is a subagent's: what "the user" says there was written by another agent."""
+    with path.open(encoding="utf-8", errors="replace") as handle:
+        try:
+            first = json.loads(handle.readline())
+        except ValueError:
+            return False
+    details = first.get("payload") if isinstance(first.get("payload"), dict) else first
+    return isinstance(details.get("source"), dict) or details.get("kind") == "subagent"
+
+
+def statements(payload: dict[str, Any], client: str) -> list[Statement]:
+    """What the user said in this session, oldest first. Nothing readable means nothing approved."""
+    path = payload.get("transcript_path")
+    if client == "claude-code" or not path:
+        return read_transcript(path) if client == "claude-code" else []
+    if client not in _READERS or payload.get("agent_id"):
+        return []
+    reader, marks = _READERS[client]
+    try:
+        if _delegated(Path(str(path))):
+            return []
+        # Older versions of Gemini CLI keep one JSON document instead of a row per message.
+        record = [json.loads(Path(str(path)).read_text(encoding="utf-8"))] if str(path).endswith(".json") \
+            else json_rows(Path(str(path)), marks)
+        rows = [out for row in record if isinstance(row, dict) for out in reader(row)]
+    except (OSError, ValueError, AttributeError, TypeError, KeyError):
+        return []
+    # Gemini CLI writes a message again each time it grows.
+    return read_rows(row for row, after in zip(rows, [*rows[1:], None]) if row != after)
+
+
+# ---- the answer ----------------------------------------------------------------------------------
+
+def answer_for(decision: str, reason: str, client: str) -> str:
+    """The JSON the client expects. Silence when there is nothing to object to."""
+    if not decision:
+        return ""
+    if decision == "ask" and client in _CANNOT_ASK:
+        decision, reason = "deny", reason + _ASK_IN_CHAT
+    if client == "gemini-cli":
+        answer: dict[str, Any] = {"decision": decision, "reason": reason}
+    elif client == "cursor":
+        answer = {"permission": decision, "user_message": reason, "agent_message": reason,
+                  "userMessage": reason, "agentMessage": reason}
+    elif client == "copilot":
+        answer = {"permissionDecision": decision, "permissionDecisionReason": reason}
+    else:
+        answer = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision,
+                                         "permissionDecisionReason": reason}}
+    return json.dumps(answer, ensure_ascii=False)

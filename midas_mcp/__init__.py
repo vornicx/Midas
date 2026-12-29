@@ -203,12 +203,14 @@ def _capture_prompt() -> None:
 
 
 def _guard() -> None:
-    """The `PreToolUse` hook. Prints a decision only when it objects."""
+    """The hook before each tool call. Prints a decision only when it objects."""
     import argparse
     import base64
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--guard", choices=("claude-code",), required=True)
+    from midas.guard_clients import CLIENTS
+
+    parser.add_argument("--guard", choices=CLIENTS, required=True)
     parser.add_argument("--db-encoded")
     parser.add_argument("--project-scoped", action="store_true")
     args = parser.parse_args()
@@ -216,7 +218,7 @@ def _guard() -> None:
 
     db = base64.urlsafe_b64decode(args.db_encoded).decode() if args.db_encoded else None
     payload = json.loads(sys.stdin.buffer.read())
-    output = hook_output(check_call(payload, db=memory_db(db), scoped=args.project_scoped))
+    output = hook_output(check_call(payload, db=memory_db(db), scoped=args.project_scoped, client=args.guard), args.guard)
     if output:
         sys.stdout.buffer.write(output.encode())
 

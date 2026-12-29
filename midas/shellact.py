@@ -87,7 +87,8 @@ _CODE_LOSS = re.compile(
 _RUNTIMES = frozenset("python python3 python2 py node nodejs deno bun ruby perl php".split())
 # Where the evidence lives: the rules, the transcript and the hook itself.
 _PROTECTED = re.compile(r"(?:^|[\s'\"=(])(?:~|\$\{?HOME\}?|/root|/home/[\w.-]+|/Users/[\w.-]+)/"
-                        r"(?:\.midas\b|\.claude/(?:projects|settings)|\.claude\.json|\.codex/(?:hooks|sessions|config))")
+                        r"(?:\.midas\b|\.claude/(?:projects|settings)|\.claude\.json|\.codex/(?:hooks|sessions|config)|"
+                        r"\.copilot/(?:hooks|session-state|settings)|\.gemini/(?:settings|tmp/[^/\s]+/chats)|\.cursor/hooks)")
 _WRITES = re.compile(r"open\([^)]*,\s*['\"][wa]|write|execute|unlink|remove|rename|rmtree|replace\(")
 _READS = frozenset("cat head tail less more grep rg ls stat wc jq file diff cd du find echo printf tree sha256sum md5sum".split())
 _SEPARATORS = frozenset(("&&", "||", ";", "|", "|&", "&", "\n", "(", ")", "{", "}"))
@@ -722,9 +723,19 @@ def acts_of(tool: str, arguments: dict[str, Any], branch: Callable[[], str] = la
         if isinstance(command, list):
             command = shlex.join(map(str, command))
         return acts_of_command(str(command or ""), branch, cwd=cwd, temporary=temporary, git=git)
+    if tool == "apply_patch":  # Codex: several files in one text
+        patch, found = str(arguments.get("command") or arguments.get("input") or arguments.get("patch") or ""), []
+        for part in re.split(r"^(?=\*\*\* (?:Add|Update|Delete) File: )", patch, flags=re.MULTILINE)[1:]:
+            verb, path = re.match(r"\*\*\* (\w+) File: (.*)", part).groups()
+            lines = part.splitlines()
+            found += acts_of_command(f"rm {shlex.quote(path.strip())}", branch, cwd=cwd, temporary=temporary) if verb == "Delete" else \
+                acts_of("Edit", {"file_path": path.strip(), "new_string": "\n".join(line for line in lines if line.startswith("+")),
+                                 "old_string": "\n".join(line for line in lines if line.startswith("-"))})
+        return found
     if tool in _FILE_TOOLS:
         path = str(arguments.get("file_path") or arguments.get("notebook_path") or "")
-        if re.search(r"\.claude/(?:projects/|settings)|\.midas/|\.codex/(?:hooks|sessions)", path):
+        if re.search(r"\.claude/(?:projects/|settings)|\.midas/|\.codex/(?:hooks|sessions)|"
+                     r"\.copilot/(?:hooks|session-state)|\.gemini/(?:settings|tmp/[^/]+/chats)|\.cursor/hooks\.json", path):
             return [_tampering(path)]
         verbs, words = {"edit"}, "file fichero archivo"
         added = str(arguments.get("new_string") or arguments.get("content") or "").count("\n")

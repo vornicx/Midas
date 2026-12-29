@@ -219,7 +219,8 @@ def read_rows(rows: Iterable[Any]) -> list[Statement]:
     return statements
 
 
-def _rows(path: Path) -> Iterable[Any]:
+def json_rows(path: Path, marks: tuple[bytes, ...] = (b'"user"', b'"assistant"')) -> Iterable[Any]:
+    """Rows of a JSON-lines record that contain one of `marks`."""
     with path.open("rb") as handle:
         size = handle.seek(0, 2)
         handle.seek(max(0, size - MAX_TRANSCRIPT_BYTES))
@@ -227,7 +228,7 @@ def _rows(path: Path) -> Iterable[Any]:
             handle.readline()  # the first line is cut in half
         for line in handle:
             # Most rows are tool output; parsing only the ones that can matter keeps this fast.
-            if b'"user"' not in line and b'"assistant"' not in line:
+            if not any(mark in line for mark in marks):
                 continue
             try:
                 yield json.loads(line)
@@ -240,7 +241,7 @@ def read_transcript(path: str | Path | None) -> list[Statement]:
     if not path:
         return []
     try:
-        return read_rows(_rows(Path(path)))
+        return read_rows(json_rows(Path(path)))
     except OSError:
         return []
 

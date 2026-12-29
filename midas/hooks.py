@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -148,27 +150,82 @@ def _update_prompt_hook(path: Path, client: str, *, install: bool, dry: bool = F
     return _update_hook(path, owned, add=("UserPromptSubmit", {"hooks": [handler]}) if install else None, dry=dry)
 
 
-def install_guard(settings_path: Path, *, strict: bool = False, dry: bool = False, db: str | None = None,
-                  scoped: bool = False) -> str:
-    """Have Claude Code consult Midas before each command. `strict` also blocks the call when the hook
-    itself cannot run (Claude Code 2.1.295 or later); otherwise the client carries on without it."""
-    handler: dict[str, Any] = {"type": "command", "command": GUARD_COMMAND + _arguments(db, scoped), "timeout": 15}
-    if strict:
+# Where each client keeps its hooks, the event before a tool runs, and the tools worth a look.
+_GUARDS = {
+    "codex": ("PreToolUse", "^(Bash|apply_patch|mcp__.*)$"),
+    "gemini-cli": ("BeforeTool", "^(run_shell_command|write_file|replace|mcp_.*)$"),
+}
+GUARDED = {"claude-code": "Claude Code", "codex": "Codex", "gemini-cli": "Gemini CLI", "copilot": "Copilot CLI"}
+
+
+def guard_path(client: str) -> Path:
+    if client == "codex":
+        return codex_hook_path()
+    if client == "gemini-cli":
+        return Path(os.getenv("GEMINI_CLI_HOME") or Path.home()).expanduser() / ".gemini" / "settings.json"
+    if client == "copilot":
+        return Path(os.getenv("COPILOT_HOME") or Path.home() / ".copilot").expanduser() / "hooks" / "midas-guard.json"
+    return Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser() / "settings.json"
+
+
+def install_guard(settings_path: Path, client: str = "claude-code", *, strict: bool = False, dry: bool = False,
+                  db: str | None = None, scoped: bool = False) -> str:
+    """Have a client consult Midas before each command. `strict` also blocks the call when the hook
+    itself cannot run (Claude Code 2.1.295 or later, Codex and Copilot CLI); otherwise the client
+    carries on without it."""
+    owned = f"midas-mcp --guard {client}"
+    command = owned + _arguments(db, scoped)
+    if client == "copilot":
+        return _copilot_guard(settings_path, command, strict=strict, dry=dry)
+    event, matcher = _GUARDS.get(client, ("PreToolUse", GUARD_MATCHER))
+    handler: dict[str, Any] = {"type": "command", "command": command, "timeout": 15}
+    if client == "gemini-cli":
+        handler = {"name": "midas-guard", **handler, "timeout": 15_000}  # milliseconds, and no way to block on failure
+    elif strict:
         handler["onFailure"] = "block"
-    return _update_hook(settings_path, {"PreToolUse": GUARD_COMMAND}, dry=dry,
-                        add=("PreToolUse", {"matcher": GUARD_MATCHER, "hooks": [handler]}))
+    return _update_hook(settings_path, {event: owned}, dry=dry, add=(event, {"matcher": matcher, "hooks": [handler]}))
 
 
-def uninstall_guard(settings_path: Path) -> str:
-    return _update_hook(settings_path, {"PreToolUse": GUARD_COMMAND})
+def _copilot_guard(path: Path, command: str, *, strict: bool, dry: bool) -> str:
+    """A file of our own. Copilot refuses every command when a hook fails, so unless asked for that
+    (`strict`) a missing `midas-mcp` must not count as a failure."""
+    handler = {"type": "command", "matcher": "[Bb]ash|[Pp]ower[Ss]hell|[Cc]reate|[Ww]rite|[Ee]dit|apply_patch|mcp__.*|.+-.+",
+               "bash": command if strict else f"{command} || true",
+               "powershell": command if strict else f"{command}; exit 0", "timeoutSec": 15}
+    text = json.dumps({"version": 1, "hooks": {"PreToolUse": [handler]}}, indent=2) + "\n"
+    if path.exists() and path.read_text(encoding="utf-8") == text:
+        return "already installed"
+    if dry:
+        return f"would add PreToolUse hook → {path}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    client_config.write(path, text)
+    return f"PreToolUse hook added → {path}"
 
 
-def guard_installed(settings_path: Path) -> bool:
+def uninstall_guard(settings_path: Path, client: str = "claude-code") -> str:
+    if client == "copilot":
+        if not settings_path.exists():
+            return "not installed"
+        settings_path.unlink()
+        return "removed"
+    return _update_hook(settings_path, {_GUARDS.get(client, ("PreToolUse",))[0]: f"midas-mcp --guard {client}"})
+
+
+def guard_installed(settings_path: Path, client: str = "claude-code") -> bool:
+    if client == "copilot":
+        return settings_path.exists()
     try:
-        groups = client_config.load(settings_path)[0].get("hooks", {}).get("PreToolUse") or []
-        return any(str(h.get("command", "")).startswith(GUARD_COMMAND) for g in groups for h in g.get("hooks") or [])
+        groups = client_config.load(settings_path)[0].get("hooks", {}).get(_GUARDS.get(client, ("PreToolUse",))[0]) or []
+        return any(str(h.get("command", "")).startswith(f"midas-mcp --guard {client}") for g in groups for h in g.get("hooks") or [])
     except (OSError, ValueError, AttributeError):
         return False
+
+
+def guard_clients_here() -> list[str]:
+    """Clients on this machine that can be guarded, besides Claude Code."""
+    found = {"codex": codex_hook_path().parent, "gemini-cli": guard_path("gemini-cli").parent,
+             "copilot": guard_path("copilot").parent.parent}
+    return [c for c, home in found.items() if home.is_dir() or c != "gemini-cli" and shutil.which(c)]
 
 
 def install_claude_hook(settings_path: Path, *, dry: bool = False, db: str | None = None,
@@ -182,8 +239,6 @@ def uninstall_claude_hook(settings_path: Path) -> str:
 
 
 def codex_hook_path() -> Path:
-    import os
-
     return Path(os.getenv("CODEX_HOME") or Path.home() / ".codex").expanduser() / "hooks.json"
 
 

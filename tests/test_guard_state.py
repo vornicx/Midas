@@ -112,7 +112,7 @@ def test_the_commands(db, tmp_path, monkeypatch, capsys):
     for text in ("Never force-push to main", "Never be rude", "Never deploy without asking"):
         memory.remember(text, metadata={"code_kind": "forbidden_action"})
     code, out = guard(monkeypatch, capsys, "guard", "--db", db)
-    assert code == 0 and "off in Claude Code" in out and "3 rules in this folder" in out
+    assert code == 0 and "○  off" in out and "3 rules in this folder" in out
     code, out = guard(monkeypatch, capsys, "guard", "rules", "--db", db)
     assert re.search(r"✗  Never force-push", out) and "only commands that mention: rud" in out and re.search(r"\?  Never deploy", out)
     assert "would be blocked" in guard(monkeypatch, capsys, "guard", "test", "git push -f origin main", "--db", db)[1]

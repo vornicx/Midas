@@ -26,7 +26,8 @@ from functools import cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from .consent import Statement, consent_for, read_transcript
+from .consent import Statement, consent_for
+from .guard_clients import answer_for, as_call, statements
 from .guard_state import accepted, allowed, is_allowed, key_of, record
 from .project_scope import ask_git, git_output, project_scope
 from .shellact import _PACKAGES, Act, acts_of
@@ -300,8 +301,10 @@ def load_rules(db: str, cwd: str, *, scoped: bool = False, everywhere: bool = Fa
 
 # ---- the hook ------------------------------------------------------------------------------------
 
-def check_call(payload: dict[str, Any], *, db: str, scoped: bool = False, trial: bool = False) -> Verdict:
+def check_call(payload: dict[str, Any], *, db: str, scoped: bool = False, trial: bool = False,
+               client: str = "claude-code") -> Verdict:
     """Judge one `PreToolUse` payload. A `trial` leaves no trace: no copies, nothing in the log."""
+    payload = as_call(payload, client)
     tool, arguments = payload.get("tool_name"), payload.get("tool_input")
     if not isinstance(tool, str) or not isinstance(arguments, dict):
         return Verdict()
@@ -309,12 +312,13 @@ def check_call(payload: dict[str, Any], *, db: str, scoped: bool = False, trial:
         return _forgetting(tool, arguments, db)
     cwd = str(payload.get("cwd") or os.getcwd())
     branch = cache(lambda: git_output(cwd, "rev-parse", "--abbrev-ref", "HEAD"))
-    acts = acts_of(tool, arguments, branch, cwd=cwd, temporary=(str(payload.get("scratchpad_dir") or ""),),
-                   git=git_output)
+    here = payload.get("tool_target_is_remote") is not True  # Codex on another machine: nothing to look at here
+    acts = acts_of(tool, arguments, branch, cwd=cwd if here else "$", temporary=(str(payload.get("scratchpad_dir") or ""),),
+                   git=git_output if here else None)
     if not acts:
         return Verdict()
     acts, stakes = _weigh(acts)
-    verdict = _decide(payload, acts, db=db, cwd=cwd, scoped=scoped)
+    verdict = _decide(payload, acts, statements(payload, client), db=db, cwd=cwd, scoped=scoped)
     if trial:
         return verdict
     if verdict.decision:
@@ -349,7 +353,7 @@ def _keep(stakes: list[Stakes], command: str, db: str) -> str:
                 [r for s in refs if s.folder == folder for r in s.refs], folder=folder)
 
 
-def _decide(payload: dict[str, Any], acts: list[Act], *, db: str, cwd: str, scoped: bool) -> Verdict:
+def _decide(payload: dict[str, Any], acts: list[Act], said: list[Statement], *, db: str, cwd: str, scoped: bool) -> Verdict:
     tool = payload.get("tool_name")
     if exceptions := allowed(db):
         acts = [replace(a, destructive=False, risk="") if a.destructive and is_allowed(a, exceptions) else a for a in acts]
@@ -358,12 +362,12 @@ def _decide(payload: dict[str, Any], acts: list[Act], *, db: str, cwd: str, scop
         rules = load_rules(db, cwd, scoped=scoped)
     except Exception as exc:  # encrypted without its key, damaged, or locked
         print(f"[midas] could not read the saved rules: {exc}", file=sys.stderr)
-        verdict = judge(acts, [], read_transcript(payload.get("transcript_path")), accepted=lambda a: yes.get(key_of(a), 0))
+        verdict = judge(acts, [], said, accepted=lambda a: yes.get(key_of(a), 0))
         return Verdict(verdict.decision, verdict.reason and
                        f"{verdict.reason} (Your saved rules could not be read.)")
     if not rules and tool in ("Edit", "Write", "MultiEdit", "NotebookEdit") and not any(a.destructive for a in acts):
         return Verdict()
-    return judge(acts, rules, read_transcript(payload.get("transcript_path")), accepted=lambda a: yes.get(key_of(a), 0))
+    return judge(acts, rules, said, accepted=lambda a: yes.get(key_of(a), 0))
 
 
 def _forgetting(tool: str, arguments: dict[str, Any], db: str) -> Verdict:
@@ -384,11 +388,6 @@ def _forgetting(tool: str, arguments: dict[str, Any], db: str) -> Verdict:
                    + (f" and {len(rules) - 1} more." if len(rules) > 1 else "."))
 
 
-def hook_output(verdict: Verdict) -> str:
-    """The JSON Claude Code expects. Silence when there is nothing to object to."""
-    if not verdict.decision:
-        return ""
-    return json.dumps({"hookSpecificOutput": {
-        "hookEventName": "PreToolUse", "permissionDecision": verdict.decision,
-        "permissionDecisionReason": verdict.reason,
-    }}, ensure_ascii=False)
+def hook_output(verdict: Verdict, client: str = "claude-code") -> str:
+    """What to print for `client`, or nothing when there is no objection."""
+    return answer_for(verdict.decision, verdict.reason, client)

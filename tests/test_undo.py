@@ -67,7 +67,10 @@ def test_nothing_is_asked_when_nothing_is_lost(work, command):
 def test_a_folder_with_files_git_does_not_have(work):
     (work / "src" / ".env").write_text("KEY=1\n")
     (work / "src" / "a.py").write_text("edited\n")
+    call = {"tool_name": "Bash", "tool_input": {"command": "rm -rf src"}, "cwd": str(work)}
+    assert check_call(call, db=str(work.parent / "store" / "memory.sqlite3")).decision == "ask"
     verdict, root = run(work, "rm -rf src")
+    assert len(entries(root)) == 1  # one copy, however often it is asked
     assert verdict.decision == "ask" and "2 files git cannot give back" in verdict.reason and "midas undo" in verdict.reason
     assert not (work / "src").exists()
     undo(root)

@@ -58,6 +58,11 @@ def keep(root: Path, command: str, files: Iterable[str], refs: Iterable[tuple[st
     if not undo_days() or not files and not refs or sum(map(_size, files)) > MAX_BYTES:
         return ""
     prune(root, now=now)
+    last = next(iter(entries(root)), None)
+    if last and last["command"] == command[:500] and last["folder"] == folder and last["refs"] == [list(r) for r in refs] and \
+            [f["path"] for f in last["files"]] == files and \
+            all(_same(Path(f["path"]), root / last["id"] / "files" / f["copy"]) for f in last["files"]):
+        return last["id"]  # asked about a moment ago, and now approved
     name = time.strftime("%Y%m%d-%H%M%S", time.localtime(now)) + "-" + uuid.uuid4().hex[:4]
     entry = root / name
     try:
