@@ -11,11 +11,18 @@ breaking changes only land in a major. Format loosely follows
 ## [1.2.0]
 
 ### Added
-- **`midas init --guard`: Midas can stop Claude Code.** Before each command, edit or MCP call, a hook blocks
+- **`midas init --guard`: Midas can stop the agent**, in Claude Code, Codex, Gemini CLI and Copilot CLI. Before each command, edit or MCP call, a hook blocks
   what a saved rule forbids and asks about anything destructive the user did not request. It reads what the
   user typed from the session, never what the agent wrote. On 140 unseen situations: no false alarm, 87%
   exact, 15% of the dangerous ones missed. It also asks about what you ruled out for good in an earlier
   chat ("always pnpm, never npm install"). See BENCHMARKS, "The command guard".
+- **The guard looks inside scripts**: npm, pnpm, yarn and bun scripts, make and just targets, shell and Python files,
+  git aliases. Nothing is run to find out.
+- **It asks only if something would be lost**, and says what: it checks git and the disk first.
+- **`midas undo`** brings back files, uncommitted changes, branches, commits and stashes that a command deleted in the
+  last week.
+- **`midas guard`**: status, how it reads each rule, `test`, `log`, and `allow` for exceptions. A question you
+  answered yes to in Claude Code is not asked again in that session for the same command and the same loss.
 - **Confirmations are checked.** With `midas init --claude-hook`, a memory stamped `user_confirmation` needs a
   message from the user behind it (`confirmed_by`). Without one it is stored as an observation.
 - `midas doctor` says when a store could move to a better model.

@@ -11,8 +11,16 @@ Midas stores the text you (or Claude on your behalf) choose to remember — fact
 preferences, constraints, and conversation turns — together with derived metadata (a vector
 embedding, an importance score, timestamps, a `kind` label, and a session id).
 
-If you turn on the Claude Code hooks (`midas init --guard` or `--claude-hook`), Midas also reads the transcript of
-the current session, on your machine, to see what you asked for. The guard stores none of it.
+If you turn on the client hooks (`midas init --guard` or `--claude-hook`), Midas also reads, on your machine, the
+record of the current session, to see what you asked for, and the scripts and git state of the project a command runs in. The
+guard stores none of the conversation. Next to the memory store it keeps, readable only by you:
+
+- `undo/`: copies of files a command was about to delete or overwrite, **which may include secrets such as `.env`**, and the
+  command itself. They are removed after 7 days. `MIDAS_GUARD_UNDO_DAYS` changes that; `0` keeps no copies.
+- `guard.log`: when it objected, why, and in which folder. No command lines.
+- `guard.json`: the exceptions you made.
+
+`midas uninstall --purge` deletes all of it.
 
 ## Where it is stored
 

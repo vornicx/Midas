@@ -48,9 +48,10 @@ bet, and that bet is what makes it cheap, private, and trustworthy:
   so there's no extraction step that can silently hallucinate a "fact" you never said.
 - **It stays current on its own.** Typed belief revision supersedes the old value instead of piling up
   duplicates; selective forgetting keeps it bounded — all with no LLM.
-- **It can stop the agent, not just advise it.** With `midas init --guard`, Claude Code asks Midas before
-  each command: one that breaks a rule you saved is **blocked**, and one that destroys something you did
-  not ask for **waits for your OK**. A *superseded* memory can't authorize an action at all.
+- **It can stop the agent, not just advise it.** With `midas init --guard`, Claude Code, Codex, Gemini CLI and Copilot CLI ask
+  Midas before each command: one that breaks a rule you saved is **blocked**, one that would lose something you did
+  not ask to lose **waits for your OK**, and what it deletes can be brought back with `midas undo`. A *superseded*
+  memory can't authorize an action at all.
 - **It works in your language.** The default model is multilingual. In Spanish, the memory that answers is among
   the first ten 70% of the time; with the previous version it was 42%.
 - **One file, many tools.** Point Claude Code, Cursor, and your chat app at one SQLite file and they
@@ -159,10 +160,11 @@ per-client paths to keep in sync. An existing `midas` entry keeps the settings y
 ### Stop commands that break your rules
 
 ```bash
-midas init --guard --claude-hook    # Claude Code; the second flag also remembers what you type
+midas init --guard                  # Claude Code, and Codex, Gemini CLI and Copilot CLI if you have them
+midas init --guard --claude-hook    # also remember what you type in Claude Code
 ```
 
-From then on Claude Code asks Midas before every command, file edit and MCP call:
+From then on they ask Midas before every command, file edit and MCP call:
 
 | The agent is about to… | Midas |
 |---|---|
@@ -170,16 +172,27 @@ From then on Claude Code asks Midas before every command, file edit and MCP call
 | do something you once ruled out in a chat (*"always pnpm, never npm install"*) | **asks you**, quoting your words |
 | destroy or publish something you did not ask for (`rm -rf`, `DROP TABLE`, `npm publish`, force push, `terraform destroy`…) | **asks you** first |
 | do something you told it not to do in this session | **asks you**, quoting your words |
-| anything else, or something destructive you did ask for | stays silent |
+| anything else, something destructive you did ask for, or something that would lose nothing | stays silent |
+
+- **It looks inside scripts.** `npm run reset`, `make deploy`, `./clean.sh` or a git alias are judged by what they run.
+- **It checks what is at stake.** `git reset --hard` on a clean tree goes through. On a dirty one the question says
+  *"1 file with uncommitted changes: src/api.py"*.
+- **You can undo.** Files, uncommitted changes, branches, commits and stashes are copied before a command deletes them,
+  and kept for a week: `midas undo` lists them, `midas undo last` brings the latest back.
+- **You can see it and tune it.** `midas guard` shows what it has done, `midas guard rules` how it reads each rule,
+  `midas guard test "docker compose down -v"` what it would say, and `midas guard allow "docker compose down*"` makes an
+  exception. Only you can make one: if the agent tries, you are asked.
 
 It reads **what you typed** from the session itself, so text written by the agent, a tool or another agent
 never counts as your approval. Silence is not permission: your client's own prompts still apply. It adds
-about 0.2–0.45 s per command, uses no model and works offline, in English and Spanish.
+about 0.2–0.45 s per command, uses no model and works offline, in English and Spanish. Codex and Gemini CLI cannot show
+a question of Midas's, so there the agent is told to ask you in the chat. Codex runs a new hook only after you
+trust it in `/hooks`.
 
 **It is a safety net, not a sandbox.** It compares words. In 140 situations written by someone who had never
 seen the code it raised no false alarm and got 87% exactly right; most of the rest were dangerous commands it
 let through ([how it was measured](BENCHMARKS.md#the-command-guard)). Keep your backups and permissions.
-`--guard strict` also stops the commands if Midas itself fails to answer. Only Claude Code is supported for now.
+`--guard strict` also stops the commands if Midas itself fails to answer (not in Gemini CLI, which has no way to).
 
 ### The model, and stores from earlier versions
 
@@ -359,7 +372,8 @@ midas status          # what's wired + the store's record count
 | A client **doesn't see** another's memory | Confirm both point at the same store — `midas status` shows the path; the wiring receipt (`midas status --json`) shows each client's exact command + env. |
 | **Nothing is recalled after changing the model** | Old memories still carry the previous model's vectors. Close your clients and run `midas reindex`. |
 | **Poor recall in Spanish or another language** | The store was created before 1.2 and still uses an English-only model. Close your clients and run `midas reindex`. |
-| **The guard asks about something you did approve** | Say what may be done and to what ("delete the old exports folder") instead of "go ahead". It never treats a vague yes as covering more than the last question. |
+| **The guard asks about something you did approve** | Say what may be done and to what ("delete the old exports folder") instead of "go ahead". It never treats a vague yes as covering more than the last question. For something you do all the time, `midas guard allow "…"`. |
+| **A command deleted something it should not have** | `midas undo` lists what the guard copied in the last week. It covers `rm`, `find -delete` and git; not databases, nor more than 200 MB or 2,000 files at once. |
 | **MCP server won't start** | The SDK is installed but the `[mcp]` extra isn't — `pip install "midas-memory[mcp]"`. `midas doctor` calls this out specifically. |
 
 Still stuck? Open a [bug report](https://github.com/vornicx/Midas/issues/new?template=bug_report.yml)
