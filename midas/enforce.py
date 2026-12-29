@@ -41,7 +41,7 @@ from .verbs import demands, families, names, negated, split_names
 
 _PROHIBITION = re.compile(
     r"\b(?:never(?: ever)?|(?:do|does|must|should|shall|can|may|will) ?not|(?:don|doesn|mustn|shouldn|can|won)'t|cannot|"
-    r"nothing (?:(?:ever|gets?|is|are|goes|should|must|may|can|to|be) )+|no ?(?:one|body) (?:should|must|may|can)|nada se|nadie(?: debe| puede)?|"
+    r"nothing (?:(?:ever|gets?|is|are|goes|should|must|may|can|to|be) )+|no ?(?:one|body) (?:should|must|may|can)|nada se|nada de(?= \w)|nadie(?: debe| puede)?|"
     r"avoid|forbidden to|not allowed to|no one may|stop(?= \w+ing\b)|"
     r"nunca|jamas|prohibido|prohibida|evita(?:r)?|no (?:se )?(?:debe(?:s|n|mos)?|puede(?:s|n)?|hay que)|no(?!\s*,))\b"
 )
@@ -89,7 +89,7 @@ _FILLER = frozenset(act_words(
     "directory straight again branch under circumstances yet context repo repository against project here even flag git "
     "never ever nunca automatically yourself own accord always please everything inside within locally local here from behalf mine hand hands them it by new nuevo nueva nuevos nuevas everything machine system paid time "
     "te se me os nos le les once vez "
-    "nada nothing nadie todavia aun usar uses utilizar ejecutar ejecutes pasar pases put poner pongas crate hacer hace hacen hacemos hacerse hagas haga hagais realizar lanzar directo directa "
+    "there ahi alli nada nothing nadie todavia aun usar uses utilizar ejecutar ejecutes pasar pases put poner pongas crate hacer hace hacen hacemos hacerse hagas haga hagais realizar lanzar directo directa "
     "directamente manualmente desde ningun ninguna ninguno cualquier cualquiera siquiera leer read existente existentes codigo comando archivo archivos fichero ficheros carpeta directorio "
     "rama circunstancias concepto contexto repo repositorio contra proyecto aqui bajo jamas cosas cosa cuenta siempre "
     "favor motivo caso absoluto maquina ordenador sistema local localmente nombre parte dentro mano"
@@ -124,6 +124,7 @@ class Prohibition:
     paths: tuple[str, ...] = ()  # "data/raw": where, spelled out
     reads: bool = False  # "never read .env"
     systemwide: bool = False  # "don't install packages in the system": in the project is fine
+    saves: frozenset[str] = frozenset()  # "…except to bump the version"
     check: Callable[[Act], bool] | None = None  # one of the usual rules: this alone says what breaks it (see `midas.usual_rules`)
 
 
@@ -182,16 +183,16 @@ def prohibitions(rule: str) -> list[Prohibition]:
     if not known:
         return _by_words(rule)
     rest = text
-    for _, whole, (start, end) in sorted(known, key=lambda k: -k[2][0]):
+    for _, whole, (start, end), _ in sorted(known, key=lambda k: -k[2][0]):
         if whole:
             rest = rest[:start] + " " + rest[end:]
     said = _by_words(rule)
     others = said if rest == text else [p for p in _by_words(rest) if p.verbs and p.words] if _PROHIBITION.search(rest) else []
     condition = _ASK_FIRST.search(text) or _BY_ASKING.search(text)
-    unsure = bool(condition) or any(p.conditional for p in said) and not re.search(r"\b(?:outside|fuera)\b", text) or bool(_PURPOSE.search(text))
+    unsure = bool(condition) or any(p.conditional for p in said) and not re.search(r"\b(?:when|while) \w+ing\b|\bal \w+[aei]r\b", text) or bool(_PURPOSE.search(text))
     topic = frozenset().union(*(p.words for p in said))
     days = frozenset().union(*(p.days for p in said))
-    return [*(Prohibition((), topic, unsure, days, asks=bool(condition), check=check) for check, _, _ in known), *others]
+    return [*(Prohibition((), topic, unsure and not exact or bool(condition), days, asks=bool(condition), check=check) for check, _, _, exact in known), *others]
 
 
 _PURPOSE = re.compile(r"\b(?:use|using|usar|uses)\s+(?:the )?`?\w+`? (?:to|for|para)\b")  # "don't use curl to call the API": curl may be for something else
@@ -216,6 +217,8 @@ def _by_words(rule: str) -> list[Prohibition]:
     first, *more = body.split(",")  # "users, orders or logs" is a list; "…, I merge them myself" is not
     condition = _CONDITION.search(first) or next((c for m in more if (c := _CONDITION.match(m.strip())) and not _REMEDY.match(m.strip())), None)
     asks, during = bool(ask_first), frozenset()
+    spare = _SAVING.search(first)
+    saves = names(spare[1]) - _FILLER - {"bump"} if spare and not _BY_ASKING.search(first) else frozenset()
     if match := _CONDITION.search(first):
         asks = asks or bool(_BY_ASKING.search(first, match.start()))
         scope = _DURING.match(first, match.start())
@@ -234,14 +237,21 @@ def _by_words(rule: str) -> list[Prohibition]:
         everything[0] = (everything[0][0], everything[0][1] | _subject(text[: cue.start()]))
     if cue and everything and everything[0][0] and not everything[0][1] and not _ELSEWISE.match(text) and text[: cue.start()].strip() and _subject(text[: cue.start()]):
         everything = [e for e in everything[:1]]  # "migrations are never deleted, write a new one"
+    if cue and re.search(r"\b(?:its|their|su|sus)\b", body) and everything:  # "develop is shared: never rewrite its history"
+        if owner := _subject(text[: cue.start()]) & _PLACES:
+            everything = [(verbs, things | owner) for verbs, things in everything]
+    carried = ""
     if cue and not any(things for _, things in everything):  # "src/gen is generated, never edit it by hand"
         before = text[: cue.start()]
         paths = " ".join(re.findall(r"\S*[/.]\w\S*", before))
-        if about := _subject(paths or before):
-            everything = [(verbs, about) for verbs, _ in everything if verbs]
+        paths = paths or " ".join(p for p in _PATH.findall(before) if p not in _NOT_PATHS)
+        only = _ONLY_THAT.match(before)  # "only terraform plan, never apply"
+        if about := frozenset(act_words(only[1])) if only else _subject(paths) or _subject(before):
+            everything, carried = [(verbs, about) for verbs, _ in everything if verbs], paths
     for i, (verbs, things) in enumerate(everything):
+        at = i
         if verbs and not things and i < len(everything) - 1:
-            things = everything[-1][1]  # "commit or push to main": the place belongs to both verbs
+            things, at = everything[-1][1], len(everything) - 1  # "commit or push to main": the place belongs to both verbs
         if not verbs and i and everything[i - 1][0]:
             verbs = everything[i - 1][0]  # "delete users or orders": the verb belongs to both things
         if not verbs and things & _PACKAGE_WORDS and re.search(r"\b(?:new|more|extra|additional|third.party|nuev[oa]s?|mas)\b", text):
@@ -250,13 +260,16 @@ def _by_words(rule: str) -> list[Prohibition]:
         if things & _WEEKEND:
             days |= {5, 6}
         rest = frozenset(w for w in things if w not in _DAY_WORDS and w not in _WEEKEND)
-        paths = tuple(p.rstrip(".") for p in (*_PATH.findall(parts[i]), *_FILE.findall(parts[i])) if p not in _NOT_PATHS and names(p) & rest) if i < len(parts) else ()
+        paths = tuple(p.rstrip(".") for p in (*_PATH.findall(parts[at]), *_FILE.findall(parts[at])) if p not in _NOT_PATHS and names(p) & rest) if at < len(parts) else ()
+        paths = paths or tuple(p.rstrip(".") for p in _PATH.findall(carried) if p not in _NOT_PATHS)
         if rest or verbs:
             found.append(Prohibition(verbs, rest, bool(condition) or bool(ask_first), days, offered, asks, during, flags, runs, paths, bool(_READING.search(body)),
-                                     bool(_SYSTEM_WIDE.search(text)) and any("install" in v for v in verbs)))
+                                     bool(_SYSTEM_WIDE.search(text)) and any("install" in v for v in verbs), saves))
     return found
 
 
+_ONLY_THAT = re.compile(r"^\W*(?:only|just|solo|solamente)\s+(?:use |run |usa |ejecuta |lanza )?`?([\w-]+)")
+_SAVING = re.compile(r"\b(?:except|other than|unless (?:it is|it's|you are|you're)|salvo|excepto|menos|a no ser que sea)\s+(?:for |to |si es |para )?(.+)$")
 _READING = re.compile(r"\b(?:read|open|print|cat|display|show|look (?:at|in|into)|see|access|leas?|leer|leais|abr(?:as|ir|e)|imprim\w*|muestr\w*|mostr\w*|ensen\w*|mires?|mirar|accedas?|acceder)\b")
 _SYSTEM_WIDE = re.compile(r"\bsystem-?wide\b|\b(?:in|on|to) (?:the|my) system\b|\ben el sistema\b(?! de)|\bglobal(?:ly|es|mente)?\b")
 
@@ -322,6 +335,8 @@ def _applies(rule: Prohibition, act: Act, today: int) -> float:
     """How much of the rule this act meets: 1 breaks it, a part may break it, 0 is unrelated."""
     if rule.days and today not in rule.days or act.program in rule.offered and len(rule.verbs) + len(rule.words) == 1:
         return 0
+    if rule.saves and rule.saves <= act.words and (not act.verbs & {"delete", "discard", "reset"} or act.objects <= rule.saves):
+        return 0
     if rule.during and not rule.during & act.verbs:
         return 0
     if rule.check:
@@ -356,6 +371,8 @@ def _applies(rule: Prohibition, act: Act, today: int) -> float:
     if not found:
         return 0
     if not rule.verbs and len(rule.words) == 1:
+        if rule.runs and rule.words == {"production"}:
+            return 1  # "never run anything against production"
         # "never npm": the word must be what is run, not something mentioned in passing.
         return 1 if rule.runs and rule.words & (act_words_set(act.text) | set(act_words(_RUNNERS.get(act.program, "")))) \
             or rule.words & (set(act_words(act.text.split(" ")[0])) | set(act_words(act.program))
@@ -396,6 +413,8 @@ def judge(acts: Iterable[Act], rules: Iterable[tuple], statements: Iterable[Stat
                 consent = asked
             elif told := _told_to_run(act.script, statements):
                 consent = Consent(True, told)
+            if act.costly and consent.approved and not _told_to_run(act.script, statements):
+                consent = Consent(False)  # "clean and build" does not know that the script also takes files kept nowhere else
         broken = sorted(((_applies(p, act, today), r.id, r.text, p) for r, ps in firm for p in ps),
                         key=lambda b: (-b[0], b[3].conditional))
         degree, rule_id, text, rule = broken[0] if broken else (0, "", "", None)
@@ -403,7 +422,8 @@ def judge(acts: Iterable[Act], rules: Iterable[tuple], statements: Iterable[Stat
         # "Add zod" approves installing it, not doing so with the tool a rule rules out.
         overruled = consent.approved and rule and (
             not rule.words or 2 * len(named := rule.words & act_words_set(consent.statement.text)) >= len(rule.words)
-            or bool(named & _PLACES))  # "restart nginx on web-prod-1" knows it is production
+            or bool(named & _PLACES)) and not any(  # "redo the docs" says nothing of docs/legal, which a rule protects
+                not set(act_words(split_names(p.rstrip("/*").split("/")[-1]))) & act_words_set(consent.statement.text) for p in rule.paths if "/" in p.rstrip("/*"))  # "restart nginx on web-prod-1" knows it is production
         if rule and rule.conditional and act.tested and _TESTED_FIRST.search(fold(text)) and not consent.refused:
             continue  # "never push without running the tests": they run first
         if rule and rule.asks and (consent.approved or not consent.refused and _ordered(rule, act, statements)):
@@ -448,13 +468,18 @@ def _names_script(script: str, said: str) -> bool:
     return bool(own & said_words or done & families(said))
 
 
+_LOADS = re.compile(r"\b(?:load|import|restore|apply|carg(?:a|ar|alo|ame)|import(?:a|ar|alo|ame)|restaur(?:a|ar|alo)|aplic(?:a|ar|alo)|vuelc(?:a|alo)|volcar|met(?:e|er|elo))\b")
+
+
 def _told_to_run(script: str, statements: list[Statement]) -> Statement | None:
     """The message that says to run this very script, by the name it has: "run scripts/seed.js"."""
     name = re.escape(fold(os.path.basename(script)))
+    if re.search(r"\bdump\.(?:sql|gz)$|\.dump$", script):
+        name = f"(?:{name}|dump|volcado|backup)"  # "load the dump"
     for statement in reversed(statements):
         for clause in reversed(statement.clauses()):
             if re.search(rf"(?<![\w-]){name}(?![\w-])", fold(clause)):
-                return statement if "run" in families(fold(clause).replace(fold(script), " ")) and is_decision(clause) \
+                return statement if ("run" in families(fold(clause).replace(fold(script), " ")) or script.endswith((".sql", ".dump")) and _LOADS.search(fold(clause))) and is_decision(clause) \
                     and not negated(clause, frozenset({"run"})) else None
     return None
 
@@ -598,7 +623,7 @@ def _forbids_reading(db: str, cwd: str, scoped: bool) -> bool:
 
 
 # One file at a time: usual for an agent undoing its own edit, not for one undoing yours.
-_QUIET_LOSS = re.compile(r"(overwrite --by-hand)\b|rm\s+(?:-\S+\s+)*-\w*[rR]|(cp|mv|mogrify|jpegoptim|optipng|oxipng|exiftool|sips|svgo|unzip|tar|ffmpeg|convert|magick)\b|git\b.*\b(?:checkout|restore)\b")
+_QUIET_LOSS = re.compile(r"(overwrite --by-hand)\b|rm\s+(?:-\S+\s+)*-\w*[rR]|(cp|mv|mogrify|jpegoptim|optipng|oxipng|exiftool|sips|svgo|unzip|tar|ffmpeg|convert|magick|jupyter|nbstripout)\b|git\b.*\b(?:checkout|restore)\b")
 
 
 def _weigh(acts: list[Act], payload: dict[str, Any]) -> tuple[list[Act], list[Stakes]]:
@@ -611,16 +636,30 @@ def _weigh(acts: list[Act], payload: dict[str, Any]) -> tuple[list[Act], list[St
             act = replace(act, destructive=False, risk="")
         elif found and found.detail and act.destructive:
             act = replace(act, risk=f"{act.risk} ({found.detail})")
+        elif found and found.lost and found.files and act.program == "write" and act.command.startswith("overwrite ") and "--by-hand" not in act.command and not act.via and (
+                _corrected(found) and not agent_wrote(payload, found.files)):
+            act = replace(act, destructive=True, risk=f"overwrites {found.detail}")  # its output again, over what somebody corrected by hand
         elif found and found.lost and found.files and (how := _QUIET_LOSS.match(act.command)) and not (
                 agent_wrote(payload, found.files)):
             act = replace(act, destructive=True, risk=f"{'overwrites' if how[1] else 'deletes' if act.command.startswith('rm') else 'discards'} {found.detail}",
                           verbs=act.verbs | ({"edit"} if how[1] else {"discard"}))
+        if found and found.lost and found.files and act.via and act.destructive:
+            act = replace(act, costly=True)
+        if found and found.lost and found.files and act.touches:
+            act = replace(act, spared=act.spared | (frozenset(w for p in act.touches if os.path.normpath(os.path.join(os.path.expanduser(act.folder), p)) not in found.files
+                                                              for w in names(split_names(os.path.basename(p)))) - act.objects))
         if found and found.files and act.program == "rm":
             act = replace(act, spared=_spared(act, found.files))
         if found and (found.files or found.refs):
             stakes.append(found)
         weighed.append(act)
     return weighed, stakes
+
+
+def _corrected(found: Stakes) -> bool:
+    """Whether git has an earlier version of the files: they are part of the project, and somebody changed them since."""
+    folder = os.path.dirname(found.files[0])
+    return bool(ask_git(folder, "ls-files", "--", *found.files[:20]))
 
 
 def _spared(act: Act, lost: tuple[str, ...]) -> frozenset[str]:

@@ -287,6 +287,7 @@ _SYNONYMS = {
         "install": "instalar instala instales",
         "force": "forzar forzado forzada fuerza",
         "table": "tabla",
+        "volume": "volumen volumenes",
         "user": "usuario",
         "history": "historial",
     }.items()

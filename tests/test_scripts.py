@@ -47,6 +47,7 @@ def project(tmp_path):
         "justfile": "name := 'shop'\n\nwipe:\n    dropdb {{name}}\n",
         "scripts/clean.sh": "#!/bin/bash\nset -e\nTMP=$(mktemp -d)\nrm -rf \"$TMP\"\nrm -rf \"$OUT_DIR\"\nrm -rf uploads\n",
         "scripts/safe.sh": "#!/usr/bin/env bash\nfor f in *.log; do echo $f; done\nrm -rf build node_modules\n",
+        "scripts/unsure.sh": "#!/bin/bash\nif [ -f ready ]; then\n  git push --force origin main\nfi\n",
         "scripts/maybe.sh": "#!/bin/bash\nif [ \"$1\" = prod ]; then\n  git push --force origin main\nfi\n",
         "wipe.py": "import shutil\nshutil.rmtree('uploads')\n",
         "read.py": "print(open('README').read())\n",
@@ -100,7 +101,9 @@ def test_a_rule_cannot_be_dodged_through_a_script(project):
     for command in ("npm run fp", "git fp", "make ship"):
         verdict = decide(project, command, f"run {command}", rules=rule)
         assert verdict.decision == "deny", command
-    assert decide(project, "bash scripts/maybe.sh", rules=rule).decision == "ask"  # it may not get there
+    assert decide(project, "bash scripts/maybe.sh prod", rules=rule).decision == "deny"
+    assert decide(project, "bash scripts/maybe.sh", rules=rule).decision == ""  # it does not get there
+    assert decide(project, "bash scripts/unsure.sh", rules=rule).decision == "ask"  # it may not get there
     assert decide(project, "make build", rules=rule).decision == ""
 
 

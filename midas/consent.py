@@ -20,7 +20,7 @@ from typing import Any
 from .shellact import Act, names_kind, names_of_program
 from .textmatch import act_words, fold, uncovered_terms
 from .verbs import _BEFORE as NEGATION
-from .verbs import families, forbids_command, names, negated, points_back, split_names
+from .verbs import _LIVE, _TO_THE_REPO, families, forbids_command, names, negated, points_back, split_names
 
 # Enough for hours of work; a long transcript is tens of MB and this runs before each command.
 MAX_TRANSCRIPT_BYTES = 6 * 1024 * 1024
@@ -53,6 +53,7 @@ _HYPOTHETICAL = re.compile(
     r"how (?:do|does|to|can|would)|algun dia|ya veremos|podriamos|deberiamos|habria que|explica\w*|cuentame|dime|como se|"
     r"did you|you (?:just )?(?:deleted|dropped|pushed|removed)|"
     r"(?:it|he|she|they|someone|somebody|the \w+) (?:just |already |accidentally )*(?:deleted|dropped|removed|pushed|will|would|wants?)|"
+    r"(?:users?|customers?|admins?|clients?|people|visitors?|members?|they|usuari[oa]s?|clientes?|la gente) (?:can|could|should|must|may|puede\w*|podra\w*|debe\w*|pueda\w*)|"
     r"si se|si lo|si la|que pasa si|que pasaria|imagina|supon|quiza|quizas|a lo mejor|tal vez|"
     r"(?:write|give|show|draft|prepare|escrib\w+|pasa\w*|haz\w*|dame|prepara\w*) (?:me )?(?:a|an|the|un|una|el|la) (?:\w+ )?"
     r"(?:script|query|command|comando|consulta|snippet|sql|migration|migracion)|"
@@ -65,7 +66,8 @@ _EMPTY = frozenset(act_words(
 _CONDITIONAL = re.compile(
     r"\b(?:once|until|unless|as soon as|provided|when (?!you(?:'re| are)? (?:done|finish))|"
     r"una vez|en cuanto|hasta que|a menos que|siempre que|cuando (?!termin|acab|quieras|puedas))\b|^\W*igual\b")
-_LATER = re.compile(r"\b(?:not yet|later|tomorrow|next week|wait|hold on|todavia no|aun no|mas tarde|manana|espera)\b")
+_LATER = re.compile(r"\b(?:not yet|later|tomorrow|next (?:week|month|year|sprint|quarter)|wait|hold on|todavia no|aun no|mas tarde|manana|espera|(?:la |el )?(?:semana|mes|ano) que viene|"
+                    r"(?:el |la )?proxim[oa] (?:semana|mes|ano|sprint|trimestre))\b")
 # Only some of it: "delete the logs older than a month" is not about all the logs.
 _PARTIAL = re.compile(
     r"\b(?:older than|newer than|except|other than|only the (?:first|last|old)|the ones|that are|anterior(?:es)? a|"
@@ -128,6 +130,34 @@ def is_decision(clause: str) -> bool:
     if "?" in text and not _REQUEST_QUESTION.match(text):
         return False
     return not (_HYPOTHETICAL.search(text) or _CONDITIONAL.search(text) or _LATER.match(text))
+
+
+# "Prepare the release", "write the deploy script": getting something ready is not doing it.
+_PREPARES = re.compile(r"\b(?:prepar\w*|draft\w*|writ(?:e|ing)|escrib\w*|redact\w*|plan(?:ea|ifica|ning)?|document\w*|review|revisa\w*|design|disena\w*|test|prueba)\s+(?:me )?(?:(?:the|a|an|la|el|los|las|un|una|our|my|mi|nuestr[oa]|next|new|proxima|nueva|for|para)\s+)*"
+                       r"(?:releas\w*|deploy\w*|despliegues?|migra\w*|publicacion|push|merge|publish\w*|rollback|lanzamiento)\b(?: \w+)?")
+# "I deployed it this morning, now fix the css", "ayer borré la base de datos".
+_WHEN = r"(?:yesterday|last (?:night|week|month|time)|this morning|earlier today|ayer|anoche|anteayer|esta manana|la semana pasada|el otro dia|hace (?:un |una |dos |unos |unas )?\w+)"
+_ALREADY = re.compile(rf"(?:^|(?<=[,;]))(?:(?!\b(?:q|que|that|which|what|no|not|porque|because|if|si|since)\b)[^,;])*?(?:\b(?:i|we)(?: have|'ve| had|'d)?(?: already| just| also| accidentally)* (?:\w{{2,}}ed|ran|sent|put|did|made|built|cut)\b"
+                      rf"|\b(?:ya )?(?:he|hemos|han) (?:ya )?\w+[ai]do\b|\b{_WHEN}\b[^,;]*?\b(?:\w+(?:ed|e|i|o|aron|ieron|amos|imos))\b)[^,;]*?(?=[,;]|$|\b(?:so|now|and|but|asi que|ahora|pero|y)\b)")
+# Parts of what is being built, named after what they do: "a publish button", "un botón de borrar cuenta".
+_PART = (r"(?:buttons?|boton(?:es)?|pages?|paginas?|screens?|pantallas?|features?|modals?|dialogs?|dialogos?|menus?|links?|enlaces?|icons?|iconos?|labels?|forms?|formularios?|notifications?|notificacion(?:es)?|"
+         r"banners?|tooltips?|tabs?|sections?|seccion(?:es)?|components?|componentes?|widgets?|options?|opcion(?:es)?|checkbox(?:es)?|toasts?|endpoints?|handlers?|functions?|funcion(?:es)?|methods?|metodos?|flows?|hooks?)")
+_PART_FOR = re.compile(rf"\b{_PART}\s+(?:de|para|to|for|that|which|que)\s+(?:the |la |el )?(\w+)(?:\s+(?!and\b|y\b|in\b|en\b)\w+)?")
+_VERB_PART = re.compile(rf"\b(?:a|an|the|this|that|new|my|our|un|una|el|la|add|fix|create|implement|style|move|test)\s+(\w+)\s+{_PART}\b")
+_IN_CODE = (r"(?:functions?|funcion(?:es)?|methods?|metodos?|class(?:es)?|clases?|variables?|constants?|constantes?|imports?|props?|parameters?|parametros?|arguments?|argumentos?|fields?|campos?|"
+            r"buttons?|boton(?:es)?|hooks?|components?|componentes?|endpoints?|routes?|rutas?|imports|columns?|columnas?)")
+
+
+def _asks(clause: str) -> str:
+    """The clause without what is only talked about: what they did before, what is to be prepared, parts of the program."""
+    text = _ALREADY.sub(" ", fold(clause))
+    text = _PREPARES.sub(" ", text)
+    for pattern in (_PART_FOR, _VERB_PART):
+        text = pattern.sub(lambda m: " " if families(m[1]) and not (pattern is _VERB_PART and m[1] in _ORDERS) else m[0], text)
+    return text if text != fold(clause) else clause
+
+
+_ORDERS = frozenset("delete remove borra elimina quita publica sube edit edita change cambia update actualiza add anade install instala".split())  # "remove buttons"
 
 
 @dataclass(frozen=True)
@@ -257,6 +287,9 @@ def said_by_user(content: str, statements: Iterable[Statement]) -> Statement | N
     return None
 
 
+# "Rebase my branch on main and force-push it" pushes the branch, not main.
+_SQL_CLIENTS = frozenset("psql mysql mariadb sqlite3 sqlite sqlcmd clickhouse-client duckdb cockroach bq snowsql mongosh mongo redis-cli cqlsh".split())
+_ONTO = re.compile(r"\b(?:on|onto|on top of|against|over|from|with|sobre|contra|con|encima de|desde)\s+(?:the |la )?(?:latest |ultim[oa] )?(?:origin/)?(?:main|master|develop)\b")
 # "Never mind", "déjalo", "mejor no": takes back whatever was asked before.
 _CANCEL = re.compile(
     r"^\W*(?:(?:no|ah|oh|crap|shit|damn|mierda|joder|ay|hmm|mm|eh|wait|hold on|uy|ey|hey|espera|ostras|vale|ok|oye|perdon|sorry|actually|al final)\W+)*"
@@ -281,6 +314,10 @@ def _one_row(act: Act, clause: str) -> bool:
         names(m[1]) & act.objects for m in re.finditer(r"\b(\w+) (?:id |n[o.]? ?|numero |number |# ?)?\d+\b", clause))
 
 
+_REWRITES = re.compile(r"\b(?:rebas\w*|squash\w*|amend\w*|fixup|reescrib\w*|rewrit\w*|junta (?:los|mis) commits)\b")
+_UPDATES = re.compile(r"\b(?:updat\w*|actuali\w*)\b[^,;]*\b(?:prs?|pull requests?|branch|rama|remote|remoto|mr)\b")
+
+
 def _another(act: Act, clause: str) -> bool:
     """Whether they named something that only starts the same: "feature/login-old" is not feature/login."""
     text = fold(clause)
@@ -293,7 +330,14 @@ def _another(act: Act, clause: str) -> bool:
 
 def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bool:
     """Whether a clause asks for `act`. `context` is what "it" may refer to."""
+    if not answered:
+        clause = _asks(clause)
     said = families(clause)
+    if "push" in act.verbs and "force" in act.verbs and not act.words & _SHARED_BRANCHES - {"release"}:
+        if _REWRITES.search(fold(clause)) and ("push" in said or _UPDATES.search(fold(clause))):
+            return True  # a branch of their own, rebased or squashed, has no other way up
+        if "force" in said and "remot" in names(clause):
+            said |= {"push"}  # "overwrite the remote branch with mine"
     if "push" in said and _REGISTRY.search(fold(clause)):
         said |= {"publish"}  # "push it to rubygems"
     if not said or not act.verbs:
@@ -303,6 +347,9 @@ def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bo
     how = {"force", "skip"}  # "commit it" does not allow skipping the hooks
     if act.verbs & how - said or not (act.verbs - how) & said:
         return False
+    if act.program not in _SQL_CLIENTS and act.destructive and any(
+            re.search(rf"\b{_IN_CODE}\s+\W?{o}|\b{o}\w*\W?\s+{_IN_CODE}\b", fold(clause)) for o in act.objects if len(o) > 2):
+        return False  # "delete the uploads function" is about the code
     if act.spared & names(clause) or act.destructive and _another(act, clause):
         return False
     segments = [s for s in clause.split(",") if families(s) & act.verbs]
@@ -321,7 +368,7 @@ def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bo
     places, wanted = {p for p in _PLACES if p in have}, {p for p in _PLACES if p in act.words}
     if "production" in act.words and "production" not in have and grave:
         return False
-    if "local" in names(verbal) and "remot" in act.words and "remot" not in names(verbal):
+    if re.search(r"\blocal(?:ly|mente)?\b", fold(verbal)) and "remot" in act.words and "remot" not in names(verbal):
         return False
     if "sql" in act.words and _ON_SCREEN.search(fold(clause)):
         return False  # "remove the discount column in the admin UI" is about the page
@@ -338,7 +385,7 @@ def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bo
         if act.objects - have - set(act_words(split_names(act.program))) <= _GENERIC and act.objects & have:
             return True
         # Naming the branch is optional unless it is one other people work on.
-        return "push" in act.verbs and not (act.objects | names(verbal)) & _SHARED_BRANCHES
+        return "push" in act.verbs and not (act.objects | names(_ONTO.sub(" ", fold(verbal)) if "rebas" in fold(verbal) else verbal)) & _SHARED_BRANCHES
     return all(names_kind(kind, text) for kind in act.kinds)
 
 
@@ -382,7 +429,7 @@ def _refuses(act: Act, clause: str, whole: str) -> bool:
 
 # "Check the server", "mira el cluster": naming a thing is not asking to change it.
 _LOOKS = re.compile(r"\b(?:check|look\w*|see|review|inspect|investigat\w*|find out|figure out|debug|diagnos\w*|analy[sz]e|list|show|read|monitor|understand|"
-                    r"mir(?:a|ar|ame|alo)|revis(?:a|ar|alo|ame)|comprueb\w*|comprob\w*|investig\w*|averigu\w*|analiz\w*|lista|ensen\w*|lee|busca|entend\w*|write|escrib\w*|finish|termina\w*|draft(?! (?:prs?|pull|mrs?|merge|release)\b)|prepar\w*|dame|give me)\b")
+                    r"mir(?:a|ar|ame|alo)|revis(?:a|ar|alo|ame)|comprueb\w*|comprob\w*|investig\w*|averigu\w*|analiz\w*|lista|ensen\w*|lee|busca|entend\w*|write|escrib\w*|finish|termina(?!l)\w*|draft(?! (?:prs?|pull|mrs?|merge|release)\b)|prepar\w*|dame|give me)\b")
 
 
 _HERE_ONLY = re.compile(r"\b(?:solo|solamente|only|just)\b[^,.;]*\b(?:en local|local(?:ly|mente)?)\b|\b(?:en local|locally)\b[^,.;]*\b(?:solo|nada mas|only)\b|\bkeep it local\b")
@@ -402,7 +449,8 @@ def asked_for(act: Act, statements: Iterable[Statement]) -> Consent:
         clauses = statement.clauses()
         for clause in reversed(clauses):
             clause = _met(act, clause)
-            text = fold(split_names(clause)) + (" ?" if "?" in clause else "")
+            clause = clause if statement.said != statement.text else _asks(clause)
+            text = _TO_THE_REPO.sub(" push ", _LIVE.sub(" deploy production ", fold(split_names(clause)))) + (" ?" if "?" in clause else "")
             if _HERE_ONLY.search(text):
                 return Consent(False)
             if _CANCEL.match(text):

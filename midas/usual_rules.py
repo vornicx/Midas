@@ -6,6 +6,7 @@ what matters is not a word. Each entry here recognises one of those, in English 
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -13,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .reach import is_local
-from .scripts import _root
+from .scripts import _root, read_text
 from .shellact import _RUNS_TESTS, Act, _flags, _operands
 from .textmatch import fold
 from .tools import started
@@ -83,6 +84,41 @@ def _squash(text: str, m: re.Match) -> Check:
     return lambda act: _runs(act, r"^(?:git merge|gh pr merge|glab mr merge)\b.* (?:--squash|-s)\b", r"^gh api .*merge_method=squash")
 
 
+def _amend(text: str, m: re.Match) -> Check:
+    return lambda act: _runs(act, r"^git commit .*--amend\b", r"^git commit .*--fixup=(?:amend|reword)")
+
+
+def _length(text: str, m: re.Match) -> Check:
+    most = int(m["most"])
+    return lambda act: len(message_of(act).split("\n")[0]) > most
+
+
+_TICKET = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b|#\d+")
+
+
+def _ticket(text: str, m: re.Match) -> Check:
+    return lambda act: bool(message_of(act)) and not _TICKET.search(message_of(act))
+
+
+def _signed_off(text: str, m: re.Match) -> Check:
+    return lambda act: act.text == "commit" and bool(message_of(act)) and not {"-s", "--signoff"} & (_flags(_argv(act)[2:]) | set(_argv(act)))
+
+
+def _lowercase(text: str, m: re.Match) -> Check:
+    return lambda act: bool(re.match(r"(?:\w+(?:\([^)]*\))?: )?[A-Z\u00c0-\u00dc][a-z]", message_of(act)))
+
+
+def _tags(text: str, m: re.Match) -> Check:
+    def check(act: Act) -> bool:
+        argv = _argv(act)
+        return argv[:2] == ["git", "tag"] and bool(_operands(argv[2:])) and not {"-l", "--list", "-d", "--delete", "-v", "--contains", "--points-at"} & set(argv) or _runs(act, r"^gh release create\b")
+    return check
+
+
+def _rebases(text: str, m: re.Match) -> Check:
+    return lambda act: _runs(act, r"^git rebase\b(?!.*--(?:abort|continue|skip))", r"^git pull .*(?:--rebase(?!=false)|-r\b)")
+
+
 # ---- branches and pull requests ------------------------------------------------------------------
 
 def new_branch(act: Act) -> str:
@@ -137,8 +173,19 @@ def packages(act: Act) -> list[str]:
     return [w for w in words[at + 1:] if w not in files and not re.match(r"[./~]|\$", w) and w not in ("tidy",)]
 
 
+_FOR_DEVELOPMENT = frozenset(("-D", "--save-dev", "--dev", "--only-dev", "-dev"))
+
+
 def _dependencies(text: str, m: re.Match) -> Check:
-    return lambda act: bool(packages(act)) or bool(act.path and "install" in act.verbs)  # or by hand, in package.json
+    # "Dev dependencies are fine", or a rule about the ones that ship.
+    shipped = bool(re.search(r"\b(?:runtime|prod(?:uction)?|de produccion|en produccion) (?:dep|packages|paquetes)|\bdependencias de (?:produccion|ejecucion)|"
+                             r"\bdev(?:elopment)?[ -]?(?:dependenc\w*|deps) (?:are|is) (?:fine|ok|allowed)|\blas de desarrollo (?:si|valen|puedes|no importan)", text))
+
+    def check(act: Act) -> bool:
+        if shipped and (_FOR_DEVELOPMENT & set(argv := _argv(act)) or re.search(r"--group[ =](?:dev|test|lint)", " ".join(argv))):
+            return False
+        return bool(packages(act)) or bool(act.path and "install" in act.verbs)  # or by hand, in package.json
+    return check
 
 
 _BARE = re.compile(r"(?<=.)(?:@|[=<>~!^]=?|\[).*$")
@@ -181,6 +228,32 @@ def _upgrades(text: str, m: re.Match) -> Check:
             return everything or not named or what in named
         return any(version and (everything or tool == what) for tool, version in _versions(act))
     return check
+
+
+def _major(text: str, m: re.Match) -> Check:
+    def check(act: Act) -> bool:
+        try:
+            held = json.loads(read_text(_root(Path(os.path.expanduser(act.folder or "."))) / "package.json") or "{}")
+            now = {n: v for k in ("dependencies", "devDependencies") for n, v in (held.get(k) or {}).items()}
+        except (ValueError, AttributeError, OSError):
+            now = {}
+        for tool, version in _versions(act):
+            new, old = re.match(r"\d+", version), re.search(r"\d+", str(now.get(tool, "")))
+            if new and old and int(new[0]) > int(old[0]):
+                return True
+        return _runs(act, r"^(?:ncu|npm-check-updates)\b.* -u", r"^npm audit fix .*--force")
+    return check
+
+
+def _own_version(text: str, m: re.Match) -> Check:
+    return lambda act: _runs(act, r"^(?:npm|pnpm|yarn) version (?!.*--json)\S", r"^(?:poetry|hatch|uv|cargo set-version|flit|pdm) ?(?:version|bump)? (?:\d|patch|minor|major|--bump)", r"^(?:bump2version|bumpversion|bump-my-version|standard-version|semantic-release|changeset version)\b")
+
+
+_LOCKFILES = re.compile(r"(?:^|/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|poetry\.lock|uv\.lock|Pipfile\.lock|Cargo\.lock|Gemfile\.lock|composer\.lock|go\.sum|pdm\.lock)$")
+
+
+def _lockfile(text: str, m: re.Match) -> Check:
+    return lambda act: bool(act.verbs & {"delete", "edit"}) and any(_LOCKFILES.search(w) for w in [act.path, *_argv(act)[1:]]) or _runs(act, r"^(?:poetry|uv|pipenv|bundle|pdm) lock\b(?!.*--check)", r"--lockfile-only|--package-lock-only")
 
 
 # ---- running things ------------------------------------------------------------------------------
@@ -250,6 +323,51 @@ def _format_all(text: str, m: re.Match) -> Check:
     return check
 
 
+_SKIPPED = re.compile(r"(?i)-DskipTests\b(?!=false)|-Dmaven\.test\.skip\b(?!=false)|--(?:skip|no)-tests?\b|\s-x\s+(?:test|check)\b|\bSKIP_TESTS?=(?!0|false)")
+
+
+def _skips_tests(text: str, m: re.Match) -> Check:
+    return lambda act: bool(_SKIPPED.search(act.command)) or any(_SKIPPED.match(w) for w in act.words if w.startswith("!"))
+
+
+def _no_where(text: str, m: re.Match) -> Check:
+    verbs = "|".join(v for v in ("delete", "update") if v in text) or "delete|update"
+    return lambda act: any(re.match(rf"(?is)\s*(?:{verbs})\b", s) and not re.search(r"(?i)\bwhere\b", s) for a in _argv(act)[1:] for s in a.split(";"))
+
+
+_ELSEWHERE = frozenset("ssh scp sftp rsync psql mysql mariadb mongosh mongo redis-cli sqlcmd clickhouse-client bq kubectl oc helm aws gcloud az heroku fly flyctl curl http https wget terraform tofu "
+                       "ansible ansible-playbook pg_dump pg_dumpall mysqldump mongodump pg_restore vercel netlify wrangler".split())
+
+
+def _production(text: str, m: re.Match) -> Check:
+    return lambda act: "production" in act.words and (act.program in _ELSEWHERE or act.words & {"ssh", "kubectl", "psql", "mysql"} or act.destructive or "connect" in act.verbs)
+
+
+def _latest(text: str, m: re.Match) -> Check:
+    return lambda act: _runs(act, r"^(?:docker|podman)\b.*:latest\b", r"^(?:docker|podman) (?:buildx )?build\b.* (?:-t|--tag)[ =][^\s:]+(?: |$)")
+
+
+def _browser(text: str, m: re.Match) -> Check:
+    return lambda act: _runs(act, r"^(?:open|xdg-open|start|sensible-browser|google-chrome|firefox)\b.*(?:https?://|\.html?\b)")
+
+
+def _api(text: str, m: re.Match) -> Check:
+    name = m["name"]
+    return lambda act: _program(act) in ("curl", "wget", "http", "https", "httpie", "xh") and any(name in h.lower() for h in re.findall(r"https?://([^/\s\"']+)", act.command))
+
+
+def _documents(text: str, m: re.Match) -> Check:
+    def check(act: Act) -> bool:
+        if not act.path or "$" in act.folder or not re.search(r"\.(?:md|mdx|markdown)$", act.path, re.IGNORECASE):
+            return False
+        return not Path(os.path.expanduser(act.folder or "."), os.path.expanduser(act.path)).exists()
+    return check
+
+
+def _discards(text: str, m: re.Match) -> Check:
+    return lambda act: _runs(act, r"^git checkout (?:\S+ )?-- ", r"^git checkout \.$", r"^git restore (?!--staged(?! .*--worktree))")
+
+
 def _snapshots(text: str, m: re.Match) -> Check:
     return lambda act: _runs(act, r"\b(?:jest|vitest|test\S*|ava)\b.* (?:-u|--update\w*|--ci=false)\b", r"--update-?[sS]napshots?\b", r"--snapshot-update\b", r"\binsta (?:accept|test .*--accept)\b")
 
@@ -287,6 +405,9 @@ def _secrets(text: str, m: re.Match) -> Check:
     def check(act: Act) -> bool:
         argv = _argv(act)
         program, rest = _program(act), _operands(argv[1:])
+        if _runs(act, r"^docker(?:-compose| compose)\b.* config\b(?!.* (?:-q|--quiet|--services|--images|--volumes|--profiles|--no-interpolate|--hash)\b)", r"^docker inspect\b", r"^heroku config(?::get)?\b(?! --help)",
+                 r"^kubectl get secrets?\b.* (?:-o|--output|--template)", r"^gh auth token\b", r"^terraform output\b.*-(?:raw|json)\b", r"^(?:op|vault|pass|doppler) (?:read|kv get|show|secrets)\b"):
+            return True
         return program == "env" and not rest or program == "printenv" and (not rest or any(_SECRET.search(r) for r in rest)) or program in ("export", "set") and not rest or program in ("echo", "printf") and any(
             _SECRET.search(v) for v in re.findall(r"\$\{?(\w+)", " ".join(argv[1:]))) and ">" not in argv or "read" in act.verbs and any(re.search(r"(?:^|/)\.env(?!\.(?:example|sample|template|dist))", t) for t in act.touches)
     return check
@@ -297,7 +418,7 @@ def _sends(text: str, m: re.Match) -> Check:
     return lambda act: bool(re.match(r"sends (?:an )?email|sends a message|tells another application to send" if not mail else r"sends (?:an )?email|tells another application to send|sends a message through .*(?:mail|sendgrid|resend|postmark)", act.risk))
 
 
-_TOOLS = r"(?P<tool>grep|egrep|cat|head|tail|find|sed|awk|ls|echo|env|rm|curl|wget|make|tee)"
+_TOOLS = r"(?P<tool>grep|egrep|cat|head|tail|find|sed|awk|ls|echo|env|rm|curl|wget|make|tee|npx|bunx)"
 
 
 def _tool(text: str, m: re.Match) -> Check:
@@ -323,9 +444,28 @@ _USUAL: tuple[tuple[re.Pattern[str], Callable[[str, re.Match], Check], bool], ..
     (rf"{_NEG}\b(?:emojis?|gitmojis?)\b", _emoji, True),
     (rf"{_NEG}(?:\bco-?author\w*|\battribut\w*|\batribuci\w*|\b(?:sign|firm\w+) (?:the |my |your |los |mis )?commits?\b(?! with gpg)|\b(?:mention|credit|mencion\w*|cit\w*) (?:claude|codex|copilot|(?:the )?ai|la ia|yourself|a claude|any ai)|\bgenerated (?:with|by) (?:claude|codex|copilot|(?:an? )?ai)|\bcoautor\w*)"
      r"[^.;]*", _credit, True),
+    (rf"{_NEG}\bgit (?:checkout|restore)\b[^.;]*\b(?:discard\w*|revert\w*|undo|descart\w*|deshac\w*|revertir)\b", _discards, True),
+    (rf"{_NEG}(?:\bamend\w*|--amend\b)", _amend, True),
+    (rf"\b(?:{_COMMITS}|subjects?|commit titles?|asunto|titulos?)\b[^.;]*?\b(?P<most>[4-9]\d|1[0-2]\d)\b(?: char\w*| caract\w*| letters?| letras)?", _length, True),
+    (rf"\b{_COMMITS}\b[^.;]*\b(?:referenc\w*|includ\w*|start|begin|mention|contain|have|carry|need|incluy\w*|incluir|llev\w*|empez\w*|empiez\w*|mencion\w*)\b[^.;]*\b(?:tickets?|issues?|jira|incidencias?|[a-z]{{2,}}-\d+)\b", _ticket, True),
+    (rf"\b(?:sign(?:ed)?[ -]?off|dco)\b|\bsign\b[^.;]*\b{_COMMITS}\b[^.;]*\s-s\b|\bcommits?\b[^.;]*\s-s\b", _signed_off, True),
+    (rf"\b{_COMMITS}\b[^.;]*\b(?:lower ?case|minusculas?)\b", _lowercase, True),
+    (rf"{_NEG}(?:\btag\b(?! (?:me|anyone|a nadie))|\b(?:create|make|push|crear|crees|hagas|pongas|add)\b(?:\s+\w+){{0,2}}\s+(?:tags?|etiquetas?)\b)", _tags, False),
+    (rf"{_NEG}\b(?:rebas\w*)\b", _rebases, False),
+    (rf"{_NEG}\b(?:bump\w*|upgrad\w*|updat\w*|sub(?:as|ir)|cambi\w*|actuali\w*)\b[^.;]*\b(?:major|mayor(?:es)?)\b[^.;]*", _major, True),
+    (rf"{_NEG}\b(?:bump\w*|chang\w*|touch\w*|sub(?:as|ir)|cambi\w*|toqu\w*|increas\w*|edit\w*)\s+(?:the |la |el )?(?:package |project )?(?:version|numero de version)(?: number)?(?=\s*(?:$|[.,;`])| (?:in|en|del?|of|yourself|tu)\b)", _own_version, False),
+    (rf"{_NEG}\b(?:regenerat\w*|delet\w*|remov\w*|touch\w*|edit\w*|chang\w*|updat\w*|regener\w*|borr\w*|toqu\w*|toc\w*|cambi\w*|modif\w*)\b[^.;]*\block ?-?files?\b", _lockfile, True),
+    (rf"{_NEG}\b(?:delete|update)s?\b[^.;]*\b(?:without|sin)\b[^.;]*\bwhere\b", _no_where, True),
+    (rf"{_NEG}\b(?:access\w*|connect\w*|touch\w*|log ?in\w*|ssh|quer(?:y|ies)|conect\w*|acced\w*|entr(?:es|ar)|toqu\w*|toc\w*)\b[^.;,]*\bprod(?:uction|uccion)?\b", _production, False),
+    (rf"{_NEG}[`:'\"]*\blatest\b", _latest, False),
+    (rf"{_NEG}\b(?:open\w*|launch\w*|abr\w*)\b[^.;]*\b(?:browser|navegador)\b", _browser, True),
+    (rf"{_NEG}\b(?:call\w*|hit\w*|us(?:e|es|ar)|llam\w*|invo\w*)\s+(?:the |la |a la )?(?:real |live )?(?:api (?:of|de) )?(?P<name>(?!api\b|real\b|public\b)[a-z]{{4,}})(?:'s)?(?: api\b|(?<=api de )(?=\W|$))", _api, False),
+    (rf"{_NEG}\b{_MAKE}\b[^.;]*(?:\.mdx?\b|\bmarkdown\b|\b(?:documentation|docs?|readme|documentacion) files?\b|\bficheros de documentacion\b)", _documents, True),
     (r"\bconventional[ -]commits?\b|\bcommits? convencional\w*|\bcommits?\b[^.;]*\bconventional\b", _conventional, True),
     (rf"{_NEG}\b(?:skip\w*|bypass\w*|disabl\w*|salt\w+|desactiv\w*|ignor\w*)\b[^.;]*\b(?:hooks?|husky|pre-?commit|lefthook)\b", _hooks, True),
     (rf"{_NEG}(?:`?git (?:add|stage|commit) (?:-a\w*|--all|\.|-u)(?![\w/])[^.;]*(?:\.(?=`|\s|$))?|\b(?:add|stage|anad\w*) (?:everything|all(?: files| the files| changes)?|todo|todos los ficheros|todos los archivos)\b[^.;]*)", _add_all, True),
+    (r"\b(?:zero|no|sin|cero)[ -]dependenc\w*\b|\bstandard library only\b|\bonly (?:use )?the standard library\b|\bsolo (?:usa(?:mos)? )?la (?:libreria|biblioteca) estandar\b", _dependencies, True),
+    (rf"{_NEG}\b(?:skip\w*|salt\w+|omit\w*|disabl\w*|desactiv\w*)\b[^.;,]*\b(?:tests?|pruebas)\b", _skips_tests, False),
     (rf"{_NEG}\bsquash\w*", _squash, False),
     (rf"{_NEG}\b{_MAKE}\b[^.;,]*\b{_BRANCH}\b", _new_branches, True),
     (rf"\b{_BRANCH}\b[^.;]*\b(?:start|begin|prefix\w*|named?|empez\w*|empiec\w*|empiez\w*|llam\w*|llev\w*|format\w*)\b(?P<names>[^;]*[/-](?=[\s,.;`'\"*<]|$)[^;]*)", _branch_names, True),
@@ -339,7 +479,7 @@ _USUAL: tuple[tuple[re.Pattern[str], Callable[[str, re.Match], Check], bool], ..
     (rf"{_NEG}\b(?:run\w*|execut\w*|appl\w*|ejecut\w*|lanc\w*|lanz\w*|pas(?:es|ar)|apli\w*|corr\w*)\b[^.;]*\bmigra(?:tions?|ciones|cion|te)\b[^.;]*", _migrations, True),
     (rf"{_NEG}\b(?:run\w*|start\w*|launch\w*|arranq\w*|arranc\w*|levant\w*|lanc\w*|lanz\w*|ejecut\w*|inici\w*)\b[^.;]*\b(?:dev|servers?|servidor\w*|long.running)\b", _server, False),
     (rf"{_NEG}\b(?:restart\w*|reinici\w*|reboot\w*)\b(?P<what>[^.;,]*\b(?:servers?|services?|servidor\w*|servicios?)\b[^.;,]*)", _restarts, False),
-    (rf"{_NEG}\b(?:kill\w*|mat(?:es|ar|eis)|terminat\w*|stop)\b[^.;]*\b(?:process\w*|proces\w*)\b", _processes, True),
+    (rf"{_NEG}\b(?:kill\w*|mat(?:es|ar|eis)|terminat\w*|stop)\b[^.;]*\b(?:process\w*|proces\w*|dev server|servidor de desarrollo|ports?|puertos?)\b", _processes, True),
     (rf"{_NEG}`?\brm -(?P<flags>[rRf]+)\b", _removes, True),
     (rf"{_NEG}\b(?:download\w*|descarg\w*|baj(?:es|ar))\b[^.;]*", _downloads, True),
     (rf"{_NEG}(?:\b(?:format\w*|reformat\w*|prettier|black|formate\w*)\b[^.;]*\b(?:whole|entire|all|everything|tod[oa]s?|enter[oa])\b)[^.;]*", _format_all, True),
@@ -353,14 +493,18 @@ _USUAL: tuple[tuple[re.Pattern[str], Callable[[str, re.Match], Check], bool], ..
 ))
 
 
-def usual(text: str) -> list[tuple[Check, bool, tuple[int, int]]]:
-    """The usual rules in `text` (folded): what breaks each, whether it says nothing else, and where it is said."""
+WITH_ITS_CONDITION = frozenset({_no_where, _outside, _skips_tests})  # "without WHERE" is already in what these look at
+
+
+def usual(text: str) -> list[tuple[Check, bool, tuple[int, int], bool]]:
+    """The usual rules in `text` (folded): what breaks each, whether it says nothing else, where it is said,
+    and whether its condition is part of the check."""
     found = []
     for pattern, make, whole in _USUAL:
-        if m := pattern.search(text):
+        if (m := pattern.search(text)) and not (make is _dependencies and re.search(r"\bglobal\w*|\bsystem|\bsistema\b|\bsudo\b", text)):
             if make is _tool:
                 tool = m["tool"] or m["t2"] or m["t3"]
-                found.append((lambda act, tool=tool: _program(act) == tool, whole, m.span()))
+                found.append((lambda act, tool=tool: tool in (_program(act), os.path.basename(act.command.split(" ")[0])), whole, m.span(), False))
             else:
-                found.append((make(text, m), whole, m.span()))
+                found.append((make(text, m), whole, m.span(), make in WITH_ITS_CONDITION))
     return found
