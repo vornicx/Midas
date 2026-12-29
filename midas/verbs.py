@@ -12,7 +12,7 @@ from .textmatch import act_words, fold
 
 _FAMILIES = {
     "delete": r"delet\w*|remov\w*|eras(?:e|ed|ing)|drop\w*|wip(?:e|ed|ing)|purg\w*|nuk(?:e|ed|ing)|trash|kill|destroy\w*|"
-              r"clear|clean\w*|empty|truncat\w*|zap|rm|terminat\w*|unlink|borr\w*|elimin\w*|quit(?:a|e|ar|alo|ala|alos|"
+              r"clear|clean\w*|empty|truncat\w*|zap|prun(?:e|ed|ing)|poda(?:r|lo|la)?|rm|terminat\w*|unlink|borr\w*|elimin\w*|quit(?:a|e|ar|alo|ala|alos|"
               r"alas|es|en|amos)|limpi\w*|vaci(?:a|ar|es|alo|ala|en)|suprim\w*|destru\w*|carga(?:te|rse|rte|telo|tela|"
               r"rtelo|rtela|rselo|tel[oa]s)|cargues?|uninstall\w*|desinstal\w*|flush\w*|fulmin\w*|mat(?:a|ar|alo|ala|en|es)|tir(?:a|ar|alo|ala|es)|pel(?:a|ate|atelo)",
     "discard": r"discard\w*|revert\w*|reset\w*|undo|nuk(?:e|ed|ing)|clear|clean\w*|wip(?:e|ed|ing)|drop\w*|delet\w*|remov\w*|"

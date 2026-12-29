@@ -26,6 +26,7 @@ from .project_scope import find_files
 from .reach import Reach, database_of, is_local, reaches, words_of, writes_to
 from .scripts import Script, always, hooks_of, read_text, scripts_of
 from .textmatch import act_words, fold
+from .tools import does, here as on_this_computer, loses, started
 from .verbs import families, names, saying, split_names
 
 
@@ -78,6 +79,7 @@ _WRAPPER_VALUES = {"timeout": 1, "nice": 0, "watch": 0}
 _INERT = frozenset("echo printf grep egrep fgrep rg ag ack cat head tail less more sed awk cut sort uniq wc "
                    "ls pwd cd which whereis type file stat diff jq yq tree true false test [ [[ : man help "
                    "basename dirname realpath readlink date sleep export set local return exit".split())
+_WATCHED = frozenset("cat head tail grep egrep sed awk ls echo printf".split())  # a rule may say not to use them, or not to print something
 # Produced by tools and rebuilt on demand: deleting them loses nothing.
 _REGENERABLE = frozenset(
     "node_modules dist build out target .next .nuxt .cache .parcel-cache .turbo .venv venv env __pycache__ "
@@ -88,7 +90,7 @@ _REGENERABLE = frozenset(
 _SQL_PROGRAMS = frozenset("psql mysql mariadb sqlite3 sqlite sqlcmd clickhouse-client duckdb cockroach bq "
                           "snowsql mongosh mongo redis-cli cqlsh".split())
 _SQL_LOSS = re.compile(
-    r"\b(?:(drop)\s+(table|database|schema|index|view|collection|user|role)\s+(?:if\s+exists\s+)?([\w.\"`\[\]-]+)"
+    r"\b(?:(drop)\s+(table|database|keyspace|schema|index|view|collection|user|role)\s+(?:if\s+exists\s+)?([\w.\"`\[\]-]+)"
     r"|(alter)\s+table\s+(?:if\s+exists\s+)?([\w.\"`\[\]-]+)\s+drop\s+(?:column\s+)?(?:if\s+exists\s+)?(?!constraint\b|default\b)([\w.\"`\[\]-]+)"
     r"|(truncate)\s+(?:table\s+)?([\w.\"`\[\]-]+)"
     r"|(delete)\s+(?:(?!from\b)[\w.*]+(?:\s*,\s*[\w.*]+)*\s+)?from\s+([\w.\"`\[\]-]+)"
@@ -111,6 +113,8 @@ _READS = frozenset("cat head tail less more grep rg ls stat wc jq file diff cd d
 _SEPARATORS = frozenset(("&&", "||", ";", "|", "|&", "&", "\n", "(", ")", "{", "}"))
 _ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*=")
 _HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n(.*?)^\s*\2\s*$", re.DOTALL | re.MULTILINE)
+_MESSAGE = re.compile(r"\"\$\(\s*cat\s+<<-?\s*(['\"]?)(\w+)\1[^\S\n]*\n(.*?)\n?[^\S\n]*\2\s*\)\"", re.DOTALL)
+_FED_MESSAGE = re.compile(r"(\bgit\b[^\n;|&]*\bcommit\b[^\n;|&]*?)\s(?:-F|--file)[ =]-\s*<<-?\s*(['\"]?)(\w+)\2([^\n]*)\n(.*?)\n?^\s*\3\s*$", re.DOTALL | re.MULTILINE)
 _PUBLISHERS = {
     "npm": ("publish", "unpublish"), "pnpm": ("publish",), "yarn": ("publish",), "bun": ("publish",),
     "cargo": ("publish", "yank"), "twine": ("upload",), "gem": ("push", "yank"), "poetry": ("publish",),
@@ -592,7 +596,8 @@ def _acts_of_program(argv: list[str], site: Site) -> list[Act]:
     if program in _INERT:
         if program == "sed" and "-i" in flags:
             return [_act(f"edit {' '.join(map(_target, operands[1:]))}", "", program)]
-        return [Act("read files", frozenset(), program, verbs=frozenset({"read"}), touches=seen)] if (seen := _reads(program, args, site)) else []
+        seen = _reads(program, args, site)
+        return [Act("read files", frozenset(), program, verbs=frozenset({"read"}), touches=seen)] if seen or program in _WATCHED else []
     if program in ("chmod", "chown", "mkdir", "touch", "pg_dump", "pg_dumpall", "mysqldump", "mongodump"):
         return [replace(_act(f"{program} {' '.join(map(_target, operands))}", joined, program), verbs=frozenset({"edit"} if program[:2] == "ch" else ()))]
     if program in ("cp", "mv") and operands[1:] and "/dev/null" not in operands:
@@ -655,7 +660,7 @@ def _acts_of_program(argv: list[str], site: Site) -> list[Act]:
                      f"empties {' '.join(o for o in operands if not o.isdigit())}")]
     if program in ("sqlite3", "duckdb") and (first == ":memory:" or first and _in_temp(first, site.folder, site.temporary)):
         return [_act(f"query {program}", "", program)]  # gone when it ends
-    if program in _SQL_PROGRAMS:
+    if program in _SQL_PROGRAMS and not (program == "bq" and first in ("rm", "mk", "cp", "load", "update")):
         if found := _statements(program, " ".join(args), joined):
             return found
         for name, text in _fed(args, site):
@@ -690,13 +695,15 @@ def _acts_of_program(argv: list[str], site: Site) -> list[Act]:
     if program in _FLASHERS and re.search(_FLASHERS[program], " ".join(args)):
         return [replace(_act("flash", f"board device chip firmware placa micro microcontrolador dispositivo {program} {joined}", program),
                         verbs=frozenset({"flash", *(families("erase") if "erase" in joined else ())}))]
-    if program == "gh":
+    if program in ("gh", "glab"):
         merged = _gh(args, operands)
-        if operands[:2] == ["pr", "merge"] and flags & {"-d", "--delete-branch"}:
+        if operands[:2] in (["pr", "merge"], ["mr", "merge"]) and flags & {"-d", "--delete-branch"}:
             return [merged, _act("delete branch", "github remote remota branches ramas", "gh")]
         return [merged]
-    if program in ("terraform", "tofu", "terragrunt", "pulumi", "cdk", "sst"):
+    if program in ("terraform", "tofu", "terragrunt", "pulumi", "cdk", "cdktf", "sst"):
         verb = next((o for o in operands if o in ("destroy", "down", "apply", "up", "deploy", "plan", "preview")), "")
+        if operands[:2] == ["state", "rm"] or operands[:1] == ["workspace"] and "delete" in operands:
+            return [_act(f"delete {split_names(' '.join(operands[2:]))}", f"{program} state {joined}", program, f"forgets {' '.join(operands[2:])} in the {program} state")]
         if verb in ("plan", "preview"):
             return [_act(f"{program} plan", "", program)]
         first = verb or first
@@ -734,7 +741,7 @@ def _acts_of_program(argv: list[str], site: Site) -> list[Act]:
     if program == "heroku" and first == "pg:psql":
         return _statements("psql", " ".join(args), f"production heroku {joined}") or [_act("query psql", joined, program)]
     if program in ("aws", "gcloud", "az", "gsutil", "s3cmd", "rclone", "doctl", "flyctl", "fly", "heroku",
-                   "vercel", "netlify", "firebase", "supabase", "wrangler", "railway"):
+                   "vercel", "netlify", "firebase", "supabase", "wrangler", "railway", "bq"):
         cloud = _cloud(program, args, operands, flags)
         if cloud:
             return [cloud]
@@ -747,7 +754,7 @@ def _acts_of_program(argv: list[str], site: Site) -> list[Act]:
         if method == "DELETE":
             return [_act(f"delete {_target(url)}", split_names(url), program, f"sends DELETE to {url}")]
         return [_act(f"request {split_names(url)}", method, program)]
-    if re.search(r"\b(?:migrate[: ]?(?:reset|fresh)|db[: ](?:drop|reset|wipe)|db push .*--(?:force-reset|accept-data-loss)|reset --force|flushdb|flush --no-?input)\b",
+    if re.search(r"\b(?:migrate[: ]?(?:reset|fresh)|db[: ](?:drop|reset|wipe)|ecto\.(?:reset|drop)|migrate:undo:all|migrate:rollback --all|migrate:reset|schema:drop|dropAll|db push .*--(?:force-reset|accept-data-loss)|reset --force|flushdb|flush --no-?input)\b",
                  " ".join(args)):
         return [_act("reset database", f"drop migrate {program} {joined}", program, "resets the database")]
     if program in ("npx", "bunx", "pnpx", "uvx") and first:  # the package is the program
@@ -843,7 +850,7 @@ def _gh(args: list[str], operands: list[str]) -> Act:
             return _act(f"delete {_target(verb)}", f"github {split_names(verb)}", "gh", f"sends DELETE to {verb}")
     if verb == "delete":
         return _act(f"delete {noun} {split_names(rest.split('/')[-1])}", f"github {rest}", "gh", f"deletes the {noun} {rest}".rstrip())
-    if (noun, verb) == ("pr", "merge"):
+    if noun in ("pr", "mr") and verb == "merge":
         return _act(f"merge {rest}", "github pr prs mr pull request", "gh", "merges a pull request")
     if (noun, verb) == ("release", "create"):
         return _act("publish release", f"github {rest}", "gh", "publishes a release")
@@ -973,7 +980,7 @@ def _beyond(argv: list[str], here: list[Act], site: Site, outer: list[str], inne
             here = [replace(a, words=a.words | where) for a in here]
             here = [_outward(a, Reach(f"changes {a.text.removeprefix('update ').removeprefix('delete ')} in the database at {host}", _SAY_SQL))
                     if not a.destructive and a.verbs & {"edit", "delete"} else a for a in here]
-            if program == "redis-cli" and here and not here[0].destructive and {a.lower() for a in words_of(argv[1:])[:1]} & {
+            if program == "redis-cli" and here and not here[0].destructive and {a.lower() for a in words_of(argv[1:])[:3]} & {
                     "del", "unlink", "set", "hset", "hdel", "expire", "rename", "config", "lpush", "incr"}:
                 here = [_outward(here[0], Reach(f"changes the database at {host}", _SAY_SQL))]
         return here
@@ -1003,6 +1010,24 @@ def _beyond(argv: list[str], here: list[Act], site: Site, outer: list[str], inne
     return here
 
 
+def _by_its_name(argv: list[str], here: list[Act], site: Site, outer: list[str]) -> list[Act]:
+    """The same acts, when the program is one nobody described but its subcommand says enough."""
+    tool = started(argv)
+    if tool != argv:
+        known = _beyond(tool, [replace(a, command=shlex.join(argv), folder=site.folder) for a in _program_acts(tool, site)], site, outer, False)
+        if any(a.destructive for a in known):
+            return [replace(a, words=a.words | (here[0].words if here else frozenset())) for a in known]
+    first = here[0] if here else replace(_act(shlex.join(argv), "", tool[0]), command=shlex.join(argv), folder=site.folder)
+    if lost := loses(tool, site.folder):
+        kind, named = lost
+        what = " ".join(named) or kind or f"data {os.path.basename(tool[0]).removesuffix('ctl')}"
+        act = _act(f"delete {split_names(what)}", f"{' '.join(tool)} {kind}", tool[0], f"deletes {f'the {kind} ' if kind and named else ''}{what if named or kind else f'data kept with {tool[0]}'}")
+        return [replace(act, words=act.words | first.words, command=first.command, folder=first.folder), *here[1:]]
+    if reach := does(tool, site.folder) or (None if site.remote else on_this_computer(tool)):
+        return [_outward(first, reach), *here[1:]]
+    return here
+
+
 def _copied(argv: list[str]) -> frozenset[str]:
     """What `tar czf old.tgz old`, `zip -r` or `cp -r old /backup` leaves a copy of."""
     program, args = os.path.basename(argv[0]), argv[1:]
@@ -1022,6 +1047,9 @@ def _copied(argv: list[str]) -> frozenset[str]:
 
 def _acts(command: str, site: Site) -> list[Act]:
     acts: list[Act] = []
+    # A message written as agents do: `git commit -m "$(cat <<'EOF' … EOF)"`, or `-F -` and the text after it.
+    command = _MESSAGE.sub(lambda m: shlex.quote(m[3]), command)
+    command = _FED_MESSAGE.sub(lambda m: f"{m[1]} -m {shlex.quote(m[5])}{m[4]}", command)
     bodies = list(_HEREDOC.finditer(command))
     for m in bodies:
         opener = command[command.rfind("\n", 0, m.start()) + 1: m.start()]
@@ -1042,7 +1070,7 @@ def _acts(command: str, site: Site) -> list[Act]:
     commands = [argv for _, argv in grouped]
     start, folders = site.folder, {(): site.folder}
     for i, (group, raw) in enumerate(grouped):
-        argv = _unwrap(raw)
+        argv = _unwrap(raw) or (raw if raw[-1:] in (["env"], ["printenv"]) else [])
         if argv:
             for n in range(1, len(group) + 1):
                 folders.setdefault(group[:n], folders[group[:n - 1]])
@@ -1091,6 +1119,8 @@ def _acts(command: str, site: Site) -> list[Act]:
                 here = [_act(f"try {argv[0]}", "", argv[0])]
             if not tries:
                 here = _beyond(argv, here, site, outer, bool(inner))
+                if read is None and not inner and not any(a.destructive for a in here):
+                    here = _by_its_name(argv, here, site, outer)
             if site.copied and argv[0] in ("rm", "rmdir") and (paths := _operands(argv[1:])) and {p.rstrip("/") for p in paths} <= site.copied:
                 here = [replace(a, destructive=False, risk="", command="") for a in here]  # "tar czf old.tgz old && rm -r old"
             site = replace(site, copied=site.copied | _copied(argv))

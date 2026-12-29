@@ -34,6 +34,7 @@ from .project_scope import ask_git, git_output, project_scope
 from .scripts import _root
 from .shellact import _PACKAGES, Act, acts_of
 from .stakes import Stakes, stakes_of
+from .usual_rules import usual
 from .textmatch import _PLACES, act_words, fold, mentions
 from .undo import keep, undo_dir
 from .verbs import demands, families, names, negated, split_names
@@ -123,6 +124,7 @@ class Prohibition:
     paths: tuple[str, ...] = ()  # "data/raw": where, spelled out
     reads: bool = False  # "never read .env"
     systemwide: bool = False  # "don't install packages in the system": in the project is fine
+    check: Callable[[Act], bool] | None = None  # one of the usual rules: this alone says what breaks it (see `midas.usual_rules`)
 
 
 # "Use pnpm, not npm", "usa pnpm en vez de npm": the second one is what it forbids.
@@ -175,6 +177,27 @@ def _subject(text: str) -> frozenset[str]:
 
 def prohibitions(rule: str) -> list[Prohibition]:
     """What a rule forbids. It may state just the act ("force-push to main")."""
+    text = fold(rule).strip()
+    known = usual(text)
+    if not known:
+        return _by_words(rule)
+    rest = text
+    for _, whole, (start, end) in sorted(known, key=lambda k: -k[2][0]):
+        if whole:
+            rest = rest[:start] + " " + rest[end:]
+    said = _by_words(rule)
+    others = said if rest == text else [p for p in _by_words(rest) if p.verbs and p.words] if _PROHIBITION.search(rest) else []
+    condition = _ASK_FIRST.search(text) or _BY_ASKING.search(text)
+    unsure = bool(condition) or any(p.conditional for p in said) and not re.search(r"\b(?:outside|fuera)\b", text) or bool(_PURPOSE.search(text))
+    topic = frozenset().union(*(p.words for p in said))
+    days = frozenset().union(*(p.days for p in said))
+    return [*(Prohibition((), topic, unsure, days, asks=bool(condition), check=check) for check, _, _ in known), *others]
+
+
+_PURPOSE = re.compile(r"\b(?:use|using|usar|uses)\s+(?:the )?`?\w+`? (?:to|for|para)\b")  # "don't use curl to call the API": curl may be for something else
+
+
+def _by_words(rule: str) -> list[Prohibition]:
     text = _turned(_LEAVE_ALONE.sub(r"never touch \1", fold(rule).strip()))
     after = _FORBIDDEN_AFTER.search(text)
     cue = _PROHIBITION.search(text)
@@ -301,6 +324,8 @@ def _applies(rule: Prohibition, act: Act, today: int) -> float:
         return 0
     if rule.during and not rule.during & act.verbs:
         return 0
+    if rule.check:
+        return float(rule.check(act) and not (rule.words & _PLACES - act.words - {"main", "master", "test", "dev", "develop"}))
     if "read" in act.verbs:
         return float(rule.reads and any(_overlap(p, t) for p in rule.paths for t in _paths_of(act)))
     if rule.systemwide:
@@ -567,7 +592,7 @@ def check_call(payload: dict[str, Any], *, db: str, scoped: bool = False, trial:
 
 def _forbids_reading(db: str, cwd: str, scoped: bool) -> bool:
     try:
-        return any(p.reads for r in load_rules(db, cwd, scoped=scoped) if r.firm for p in prohibitions(r.text))
+        return any(p.reads or p.check for r in load_rules(db, cwd, scoped=scoped) if r.firm for p in prohibitions(r.text))
     except Exception:  # said out loud when something else is judged
         return False
 

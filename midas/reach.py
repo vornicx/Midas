@@ -275,7 +275,7 @@ def _cloud(program: str, args: list[str], words: list[str]) -> Reach | None:
         verb = next((w for w in words[1:3] if _CLOUD_WRITES.match(w)), "")
         return Reach(f"changes {words[0]} in the cloud ({verb})", _SAY_CLOUD, "aws cloud") if verb and words[0] not in ("configure", "sts", "s3") else None
     if program in ("gcloud", "az"):
-        verb = next((w for w in words[1:] if _CLOUD_WRITES.match(w) or w == "deploy"), "")
+        verb = next((w for w in words[1:] if _CLOUD_WRITES.match(w) or w in ("deploy", "up")), "")
         if verb and words[0] not in ("config", "auth", "components", "login", "account", "configurations"):
             return Reach(f"changes {words[0]} in the cloud ({verb})", _SAY_CLOUD, f"{program} cloud")
         return None
@@ -287,6 +287,8 @@ def _cloud(program: str, args: list[str], words: list[str]) -> Reach | None:
                 and not re.search(r"addons:(?:info|open|docs|plans|services)", verb):
             return Reach(f"changes the app on Heroku ({verb})", _SAY_CLOUD + r"|heroku|config\w*|variables?|env|maintenance|mantenimiento", "heroku")
     if program in ("fly", "flyctl", "railway", "vercel", "netlify", "wrangler", "firebase", "supabase", "render", "doctl"):
+        if program == "netlify" and words[:1] == ["deploy"] and not {"--prod", "-p", "--prod-if-unlocked"} & set(args):
+            return None  # a draft, with an address of its own
         if any(a in ("deploy", "publish", "up") for a in words[:2]) or "functions:config:set" in words:
             if any("channel" in w for w in words) or "--preview" in args:
                 return None

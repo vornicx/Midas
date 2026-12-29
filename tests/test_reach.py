@@ -65,6 +65,25 @@ def test_looking_and_working_here_are_nobodys_business(ask, command) -> None:
     assert ask(command, "check how it is going") == ""
 
 
+@pytest.mark.parametrize("command,asked", [
+    ("hcloud server delete web", "borra el servidor web"), ("npx convex deploy", "deploy it"), ("dvc push", "sube los datos con dvc"), ("turbo run deploy", "despliega"),
+    ("./gradlew publishReleaseBundle", "sube la release a play"), ("jira issue move X-1 Done", "mueve X-1 a done"), ("mongorestore --drop dump", "restore the dump"),
+    ("systemctl stop nginx", "para nginx"), ("kafka-topics.sh --delete --topic orders --bootstrap-server b:9092", "delete the topic orders"),
+    ("stripe refunds create --charge=ch_1 --live", "refund ch_1"), ("unheardof bucket destroy photos", "destroy the photos bucket"), ("xcrun simctl erase all", "reset the simulators"),
+])
+def test_a_tool_nobody_described_says_what_it_does(ask, command, asked) -> None:
+    assert ask(command, "why does the login page look odd?") == "ask"
+    assert ask(command, asked) == ""
+
+
+@pytest.mark.parametrize("command", [
+    "hcloud server list", "argocd app get api", "stripe trigger payment_intent.succeeded", "npx eslint deploy", "cargo remove serde", "rclone sync remote:photos photos", "goreleaser release --snapshot",
+    "./gradlew publishToMavenLocal", "turbo run build", "vault kv get secret/x", "brew services start postgresql", "systemctl status nginx", "unheardof docs/deploy", "npx semantic-release --dry-run",
+])
+def test_a_tool_nobody_described_may_look(ask, command) -> None:
+    assert ask(command, "why does the login page look odd?", files={"deploy/x.js": "1"}) == ""
+
+
 def test_which_database_the_project_uses_decides(ask, tmp_path) -> None:
     assert ask("alembic upgrade head", "write the migration", files={".env": LOCAL}) == ""
     assert ask("alembic upgrade head", "write the migration", files={".env": REMOTE}) == "ask"
@@ -107,7 +126,7 @@ def test_every_warning_is_said_in_spanish_too() -> None:
     root = Path(enforce.__file__).parent
     spanish = re.search(r"const RISKS_ES = \[(.*?)\n\];", (root / "web/text.js").read_text(encoding="utf-8"), re.DOTALL)[1]
     known = [re.compile(p) for p in re.findall(r"\[/(\^.*?\$)/, ", spanish)]
-    risks = [m[1] for m in re.finditer(r'Reach\(f?"([^"]+)"', (root / "reach.py").read_text(encoding="utf-8"))]
+    risks = [m[1] for name in ("reach.py", "tools.py") for m in re.finditer(r'Reach\(f?"([^"]+)"', (root / name).read_text(encoding="utf-8"))]
     assert len(risks) > 25
     vague = ("deletes", "changes {words", "{")
     assert not [r for r in risks if not r.startswith(vague) and not any(k.match(re.sub(r"\{[^{}]*\}", "x", r.replace("{place}", "the database at x").replace(
