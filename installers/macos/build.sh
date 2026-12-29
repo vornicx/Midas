@@ -23,4 +23,4 @@ plutil -replace CFBundleShortVersionString -string "$version" "$inside/Info.plis
 codesign --force --sign - "$inside/Resources/uv"
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
-hdiutil create -volname Midas -srcfolder "$work/disk" -format UDZO -ov "$out/Midas.dmg"
+hdiutil create -size 200m -volname Midas -srcfolder "$work/disk" -format UDZO -ov "$out/Midas.dmg"
