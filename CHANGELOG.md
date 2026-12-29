@@ -6,37 +6,19 @@ consolidate / supersession / forget), the guard (`guard_reliance`, `decide_memor
 breaking changes only land in a major. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [1.2.0]
 
 ### Added
 - **The Midas app.** `midas` opens a window from which everything can be set up and changed without commands: agents,
   protection, rules, memories, recovery of deleted files, backups, updates. In English and Spanish, light and dark. It runs
   only on your computer, behind a key, and closes by itself when unused. It can put an icon in your applications menu.
-- **Protection in Cursor.** `midas init --guard`, or the switch in the app, now covers its commands, edits, deletions and MCP
-  calls. Cursor cannot ask you from a hook, so the agent is stopped and told to ask you in the chat. It needs a Cursor that
-  has `preToolUse` hooks. Run with the hook runner of Cursor's own SDK (1.7.0), not in the Cursor app.
-- `midas init --cursor-hook`, or the switch in the app, remembers what you type in Cursor.
-- The guard understands "use pnpm instead of npm" ("usa pnpm en vez de npm"): it blocks npm. Before, it blocked nothing.
-
-### Changed
-- `midas` without arguments opens the app in a terminal. In a script it still prints the help.
-- **`midas inspect` opens with a one-time link.** Before, any user or program of the same computer could read the memory
-  while it was running. A script that called its `/api/` needs a browser session now.
-- `midas uninstall` also closes the app and removes its icon.
-
-### Fixed
-- Cursor also runs the hooks of Claude Code. There, the guard of Claude Code stopped edits with a message that did not say why.
-  It now leaves Cursor to its own.
-- Rewriting a `package.json` without adding lines no longer counts as installing something.
-
-## [1.2.0]
-
-### Added
-- **`midas init --guard`: Midas can stop the agent**, in Claude Code, Codex, Gemini CLI and Copilot CLI. Before each command, edit or MCP call, a hook blocks
+- **`midas init --guard`: Midas can stop the agent**, in Claude Code, Codex, Cursor, Gemini CLI and Copilot CLI. Before each command, edit or MCP call, a hook blocks
   what a saved rule forbids and asks about anything destructive the user did not request. It reads what the
   user typed from the session, never what the agent wrote. On 120 unseen situations in real projects:
   86% exact, 11% of the dangerous ones missed, 10% needless questions. It also asks about what you ruled out for good in an earlier
   chat ("always pnpm, never npm install"). See BENCHMARKS, "The command guard".
+- **In Codex, Gemini CLI and Cursor** a hook cannot ask you, so the agent is stopped and told to ask you in the chat. Cursor
+  needs a version with `preToolUse` hooks. There it was run with the hook runner of Cursor's own SDK (1.7.0), not in the app.
 - **The guard looks inside scripts**: npm, pnpm, yarn and bun scripts, make and just targets, shell, Python and JavaScript
   files, git aliases, fastlane lanes, SQL files. Nothing is run to find out.
 - **It asks only if something would be lost**, and says what: it checks git and the disk first.
@@ -46,6 +28,7 @@ breaking changes only land in a major. Format loosely follows
   answered yes to in Claude Code is not asked again in that session for the same command and the same loss.
 - **Confirmations are checked.** With `midas init --claude-hook`, a memory stamped `user_confirmation` needs a
   message from the user behind it (`confirmed_by`). Without one it is stored as an observation.
+- `midas init --cursor-hook` remembers what you type in Cursor, as in Claude Code and Codex.
 - `midas doctor` says when a store could move to a better model.
 
 ### Changed
@@ -59,6 +42,10 @@ breaking changes only land in a major. Format loosely follows
   `w_recency` 0.2 → 0.05), and the reranker's score no longer saturates. `RecallHit.score` changes scale;
   `relevance` does not.
 - A model that is already downloaded is loaded without contacting the network.
+- `midas` without arguments opens the app in a terminal. In a script it still prints the help.
+- **`midas inspect` opens with a one-time link.** Before, any user or program of the same computer could read the memory
+  while it was running. A script that called its `/api/` needs a browser session now.
+- `midas uninstall` also closes the app and removes its icon.
 
 ### Fixed
 - **Storing a fact no longer hides a different one.** With the default model, facts about related things
@@ -94,7 +81,7 @@ breaking changes only land in a major. Format loosely follows
 - `eval.revision_eval`, part of `midas bench`. CI also runs the benches, a lint, Python 3.13 and the
   TypeScript tests.
 
-### TypeScript port (1.2.0)
+### TypeScript port (1.2.0, not on npm yet)
 - Same 23 tools, revision, approval and forgetting rules as Python, checked against it by tests. It uses
   `~/.midas/memory.sqlite3` by default and can share that database with Python.
 - Writes and their audit entries are one transaction. Dependencies have no known vulnerabilities.
