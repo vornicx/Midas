@@ -28,7 +28,7 @@ import random
 
 from .adapters.midas_adapter import MidasAdapter
 from .datasets import locomo, longmemeval, multiday, synthetic
-from .metrics import recall_at_k
+from .metrics import cell, recall_at_k
 from .multiday import context_quality
 
 
@@ -155,7 +155,7 @@ def _print_trace(trace_rows: list[dict], samples) -> None:
     for row in trace_rows:
         gold = ", ".join(row["gold"][:4])
         evicted = ", ".join(row["evicted_gold"][:4]) or "-"
-        recall = "n/a" if row["recall"] is None else f"{row['recall']:.2f}"
+        recall = "n/a" if row["recall"] is None else f"{row['recall']:.0%}"
         print(
             f"| {row['policy']} | {int(row['keep'] * 100)}% | {row['qid']} | {gold} | "
             f"{evicted} | {recall} | {row['verdict']} |"
@@ -259,11 +259,11 @@ def main() -> None:
         print("| --- | " + " | ".join("---" for _ in cols) + " |")
         a0 = make_adapter(); a0.reset(); a0.ingest(sample.events)
         base = _measure(a0, sample, budget=budget)
-        print("| none | " + " | ".join(_fmt(base[c]) for c in cols) + " |")
+        print("| none | " + " | ".join(cell(c, base[c]) for c in cols) + " |")
         a1 = make_adapter(); a1.reset(); a1.ingest(sample.events)
         dropped = a1.consolidate(similarity_threshold=args.consolidate, now=_now_ref(sample))
         m = _measure(a1, sample, budget=budget)
-        print(f"| consolidate@{args.consolidate} | " + " | ".join(_fmt(m[c]) for c in cols) + " |")
+        print(f"| consolidate@{args.consolidate} | " + " | ".join(cell(c, m[c]) for c in cols) + " |")
         pct = len(dropped) * 100 // max(1, int(base["store"]))
         print(f"\nDropped {len(dropped)} near-duplicate records ({pct}% of store). Win = store & "
               "avg_tokens down while recall@k holds (the dropped copies were redundant restatements).")
@@ -281,14 +281,14 @@ def main() -> None:
 
     trace_rows: list[dict] | None = [] if args.trace else None
     base = _run_policy_multi(make_adapter, samples, budget=budget, policy="none", frac=1.0, seed=args.seed)
-    print("| none | 100% | " + " | ".join(_fmt(base[c]) for c in cols) + " |")
+    print("| none | 100% | " + " | ".join(cell(c, base[c]) for c in cols) + " |")
     for frac in fractions:
         for policy in ("value", "fifo", "random"):
             m = _run_policy_multi(make_adapter, samples, budget=budget, policy=policy, frac=frac,
                                   seed=args.seed, rank_only=args.value_rank_only,
                                   trace_sink=trace_rows)
             label = "value (Midas)" if policy == "value" else policy
-            print(f"| {label} | {int(frac*100)}% | " + " | ".join(_fmt(m[c]) for c in cols) + " |")
+            print(f"| {label} | {int(frac*100)}% | " + " | ".join(cell(c, m[c]) for c in cols) + " |")
 
     if trace_rows is not None:
         _print_trace(trace_rows, samples)
@@ -300,10 +300,6 @@ def main() -> None:
         "`--derive-importance` to give raw chat a no-LLM salience; `--value-rank-only` for the equal-"
         "budget ranking test vs fifo. value==fifo without an importance signal is expected and honest."
     )
-
-
-def _fmt(x: float) -> str:
-    return f"{x:.2f}" if x == x else "n/a"  # x!=x catches NaN
 
 
 if __name__ == "__main__":

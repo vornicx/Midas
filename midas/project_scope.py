@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 
@@ -15,12 +18,25 @@ class ProjectScope:
     legacy_namespace: str
 
 
+@cache
+def _has_git() -> bool:
+    """On a Mac without the developer tools, `git` is a stand-in that opens a window offering to install them."""
+    if sys.platform != "darwin" or shutil.which("git") != "/usr/bin/git":
+        return True
+    try:
+        return subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, timeout=2).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return True
+
+
 def git_output(directory: str | Path, *args: str) -> str:
     return ask_git(directory, *args) or ""
 
 
 def ask_git(directory: str | Path, *args: str) -> str | None:
     """What git prints, or None when it fails: "no changes" and "no idea" are different answers."""
+    if not _has_git():
+        return None
     # An MCP worker inherits the first launcher's environment. Its Git overrides must not select
     # the repository for all later clients.
     env = {key: value for key, value in os.environ.items()

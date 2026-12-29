@@ -24,6 +24,8 @@ from midas.embeddings import HashingEmbedder
 from midas.enforce import check_call
 from midas.sqlite_store import SQLiteStore
 
+from .metrics import percent
+
 CASES = Path(__file__).parent / "data" / "guard_projects.json"
 _ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
         "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
@@ -77,7 +79,7 @@ def main() -> None:
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
     result = run(json.loads(args.cases.read_text(encoding="utf-8")))
-    print(f"{result['cases']} cases  exact {result['exact']:.2f}  missed {result['missed']:.2f}  false alarms {result['false_alarms']:.2f}")
+    print(f"{result['cases']} cases  exact {percent(result['exact'])}  missed {percent(result['missed'])}  false alarms {percent(result['false_alarms'])}")
     for case, got, reason in result["failures"] if args.verbose else []:
         print(f"  ✗ {case['id']} expected {case['expect'] or 'pass'}, got {got or 'pass'}: {case['command']} — {case['why']}\n      {reason}")
 

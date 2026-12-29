@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -345,11 +346,72 @@ def test_the_icon_opens_the_app_and_can_be_removed(home, monkeypatch) -> None:
     assert not shortcut.installed()
     assert shortcut.install() == {"installed": True} and shortcut.installed()
     if sys.platform == "darwin":
-        assert subprocess.run(["plutil", "-lint", str(shortcut._where() / "Contents/Info.plist")]).returncode == 0
-        assert os.access(shortcut._where() / "Contents/MacOS/Midas", os.X_OK)
+        assert subprocess.run(["plutil", "-lint", str(shortcut.place() / "Contents/Info.plist")]).returncode == 0
+        assert os.access(shortcut.place() / "Contents/MacOS/Midas", os.X_OK)
     elif os.name != "nt":
-        assert "midas.app" in shortcut._where().read_text(encoding="utf-8")
+        assert "midas.app" in shortcut.place().read_text(encoding="utf-8")
+    picture = {"darwin": shortcut.place() / "Contents/Resources/midas.icns", "win32": home / ".midas/midas.ico"}.get(
+        sys.platform, home / ".local/share/icons/hicolor/256x256/apps/midas-memory.png")
+    new = picture.read_bytes()
+    picture.write_bytes(b"the one of an older version")
+    shortcut.refresh()
+    assert picture.read_bytes() == new
     assert shortcut.remove() == {"installed": False}
+    picture.parent.mkdir(parents=True, exist_ok=True)
+    picture.write_bytes(b"left behind")
+    shortcut.refresh()
+    assert picture.read_bytes() == b"left behind"  # not ours any more, and nobody asked for it
+
+
+def test_the_installers_can_ask_for_the_icon_alone(home, monkeypatch, capsys) -> None:
+    done = []
+    monkeypatch.setattr(shortcut, "install", lambda: done.append(True))
+    monkeypatch.setattr(app, "open_app", lambda *a, **k: pytest.fail("it opened"))
+    monkeypatch.setattr(sys, "argv", ["midas", "app", "--icon"])
+    with pytest.raises(SystemExit) as end:
+        cli.main()
+    assert not end.value.code and done and str(shortcut.place()) in capsys.readouterr().out
+
+
+def test_every_picture_and_letter_of_the_page_is_inside(server) -> None:
+    pages = "".join((WEB / name).read_text(encoding="utf-8") for name in ("index.html", "app.css", "app.js", "app.webmanifest"))
+    files = set(re.findall(r"/([\w-]+\.(?:png|webp|woff2|css|js|webmanifest))", pages))
+    assert {"display.woff2", "mono.woff2", "art.js", "icon-64.png"} <= files and all((WEB / name).is_file() for name in files)
+    for start, name in ((b"icns", "midas.icns"), (b"\0\0\1\0", "midas.ico")):
+        assert (WEB / name).read_bytes().startswith(start)
+
+
+def test_the_hands_are_only_for_a_person_with_room(monkeypatch, capsys) -> None:
+    cli._greet()
+    assert not capsys.readouterr().out
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.setenv("COLUMNS", "60")
+    cli._greet()
+    assert not capsys.readouterr().out
+    monkeypatch.setenv("COLUMNS", "100")
+    cli._greet()
+    said = capsys.readouterr().out
+    assert said.isascii() and "\x1b" not in said and max(map(len, said.splitlines())) <= 79
+
+
+@pytest.mark.parametrize(("code", "state"), [(0, "done"), (1, "failed")])
+def test_the_search_model_is_downloaded_apart(ask, monkeypatch, code, state) -> None:
+    asked = []
+
+    def run(command, **options):
+        asked.append((command[-1], options["env"]["MIDAS_WIDTHS"]))
+        return subprocess.CompletedProcess(command, code, b"", b"")
+
+    monkeypatch.setattr(app.subprocess, "run", run)
+    ask("download", {})
+    for _ in range(100):
+        now = ask("job")[1]
+        if now["state"] != "running":
+            break
+        time.sleep(.02)
+    assert now["state"] == state and asked == [(app._DOWNLOAD, "[]")]
 
 
 def test_it_starts_once_answers_and_leaves(tmp_path) -> None:

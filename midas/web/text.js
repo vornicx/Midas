@@ -74,7 +74,7 @@ const TEXT = {
 
     settings_text: 'Todo lo que se puede cambiar en Midas.', share: 'Separar la memoria por proyecto', share_text: 'Apagado, todos tus proyectos comparten una sola memoria. Encendido, cada proyecto tiene la suya.',
     share_title: '¿Cambiar cómo se reparte la memoria?', share_on: 'Cada proyecto empezará con su propia memoria. Lo que ya está guardado no se borra, pero los agentes no lo verán dentro de un proyecto.', share_off: 'Todos los proyectos usarán la memoria común. Lo que se guardó por separado no se borra.', change: 'Cambiar',
-    searcher: 'Buscador', searcher_ready: 'Descargado y listo.', searcher_missing: 'Sin descargar. Se baja solo la primera vez que un agente lo use.', searcher_old: 'Hay uno mejor.', searcher_words: 'Busca por palabras, sin modelo.',
+    searcher: 'Buscador', searcher_ready: 'Descargado y listo.', searcher_missing: 'Sin descargar. Se baja solo la primera vez que un agente lo use.', get_now: 'Descargar ahora', searcher_old: 'Hay uno mejor.', searcher_words: 'Busca por palabras, sin modelo.',
     backup: 'Copia de seguridad', backup_text: 'Un archivo con toda tu memoria, para guardarlo o llevarlo a otro ordenador.', download: 'Descargar copia', bring: 'Importar', bring_text: 'Una copia de Midas o un archivo de instrucciones, como CLAUDE.md.', imported_n: '{n} recuerdos nuevos', imported_1: '1 recuerdo nuevo', imported_0: 'Ya lo tenías todo',
     app: 'La app', icon: 'Icono de Midas', icon_text: 'Para abrirlo como cualquier otro programa, desde el menú de aplicaciones.', icon_on: 'Listo. Busca «Midas» en tus aplicaciones.', icon_off: 'Icono quitado',
     language: 'Idioma', theme: 'Aspecto', th_auto: 'Automático', th_light: 'Claro', th_dark: 'Oscuro',
@@ -83,6 +83,7 @@ const TEXT = {
     technical: 'Explorador técnico', technical_text: 'Procedencia, historial y auditoría de cada recuerdo. En inglés.', open: 'Abrir',
     disconnect_all: 'Quitar Midas de mis agentes', disconnect_text: 'Los desconecta y apaga la protección. Tu memoria no se borra.', disconnect_title: '¿Quitar Midas de todos tus agentes?', disconnect: 'Quitar', disconnected: 'Midas ya no está en tus agentes',
 
+    job_download: 'Descargando el buscador… puede tardar unos minutos. Ya puedes usar tus agentes.', job_download_done: 'Buscador listo.',
     job_reindex: 'Mejorando la búsqueda…', job_reindex_start: 'Descargando el buscador nuevo… puede tardar unos minutos', job_reindex_done: 'Búsqueda mejorada. Cierra y vuelve a abrir tus agentes.', job_update: 'Actualizando Midas…', job_update_done: 'Midas se ha actualizado. Los agentes abiertos siguen con la versión anterior hasta que los cierres y los vuelvas a abrir.',
     job_failed: 'No ha salido bien: {x}', update_failed: 'No se ha podido actualizar. Cierra tus agentes y escribe en un terminal: midas update',
     closed_title: 'Midas se ha cerrado', closed_text: 'Se cierra solo cuando no lo usas. Tus agentes siguen protegidos y con su memoria. Ábrelo otra vez desde su icono o escribiendo midas en un terminal.', reload: 'Volver a intentar',
@@ -163,7 +164,7 @@ const TEXT = {
 
     settings_text: 'Everything you can change in Midas.', share: 'Separate memory for each project', share_text: 'Off, all your projects share one memory. On, each project has its own.',
     share_title: 'Change how memory is shared?', share_on: 'Each project will start with a memory of its own. What is already saved is not deleted, but agents will not see it inside a project.', share_off: 'All projects will use the common memory. What was saved separately is not deleted.', change: 'Change',
-    searcher: 'Search model', searcher_ready: 'Downloaded and ready.', searcher_missing: 'Not downloaded. It downloads by itself the first time an agent needs it.', searcher_old: 'There is a better one.', searcher_words: 'Searches by words, without a model.',
+    searcher: 'Search model', searcher_ready: 'Downloaded and ready.', searcher_missing: 'Not downloaded. It downloads by itself the first time an agent needs it.', get_now: 'Download now', searcher_old: 'There is a better one.', searcher_words: 'Searches by words, without a model.',
     backup: 'Backup', backup_text: 'One file with all your memory, to keep or to take to another computer.', download: 'Download backup', bring: 'Import', bring_text: 'A Midas backup or an instructions file such as CLAUDE.md.', imported_n: '{n} new memories', imported_1: '1 new memory', imported_0: 'You already had all of it',
     app: 'The app', icon: 'Midas icon', icon_text: 'To open it like any other program, from your applications menu.', icon_on: 'Ready. Look for “Midas” among your applications.', icon_off: 'Icon removed',
     language: 'Language', theme: 'Appearance', th_auto: 'Automatic', th_light: 'Light', th_dark: 'Dark',
@@ -172,6 +173,7 @@ const TEXT = {
     technical: 'Technical inspector', technical_text: 'Where each memory came from, its history and audit.', open: 'Open',
     disconnect_all: 'Remove Midas from my agents', disconnect_text: 'Disconnects them and turns protection off. Your memory is not deleted.', disconnect_title: 'Remove Midas from all your agents?', disconnect: 'Remove', disconnected: 'Midas is no longer in your agents',
 
+    job_download: 'Downloading the search model… it can take a few minutes. You can use your agents already.', job_download_done: 'Search is ready.',
     job_reindex: 'Improving search…', job_reindex_start: 'Downloading the new search model… it can take a few minutes', job_reindex_done: 'Search improved. Close your agents and open them again.', job_update: 'Updating Midas…', job_update_done: 'Midas has been updated. Open agents keep the previous version until you close them and open them again.',
     job_failed: 'That did not work: {x}', update_failed: 'The update did not work. Close your agents and type in a terminal: midas update',
     closed_title: 'Midas has closed', closed_text: 'It closes by itself when you are not using it. Your agents keep their memory and protection. Open it again from its icon, or by typing midas in a terminal.', reload: 'Try again',

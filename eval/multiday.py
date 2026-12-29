@@ -28,7 +28,7 @@ from .adapters.mem0_adapter import Mem0Adapter
 from .adapters.midas_adapter import MidasAdapter
 from .datasets import conflicts, multiday
 from .llm import from_env, load_dotenv
-from .metrics import contains_answer as _contains, has_stale_conflict as _has_stale_conflict
+from .metrics import cell, contains_answer as _contains, has_stale_conflict as _has_stale_conflict
 from .schema import Question
 
 _ANSWER_SYS = (
@@ -252,7 +252,7 @@ def main() -> None:
     print("| adapter | " + " | ".join(cols) + " |")
     print("| --- " * (len(cols) + 1) + "|")
     for name, m in results.items():
-        print(f"| {name} | " + " | ".join(f"{m[c]:.2f}" for c in cols) + " |")
+        print(f"| {name} | " + " | ".join(cell(c, m[c]) for c in cols) + " |")
     if args.details:
         print("\nContext details:")
         print("| adapter | question | category | current | stale | contradict | empty | tokens |")

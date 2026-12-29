@@ -87,7 +87,7 @@ def main() -> None:
     print(f"{args.model}  reranker={'none' if args.no_rerank else args.reranker}  {weights or ''}")
     print(f"{'':10}{'n':>6}" + "".join(f"{m:>11}" for m in METRICS))
     for part, row in result.items():
-        print(f"{part:10}{row['n']:>6}" + "".join(f"{row[m]:>11.3f}" for m in METRICS))
+        print(f"{part:10}{row['n']:>6}" + "".join(f"{row[m]:>11.1%}" for m in METRICS))
 
 
 if __name__ == "__main__":

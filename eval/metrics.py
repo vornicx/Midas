@@ -340,3 +340,16 @@ def llm_judge_correct(llm, context: str, question: Question) -> float | None:
     This measures the full retrieve->answer pipeline, the way memory benchmarks do."""
     _, score = llm_answer_and_judge(llm, context, question)
     return score
+
+
+def percent(rate: float) -> str:
+    """0.72 as 72%. A rate that is almost perfect, or almost zero, is not rounded into being so."""
+    whole = f"{rate:.0%}"
+    return f"{rate:.1%}" if whole == "100%" and rate < 1 or whole == "0%" and rate > 0 else whole
+
+
+def cell(column: str, value: float | None) -> str:
+    """Rates are shown as percentages; tokens, times and record counts as they are."""
+    if value is None or value != value:  # nothing measured, or NaN
+        return "-"
+    return f"{value:.2f}" if any(word in column for word in ("tok", "ms/", "store")) else percent(value)

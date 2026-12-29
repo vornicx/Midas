@@ -131,9 +131,9 @@ def main() -> None:
 
     print(f"\n=== query-adapter on BEAM-{args.tier}: recall@{args.k} "
           f"(dim={dim}, {len(train)} train / {len(test)} test queries, {len(triplets)} triplets) ===")
-    print(f"{'split':<8}{'baseline':>10}{'adapted':>10}{'Δ':>8}")
-    print(f"{'train':<8}{base_tr:>10.3f}{adpt_tr:>10.3f}{adpt_tr - base_tr:>+8.3f}")
-    print(f"{'test':<8}{base_test:>10.3f}{adpt_test:>10.3f}{adpt_test - base_test:>+8.3f}")
+    print(f"{'split':<8}{'baseline':>10}{'adapted':>10}{'points':>8}")
+    print(f"{'train':<8}{base_tr:>10.1%}{adpt_tr:>10.1%}{(adpt_tr - base_tr) * 100:>+8.1f}")
+    print(f"{'test':<8}{base_test:>10.1%}{adpt_test:>10.1%}{(adpt_test - base_test) * 100:>+8.1f}")
     print("\nVerdict: ship only if TEST improves (train-only gains = overfit). "
           "Re-run across datasets before believing it.")
 

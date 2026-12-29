@@ -4,7 +4,7 @@ import json
 
 from eval.adapters.base import RetrievalResult
 from eval.datasets import longmemeval
-from eval.metrics import llm_answer_and_judge, llm_judge_correct, precision_at_k
+from eval.metrics import cell, llm_answer_and_judge, llm_judge_correct, percent, precision_at_k
 from eval.runner import leaderboard, question_trace_by_adapter
 from eval.schema import Question
 
@@ -78,7 +78,12 @@ def test_leaderboard_shows_optional_columns_only_when_present() -> None:
     )
     assert "answer_dumb" in rich
     assert "ctx_stale" in rich
-    assert "| midas | 1.00 | 0.50 | 1.00 | 100.00 | 10.00 | 0.90 | 0.25 | 0.10 |" in rich
+    assert "| midas | 100% | 50% | 100% | 100.00 | 10.00 | 90% | 25% | 10% |" in rich
+
+
+def test_a_result_close_to_perfect_is_not_shown_as_perfect() -> None:
+    assert [percent(rate) for rate in (0, 0.004, 0.72, 0.9948, 0.996, 1)] == ["0%", "0.4%", "72%", "99%", "99.6%", "100%"]
+    assert [cell("store", 210), cell("recall@k", 0.5), cell("answer", None), cell("answer", float("nan"))] == ["210.00", "50%", "-", "-"]
 
 
 def test_question_trace_prints_predicted_answer_and_snippets() -> None:
@@ -107,5 +112,5 @@ def test_question_trace_prints_predicted_answer_and_snippets() -> None:
     assert "predicted" in table
     assert "gold_snippets" in table
     assert "retrieved_snippets" in table
-    assert "| q1 | fact | 1.00 | 1.00 | 1.00 | 12.00 | Paris | e1 | e1 |" in table
+    assert "| q1 | fact | 100% | 100% | 100% | 12.00 | Paris | e1 | e1 |" in table
     assert "e1: City: Paris" in table

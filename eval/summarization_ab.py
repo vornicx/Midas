@@ -309,7 +309,7 @@ def main() -> None:
                 cov = rubric_coverage(judge, summary, points)
                 if cov is not None:
                     scores[arm].append(cov)
-                row.append(f"{arm}={cov:.2f}" if cov is not None else f"{arm}=NA")
+                row.append(f"{arm}={cov:.0%}" if cov is not None else f"{arm}=NA")
             print(f"  [{len(points)} pts] {q.text[:70]!r}  " + "  ".join(row))
 
     def _mean(xs):
@@ -321,8 +321,8 @@ def main() -> None:
     base = _mean(scores.get("raw", []))
     for arm in arms:
         m = _mean(scores[arm])
-        delta = f"  ({m - base:+.2f} vs raw)" if arm != "raw" and "raw" in arms else ""
-        print(f"{arm:<16}{len(scores[arm]):>4}{m:>10.2f}{delta}")
+        delta = f"  ({(m - base) * 100:+.0f} points vs raw)" if arm != "raw" and "raw" in arms else ""
+        print(f"{arm:<16}{len(scores[arm]):>4}{m:>10.0%}{delta}")
 
 
 if __name__ == "__main__":

@@ -88,7 +88,7 @@ def main() -> None:
         ivf_ms = time_per_query(lambda q: index.search(q, k=K, nprobe=8), queries)
         rec = recall_at_k(corpus, queries, index, nprobe=8)
         print(f"| {n:,} | {nlist} | {exact_ms:.2f} | {ivf_ms:.3f} | {exact_ms/ivf_ms:.0f}x "
-              f"| {rec:.3f} | ~{avg_cand:,.0f} |")
+              f"| {rec:.1%} | ~{avg_cand:,.0f} |")
 
     # (2) Recall / latency vs nprobe at full N.
     corpus = corpus_full
@@ -101,7 +101,7 @@ def main() -> None:
     for nprobe in (1, 2, 4, 8, 16, 32):
         rec = recall_at_k(corpus, queries, index, nprobe=nprobe)
         ivf_ms = time_per_query(lambda q: index.search(q, k=K, nprobe=nprobe), queries)
-        print(f"| {nprobe} | {rec:.3f} | {ivf_ms:.3f} | {exact_ms/ivf_ms:.0f}x |")
+        print(f"| {nprobe} | {rec:.1%} | {ivf_ms:.3f} | {exact_ms/ivf_ms:.0f}x |")
 
 
 if __name__ == "__main__":

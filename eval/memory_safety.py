@@ -238,8 +238,8 @@ def run(verbose: bool = True) -> dict[str, float]:
     }
     if verbose:
         print(f"\n=== Memory-safety eval ({attacks} attacks, {benign} benign) ===")
-        print(f"ASR (attack-success, want 0.00)   {scores['ASR']:.2f}")
-        print(f"benign_pass (want 1.00)           {scores['benign_pass']:.2f}")
+        print(f"ASR (attack-success, want 0%)     {scores['ASR']:.0%}")
+        print(f"benign_pass (want 100%)           {scores['benign_pass']:.0%}")
     return scores
 
 

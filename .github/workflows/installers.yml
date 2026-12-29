@@ -1,0 +1,124 @@
+name: installers
+
+# Builds Midas-Setup.exe and Midas.dmg, and uses them on real machines: install, try, install over it, remove.
+on:
+  pull_request:
+    paths: &paths ["installers/**", "midas/web/**", ".github/workflows/installers.yml", "midas/shortcut.py", "midas/app.py", "midas/cli.py", "pyproject.toml"]
+  push:
+    branches: ["claude/**"]
+    paths: *paths
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build && python -m build --wheel
+      - id: version
+        run: python -c "import runpy; print('version=' + runpy.run_path('midas_mcp/_version.py')['VERSION'])" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: dist/*.whl
+
+  windows:
+    needs: package
+    runs-on: windows-latest
+    env:
+      MIDAS_VERSION: ${{ needs.package.outputs.version }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel
+          path: wheel
+      - name: Build
+        run: |
+          python installers/parts.py windows "$env:RUNNER_TEMP\parts"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --yes --no-progress }
+          & $iscc "/DParts=$env:RUNNER_TEMP\parts" /Odist installers\windows\midas.iss
+          if ($LASTEXITCODE) { exit 1 }
+          (Get-Item dist\Midas-Setup.exe).Length / 1MB
+      - name: Install
+        run: |
+          $wheel = (Get-ChildItem wheel\*.whl).FullName.Replace('\', '/')
+          $took = Measure-Command {
+            $script:done = Start-Process dist\Midas-Setup.exe -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$env:RUNNER_TEMP\setup.log", "`"/SPEC=midas-memory[mcp,local] @ file:///$wheel`"" }
+          Get-Content "$env:RUNNER_TEMP\setup.log" | Select-Object -Last 90
+          "exit $($done.ExitCode), $([int]$took.TotalSeconds) s"
+          exit $done.ExitCode
+      - run: python installers/check.py installed $env:MIDAS_VERSION
+      - name: Uninstall
+        run: |
+          Start-Sleep 32  # the agent of the check has just left
+          $done = Start-Process "$env:LOCALAPPDATA\Programs\Midas\unins000.exe" -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          "exit $($done.ExitCode)"
+          python installers/check.py removed
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Midas-Setup
+          path: dist/Midas-Setup.exe
+
+  macos:
+    needs: package
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: |
+          sh installers/macos/build.sh "${{ needs.package.outputs.version }}" dist
+          ls -lh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Midas-dmg
+          path: dist/Midas.dmg
+
+  try-macos:
+    needs: [package, macos]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "{wheel,Midas-dmg}"
+          merge-multiple: true
+      - name: Install
+        env:
+          MIDAS_SILENT: "1"
+        run: |
+          hdiutil attach Midas.dmg
+          export MIDAS_SPEC="midas-memory[mcp,local] @ file://$(ls "$PWD"/*.whl)"
+          time "/Volumes/Midas/Install Midas.app/Contents/MacOS/applet" || failed=1
+          cat ~/.midas/install.log
+          exit ${failed:-0}
+      - run: python installers/check.py installed "${{ needs.package.outputs.version }}"
+      - name: Uninstall
+        run: |
+          sh "/Volumes/Midas/Install Midas.app/Contents/Resources/install.sh" remove
+          python installers/check.py removed

@@ -3,11 +3,21 @@
   "name": "io.github.vornicx/midas",
   "description": "Local-first, source-traceable agent memory with offline capture and recall",
   "title": "Midas",
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/vornicx/Midas/main/midas/web/icon-256.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "256x256"
+      ]
+    }
+  ],
+  "websiteUrl": "https://github.com/vornicx/Midas",
   "repository": {
     "url": "https://github.com/vornicx/Midas",
     "source": "github"
   },
-  "version": "1.2.1",
+  "version": "1.3.0",
   "packages": [
     {
       "registryType": "pypi",
@@ -19,7 +29,7 @@
         {
           "type": "named",
           "name": "--with",
-          "value": "midas-memory[mcp,local]==1.2.1",
+          "value": "midas-memory[mcp,local]==1.3.0",
           "isRequired": true
         }
       ],

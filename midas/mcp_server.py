@@ -31,8 +31,8 @@ Config (env):
     MIDAS_MCP_PINNED       = standing-directive slots pinned into every build_context — durable
                              user rules ("from now on…", "always…") detected at ingest (no LLM)
                              and kept in context regardless of query relevance. Measured on BEAM
-                             instruction-following recall@k: 0.26 off -> 0.44 at 2 (default) ->
-                             0.51 at 4, overall unchanged-to-better (0 = off)
+                             instruction-following recall@k: 26% off -> 44% at 2 (default) ->
+                             51% at 4, overall unchanged-to-better (0 = off)
     MIDAS_MCP_TTL          = age-based retention, "kind=days" comma list (e.g. "chat=30,note=90"),
                              applied on maintenance passes; user-confirmed/standing records and
                              supersession chains never expire (default: none)
@@ -46,10 +46,12 @@ from __future__ import annotations
 import os
 import sys
 import time
+from base64 import b64encode
 from collections import deque
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from functools import cache, partial, wraps
+from pathlib import Path
 from threading import Event, RLock
 
 from midas import (
@@ -307,6 +309,7 @@ def build_memory() -> Memory:
 try:
     import anyio
     from mcp.server.fastmcp import FastMCP
+    from mcp import types
     from mcp.types import ToolAnnotations
 except ImportError as exc:  # pragma: no cover
     raise SystemExit('Midas MCP server needs the MCP SDK: uv pip install -e ".[mcp]"') from exc
@@ -342,6 +345,11 @@ def _call_tool(func, **kwargs):
 server = FastMCP("midas-memory", instructions=AGENT_MEMORY_INSTRUCTIONS)
 # Report Midas's own version in the MCP handshake (FastMCP otherwise reports the MCP SDK version).
 server._mcp_server.version = __version__
+server._mcp_server.website_url = "https://github.com/vornicx/Midas"
+if hasattr(types, "Icon"):  # clients can show it next to the name; it travels inside, so nobody has to download it
+    server._mcp_server.icons = [types.Icon(
+        src="data:image/png;base64," + b64encode((Path(__file__).parent / "web/icon-64.png").read_bytes()).decode(),
+        mimeType="image/png", sizes=["64x64"])]
 
 
 @cache

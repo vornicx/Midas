@@ -99,8 +99,8 @@ def main() -> None:
         r, d = raw_hits.get(c, []), dist_hits.get(c, [])
         all_raw += r
         all_dist += d
-        print(f"{c:<26} {len(d):>3}  {_mean(r):>5.2f}  {_mean(d):>9.2f}")
-    print(f"{'OVERALL (answerable)':<26} {len(all_dist):>3}  {_mean(all_raw):>5.2f}  {_mean(all_dist):>9.2f}")
+        print(f"{c:<26} {len(d):>3}  {_mean(r):>5.0%}  {_mean(d):>9.0%}")
+    print(f"{'OVERALL (answerable)':<26} {len(all_dist):>3}  {_mean(all_raw):>5.0%}  {_mean(all_dist):>9.0%}")
 
 
 if __name__ == "__main__":

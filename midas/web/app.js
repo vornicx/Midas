@@ -54,10 +54,72 @@ const toggle = (label, on, action, disabled = false) => el('button', {
   onclick: e => { const b = e.currentTarget; doing(b, () => action(b.getAttribute('aria-checked') !== 'true')); } });
 const choice = (label, options, current, pick) => el('div', { class: 'choice', role: 'group', 'aria-label': label }, options.map(([value, text]) =>
   el('button', { type: 'button', 'aria-pressed': String(value === current), onclick: e => doing(e.currentTarget, () => pick(value)) }, text)));
-const top_ = (title, text, ...actions) => el('div', { class: 'top' }, el('div', {}, el('h1', {}, title), text && el('p', {}, text)), actions);
+
+// ---- the drawings: real characters, that turn into gold where you touch them ---------------------
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+const entered = new Set();  // each one makes its entrance once
+function art(name) {
+  const { line, columns, rows } = DRAWINGS[name], cells = [];
+  rows.forEach((row, y) => {
+    let x = 0, gold = 0;
+    for (const c of row) {
+      if (c === '<') gold = 1; else if (c === '>') gold = 0;
+      else { if (c !== ' ') cells.push({ c, x, y, gold, light: .3 + .7 * RAMP.indexOf(c) / RAMP.length, late: 0, heat: 0 }); x++; }
+    }
+  });
+  const canvas = el('canvas', { class: 'art', 'aria-hidden': 'true' });
+  canvas.style.aspectRatio = `${columns} / ${rows.length * line}`;  // not the one of its pixels, that are rounded
+  const pen = canvas.getContext('2d');
+  let w = 0, begin = 0, running = false, last = 0, at = null;
+  // Gold arrives from the right, as the hand does.
+  for (const k of cells) k.late = (1 - k.x / columns) * .55 + Math.random() * .25;
+  const show = now => {
+    const age = begin ? (now - begin) / 1000 : 9, step = Math.min(.1, (now - last) / 1000);
+    last = now;
+    pen.clearRect(0, 0, canvas.width, canvas.height);
+    pen.font = `800 ${w / .6}px "Midas Mono", ui-monospace, monospace`;
+    let alive = age < 1.5;
+    for (const k of cells) {
+      if (at) { const d = Math.hypot(k.x * w - at.x, k.y * w * line - at.y) / at.r; if (d < 1) k.heat = Math.max(k.heat, Math.min(1, 1.5 * (1 - d))); }
+      const shown = Math.min(1, Math.max(0, (age - k.late * .7) * 4)), gold = k.gold ? Math.min(1, Math.max(0, (age - .25 - k.late) * 3)) : 0;
+      const g = Math.max(gold, k.heat), v = shown * Math.min(1, k.light + k.heat * .4);
+      const spark = gold * k.heat * .6;  // what already was gold shines
+      const mix = (a, b, c) => { const m = a + (b - a) * g; return Math.round((m + (255 - m) * spark) * v + c * (1 - v)); };
+      pen.fillStyle = `rgb(${mix(240, 255, 11)},${mix(235, 184, 11)},${mix(224, 34, 12)})`;
+      pen.fillText(k.c, k.x * w, (k.y + .5) * w * line + w * .55);
+      if (k.heat) { k.heat = Math.max(0, k.heat - step * .8); alive = true; }
+    }
+    return alive;
+  };
+  const paint = now => { running = canvas.isConnected && show(now); if (running) requestAnimationFrame(paint); };
+  const wake = () => { if (!running && w) { running = true; last = performance.now(); requestAnimationFrame(paint); } };
+  const fit = () => {
+    const size = Math.round(canvas.clientWidth * (devicePixelRatio || 1));
+    if (!size || size === canvas.width && w) return;
+    w = size / columns; canvas.width = size; canvas.height = Math.round(rows.length * line * w);
+    show(performance.now()); wake();
+  };
+  document.fonts.load('800 12px "Midas Mono"').catch(() => {}).then(() => {
+    if (!entered.has(name) && !still.matches) begin = performance.now();
+    entered.add(name);
+    new ResizeObserver(fit).observe(canvas);
+    const frame = canvas.parentElement;
+    if (!frame || still.matches) return;
+    frame.addEventListener('pointermove', e => {
+      const box = canvas.getBoundingClientRect(), k = canvas.width / box.width;
+      at = { x: (e.clientX - box.left) * k, y: (e.clientY - box.top) * k, r: 58 * k }; wake();
+    });
+    frame.addEventListener('pointerleave', () => { at = null; });
+  });
+  return canvas;
+}
+const PICTURE = { memory: 'book', guard: 'finger', undo: 'apple', settings: 'ring' };
+const top_ = (title, text, ...actions) => el('div', { class: 'hero side ' + PICTURE[page] }, art(PICTURE[page]), el('div', { class: 'said' }, el('h1', {}, title), text && el('p', {}, text), actions.length > 0 && el('div', { class: 'actions' }, actions)));
 const panel = (title, text, ...body) => el('section', { class: 'panel' }, title && el('header', {}, el('h2', {}, title), text && el('p', {}, text)), body);
 const row = (title, text, ...end) => el('li', {}, el('div', { class: 'grow' }, el('h3', {}, title), text && el('p', {}, text)), end);
 const empty = (title, text, ...more) => el('div', { class: 'empty' }, el('h3', {}, title), text && el('p', {}, text), more);
+const quiet = picture => (title, text, ...more) => el('div', { class: 'hero side small ' + picture }, art(picture), el('div', { class: 'said' }, el('h2', {}, title), text && el('p', {}, text), more));
+const calm = quiet('rest'), nothing = quiet('open');  // all is well, or there is nothing here yet
 const list = names => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ` ${t('and')} ` + names.at(-1);
 
 function when(at) {
@@ -100,7 +162,7 @@ async function change(path, body, note) {
 
 function closed() {
   clearInterval(timer);
-  main.replaceChildren(empty(t('closed_title'), t('closed_text'), el('p', {}, el('br'), button(t('reload'), () => location.reload(), 'main'))));
+  main.replaceChildren(calm(t('closed_title'), t('closed_text'), el('p', {}, button(t('reload'), () => location.reload(), 'main'))));
 }
 
 // ---- pieces used in more than one page -----------------------------------------------------------
@@ -170,12 +232,13 @@ const URGENT = ['not_on_path', 'no_agents', 'split'];
 
 const fresh = () => !state.agents.some(a => a.connected) && state.guard.mode === 'off' && !state.memories;
 
+
 function setupPage() {
   const found = state.agents.filter(a => a.installed && a.connected === false);
   const chosen = new Set(found.map(a => a.id));
   const want = { guard: true, capture: true, icon: true };
   const pick = (label, set) => { const s = toggle(label, true, on => { s.setAttribute('aria-checked', String(on)); set(on); }); return s; };
-  const hero = top_(t('setup_title'), t('setup_text'));
+  const hero = el('section', { class: 'hero' }, art('hands'), el('div', { class: 'said' }, el('div', {}, el('h1', {}, t('setup_title')), el('p', {}, t('setup_text')))));
   if (!found.length) return [hero, panel('', '', empty(t('setup_none'), t('setup_none_text'), el('p', {}, el('br'), button(t('reload'), async () => { await refresh(); await draw(); }))))];
   return [hero,
     panel(t('setup_agents'), t('setup_agents_text'), el('ul', { class: 'rows' }, found.map(a => row(a.name, '', pick(t('connect_x', { x: a.name }), on => on ? chosen.add(a.id) : chosen.delete(a.id)))))),
@@ -188,6 +251,7 @@ function setupPage() {
       for (const agent of chosen) { try { state = await call('connect', { agent, on: true }); } catch (e) { failed.push(e.message); } }
       if (want.guard && guardable().length) state = await call('guard', { mode: 'standard' });
       if (want.capture && listening().length) state = await call('capture', { on: true });
+      if (state.agents.some(a => a.connected) && !state.model.ready) await startJob('download').catch(() => {});  // or the first agent would wait for it
       if (want.icon) { try { await call('icon', { on: true }); } catch (e) { failed.push(e.message); } }
       failed.forEach(f => toast(problem(f), true));
       drawNav(); await draw();
@@ -201,8 +265,8 @@ async function homePage() {
   const names = state.agents.filter(a => a.connected).map(a => a.name);
   const fact = (href, n, label, sub) => el('a', { class: 'panel', href }, el('b', {}, num(n)), el('span', {}, label, sub ? ` · ${sub}` : ''));
   return [
-    el('section', { class: 'panel status' + (bad ? ' warn' : '') }, el('div', { class: 'badge' }, icon(bad ? 'warn' : 'guard')),
-      el('div', {}, el('h1', {}, t(bad ? 'attention_title' : 'ok_title')), el('p', {}, names.length ? t('with', { x: list(names) }) + ' ' : '', t(state.guard.mode === 'off' ? 'guard_off' : 'guard_on')))),
+    el('section', { class: 'hero short' + (bad ? ' warn' : '') }, art('hands'), el('div', { class: 'said' }, el('div', { class: 'badge' }, icon(bad ? 'warn' : 'guard')),
+      el('div', {}, el('h1', {}, t(bad ? 'attention_title' : 'ok_title')), el('p', {}, names.length ? t('with', { x: list(names) }) + ' ' : '', t(state.guard.mode === 'off' ? 'guard_off' : 'guard_on'))))),
     state.problems.map(p => el('div', { class: 'notice' + (URGENT.includes(p.code) ? '' : ' info') }, icon(URGENT.includes(p.code) ? 'warn' : 'info'),
       el('div', {}, el('h3', {}, t('p_' + p.code, { x: p.detail })), el('p', { class: 'dim small' }, t(`p_${p.code}_text`, { x: p.detail }))), job.state !== 'running' && FIXES[p.code]?.())),
     el('div', { class: 'facts' }, fact('#memory', state.memories, plural('memories', state.memories), state.new ? t('new_week', { n: '+' + num(state.new) }) : ''),
@@ -210,7 +274,7 @@ async function homePage() {
     panel('', '', el('ul', { class: 'rows' }, guardRow(), captureRow())),
     agentsPanel(),
     panel(t('last_alerts'), '', state.log.length ? el('ul', { class: 'rows' }, state.log.slice(0, 3).map(logRow), el('li', {}, el('a', { class: 'btn quiet', href: '#guard' }, t('see_all'))))
-      : el('div', { class: 'body dim' }, t('no_alerts'))),
+      : el('div', { class: 'body' }, calm(t('no_alerts')))),
   ];
 }
 
@@ -261,9 +325,9 @@ async function memoryPage() {
   if (view.tab === 'conflicts') return [...head, conflicts.length ? [el('p', { class: 'dim' }, t('conflicts_text')), conflicts.map(c => panel('', '', el('div', { class: 'body' }, el('div', { class: 'pair' },
     [[c.a, c.b], [c.b, c.a]].map(([keep, drop]) => el('div', {}, el('p', {}, keep.content), el('span', { class: 'dim small' }, when(keep.updated_at)),
       button(t('keep_this'), async () => { await call('memories/keep', { keep: keep.id, drop: drop.id }); toast(t('saved')); await refresh(); await draw(); })))))))]
-    : panel('', '', empty(t('no_conflicts')))];
+    : calm(t('no_conflicts'))];
   if (view.tab === 'pending') return [...head, pending.length ? [el('p', { class: 'dim' }, t('pending_text')), panel('', '', el('ul', { class: 'rows' }, pending.map(p => row(p.content, when(p.created_at),
-    button(t('close_it'), async () => { await call('pending/close', { id: p.id, text: '' }); toast(t('closed')); await refresh(); await draw(); })))))] : panel('', '', empty(t('no_pending')))];
+    button(t('close_it'), async () => { await call('pending/close', { id: p.id, text: '' }); toast(t('closed')); await refresh(); await draw(); })))))] : calm(t('no_pending'))];
 
   const results = el('div', {}), search = el('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'), value: view.q });
   const filters = el('div', { class: 'actions' });
@@ -285,7 +349,7 @@ async function memoryPage() {
       const last = results.dataset.day === box[0]?.textContent;
       if (last) { results.lastElementChild.previousElementSibling.append(...box[1].children); box.splice(0, 2); }
       results.lastElementChild.remove(); results.append(...box);
-    } else results.replaceChildren(model(found.model), ...(box.length ? box : [panel('', '', view.q ? empty(t('no_results', { x: view.q }), t('no_results_text')) : view.kind || view.project ? empty(t('no_filtered')) : empty(t('no_memories'), t('no_memories_text')))]));
+    } else results.replaceChildren(model(found.model), ...(box.length ? box : [view.q ? nothing(t('no_results', { x: view.q }), t('no_results_text')) : view.kind || view.project ? nothing(t('no_filtered')) : nothing(t('no_memories'), t('no_memories_text'))]));
     results.dataset.day = title;
     if (found.more) results.append(el('div', { class: 'empty' }, button(t('more'), () => run(offset + 40))));
     if (found.model === 'loading' && view.q) setTimeout(() => mine === asked && results.isConnected && run().catch(() => {}), 1200);
@@ -340,7 +404,7 @@ async function guardPage() {
     panel(t('test'), t('test_text'), el('div', { class: 'body' }, el('div', { class: 'line' }, command, go), tried)),
     panel(t('exceptions'), t('exceptions_text'), el('div', { class: 'body' }, el('div', { class: 'line' }, pattern, allow)),
       p.exceptions.length > 0 && el('ul', { class: 'rows' }, p.exceptions.map(x => row(el('code', {}, x.pattern), x.folder ? t('only_in', { x: x.folder }) : '', button(t('take_off'), async () => { await call('exceptions/remove', { pattern: x.pattern }); await draw(); }, 'quiet'))))),
-    panel(t('log'), '', p.log.length ? el('ul', { class: 'rows' }, p.log.map(logRow)) : el('div', { class: 'body dim' }, t('no_alerts'))),
+    panel(t('log'), '', p.log.length ? el('ul', { class: 'rows' }, p.log.map(logRow)) : el('div', { class: 'body' }, calm(t('no_alerts')))),
   ];
 }
 
@@ -350,7 +414,7 @@ async function undoPage() {
   const short = path => path.split(/[\\/]/).slice(-2).join('/');
   const what = e => [e.count ? plural('files', e.count) : '', ...e.refs.map(([kind, name]) => t('ref_' + kind, { x: name }))].filter(Boolean).join(', ');
   return [top_(t('undo'), days ? t('undo_text', { n: num(days) }) : t('undo_off')),
-    panel('', '', items.length ? el('ul', { class: 'rows' }, items.map(e => el('li', {}, el('div', { class: 'grow' }, el('h3', {}, what(e)),
+    items.length ? panel('', '', el('ul', { class: 'rows' }, items.map(e => el('li', {}, el('div', { class: 'grow' }, el('h3', {}, what(e)),
       e.files.length > 0 && el('p', {}, e.files.slice(0, 3).map(short).join(', '), e.count > 3 ? ' ' + t('and_more', { n: num(e.count - 3) }) : ''), el('p', {}, el('code', {}, e.command)), el('p', {}, `${when(e.at)} · ${e.folder}`)),
       button(t('restore'), async () => {
         let done;
@@ -358,7 +422,7 @@ async function undoPage() {
         if (done.failed.length) toast(t('restore_failed', { x: done.failed.join(', ') }), true);
         else toast(done.restored.length ? t('restored', { x: done.restored.slice(0, 4).map(short).join(', ') + (done.restored.length > 4 ? '…' : '') }) : t('restored_none'));
         await refresh(); await draw();
-      })))) : empty(t('no_undo'), t('no_undo_text')))];
+      }))))) : nothing(t('no_undo'), t('no_undo_text'))];
 }
 
 // ---- settings ------------------------------------------------------------------------------------
@@ -377,7 +441,7 @@ async function settingsPage() {
       row(t('share'), t('share_text'), toggle(t('share'), state.per_project, async on => {
         if (await dialog({ title: t('share_title'), text: t(on ? 'share_on' : 'share_off'), ok: t('change') })) await change('per_project', { on }, t('restart_all'));
       }, !state.agents.some(a => a.connected))),
-      row(t('searcher'), t(m.choice === 'hashing' ? 'searcher_words' : m.old ? 'searcher_old' : m.ready ? 'searcher_ready' : 'searcher_missing'), m.old && job.state !== 'running' && button(t('p_old_model_go'), () => startJob('reindex'), 'main')))),
+      row(t('searcher'), t(m.choice === 'hashing' ? 'searcher_words' : m.old ? 'searcher_old' : m.ready ? 'searcher_ready' : 'searcher_missing'), job.state !== 'running' && (m.old ? button(t('p_old_model_go'), () => startJob('reindex'), 'main') : !m.ready && button(t('get_now'), () => startJob('download')))))),
     panel(t('backup'), '', el('ul', { class: 'rows' }, row(t('download'), t('backup_text'), el('a', { class: 'btn', href: '/app/backup', download: '' }, t('download'))), row(t('bring'), t('bring_text'), bring, pickFile))),
     panel(t('app'), '', el('ul', { class: 'rows' },
       row(t('icon'), t('icon_text'), toggle(t('icon'), made.installed, async on => { await call('icon', { on }); toast(t(on ? 'icon_on' : 'icon_off')); await draw(); })),
@@ -404,7 +468,7 @@ function drawNav() {
   document.documentElement.lang = lang;
   const skip = document.querySelector('.skip'); skip.textContent = t('skip'); skip.onclick = e => { e.preventDefault(); main.focus(); };
   const urgent = state && !fresh() ? state.problems.filter(p => URGENT.includes(p.code)).length : 0;
-  document.getElementById('nav').replaceChildren(el('div', { class: 'brand' }, el('img', { src: '/icon.svg', alt: '' }), 'Midas'),
+  document.getElementById('nav').replaceChildren(el('div', { class: 'brand' }, el('img', { src: '/icon-64.png', alt: '' }), 'Midas'),
     ...Object.keys(PAGES).map(p => el('a', { href: '#' + p, 'aria-current': p === page ? 'page' : null }, icon(p), el('span', {}, t(p)), p === 'home' && urgent > 0 && el('span', { class: 'count' }, urgent))));
 }
 async function draw() {
