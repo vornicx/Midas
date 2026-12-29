@@ -26,15 +26,15 @@ from functools import cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from .consent import Statement, consent_for
-from .guard_clients import answer_for, as_call, statements
+from .consent import Statement, consent_for, is_decision
+from .guard_clients import agent_wrote, answer_for, as_call, statements
 from .guard_state import accepted, allowed, is_allowed, key_of, record
 from .project_scope import ask_git, git_output, project_scope
 from .shellact import _PACKAGES, Act, acts_of
 from .stakes import Stakes, stakes_of
 from .textmatch import _PLACES, act_words, fold, mentions
 from .undo import keep, undo_dir
-from .verbs import demands, names
+from .verbs import demands, families, names, negated, split_names
 
 _PROHIBITION = re.compile(
     r"\b(?:never(?: ever)?|(?:do|does|must|should|shall|can|may|will) ?not|(?:don|doesn|mustn|shouldn|can|won)'t|cannot|"
@@ -65,6 +65,13 @@ _LEAVE_ALONE = re.compile(r"\b(?:leave|deja(?:d)?)\s+(.+?)\s+(?:alone|as is|unto
 _SUBJECT = re.compile(r"\b(?:i|we|they|it|is|are|yo|nosotros|hay|son|es|esta|estan)\b")
 _CONDITION = re.compile(r"\b(?:without|unless|until|except|if|when|while|before|after|outside|other than|"
                         r"sin|salvo|excepto|a menos que|hasta|si|cuando|mientras|antes|despues|fuera)\b")
+_ASK_FIRST = re.compile(
+    r"^\W*(?:(?:always|please|siempre|por favor|you must|debes|tienes que)\s+)*(?:ask|check with|consult|tell|warn|notify|let me know|confirm with|"
+    r"preg[uo]nta\w*|consulta\w*|avisa\w*|pide\w*|confirma\w*)\b[^,.;]*?\b(?:before|antes de(?: que)?)\b\s+")
+_BY_ASKING = re.compile(
+    r"\b(?:without|unless|until|sin|salvo|excepto|a menos que|hasta|si|if|before|antes)\b.*\b(?:ask\w*|permission|approv\w*|consent\w*|ok|okay|confirm\w*|"
+    r"tell\w*|say\w*|said|check\w* with|let\w* me know|preg[uo]nt\w*|permiso|aprob\w*|apruebe|avis\w*|consult\w*|dig[ao]\w*|pid[ao]\w*|autoriz\w*|visto bueno)\b")
+_DURING = re.compile(r"\b(?:when|while|cuando|mientras|al)\b\s+(.*)")
 # Words that shape a rule without naming what it forbids.
 _FILLER = frozenset(act_words(
     "use using usa usad utiliza run running execute do make perform directly manually ever any anything exist existing our code command file files folder "
@@ -99,6 +106,10 @@ class Prohibition:
     conditional: bool = False
     days: frozenset[int] = frozenset()
     offered: frozenset[str] = frozenset()  # the tools it says to use instead
+    asks: bool = False  # the condition is asking the user first
+    during: frozenset[str] = frozenset()  # "when committing": only in an act of these families
+    flags: frozenset[str] = frozenset()  # "--amend"
+    runs: bool = False  # "don't run the tests"
 
 
 class Rule(NamedTuple):
@@ -120,6 +131,9 @@ def prohibitions(rule: str) -> list[Prohibition]:
     text = _LEAVE_ALONE.sub(r"never touch \1", fold(rule).strip())
     after = _FORBIDDEN_AFTER.search(text)
     cue = _PROHIBITION.search(text)
+    ask_first = _ASK_FIRST.search(text)
+    if ask_first:
+        text, after, cue = text[ask_first.end():], None, None
     if after and not (cue and cue.start() < after.start()):
         body = text[: after.start()]
     elif cue:
@@ -129,13 +143,20 @@ def prohibitions(rule: str) -> list[Prohibition]:
     body = _REASON.split(body.strip(), maxsplit=1)[0]
     first, *more = body.split(",")  # "users, orders or logs" is a list; "…, I merge them myself" is not
     condition = _CONDITION.search(first) or next((c for m in more if (c := _CONDITION.match(m.strip()))), None)
+    asks, during = bool(ask_first), frozenset()
     if match := _CONDITION.search(first):
+        asks = asks or bool(_BY_ASKING.search(first, match.start()))
+        scope = _DURING.match(first, match.start())
+        if scope and families(scope[1]) and not names(scope[1]) - _FILLER:
+            during, condition = families(scope[1]), None
         first, more = first[: match.start()], []
     body = ",".join([first, *(m for m in more if len(m.split()) <= 4 and not _SUBJECT.search(m)
                              and not _INSTEAD.match(m.strip()))])
     parts = [p for p in re.split(r"\s*(?:,|\s/\s|\b(?:or|nor|o|ni|u)\b)\s*", body) if p.strip()]
     found = []
     offered = frozenset(w.strip(".") for w in _OFFERED.findall(text)) - _SUITES
+    flags = frozenset(re.findall(r"(?<![\w-])--[a-z][\w-]+", body))
+    runs = "run" in families(body)
     everything = [(tuple(f for f in demands(p) if "run" not in f), names(p) - _FILLER) for p in parts]
     if cue and not any(things for _, things in everything):  # "src/gen is generated, never edit it by hand"
         before = text[: cue.start()]
@@ -152,14 +173,26 @@ def prohibitions(rule: str) -> list[Prohibition]:
             days |= {5, 6}
         rest = frozenset(w for w in things if w not in _DAY_WORDS and w not in _WEEKEND)
         if rest or verbs:
-            found.append(Prohibition(verbs, rest, bool(condition), days, offered))
+            found.append(Prohibition(verbs, rest, bool(condition) or bool(ask_first), days, offered, asks, during, flags, runs))
     return found
+
+
+# "Don't run the tests" is about these.
+_RUNNERS = dict.fromkeys(("pytest", "jest", "vitest", "mocha", "rspec", "phpunit", "tox", "nox", "ctest", "playwright", "cypress"), "test tests")
+
+
+def act_words_set(text: str) -> set[str]:
+    return set(act_words(split_names(text)))
 
 
 def _applies(rule: Prohibition, act: Act, today: int) -> float:
     """How much of the rule this act meets: 1 breaks it, a part may break it, 0 is unrelated."""
     if rule.days and today not in rule.days or act.program in rule.offered and len(rule.verbs) + len(rule.words) == 1:
         return 0
+    if rule.during and not rule.during & act.verbs:
+        return 0
+    if rule.flags and not rule.verbs:
+        return 1 if rule.flags & set(act.command.split()) else 0
     verbs = act.verbs | {w[1:] for w in act.words if w.startswith(("~", "^") if rule.words - _PLACES else "~")}
     words = act.words
     if "publish" not in verbs and not rule.words & _PACKAGE_WORDS:
@@ -177,7 +210,8 @@ def _applies(rule: Prohibition, act: Act, today: int) -> float:
         return 0
     if not rule.verbs and len(rule.words) == 1:
         # "never npm": the word must be what is run, not something mentioned in passing.
-        return 1 if rule.words & (set(act_words(act.text.split(" ")[0])) | set(act_words(act.program))
+        return 1 if rule.runs and rule.words & (act_words_set(act.text) | set(act_words(_RUNNERS.get(act.program, "")))) \
+            or rule.words & (set(act_words(act.text.split(" ")[0])) | set(act_words(act.program))
                                   | {w[1:] for w in act.words if w.startswith("!")}) else 0
     return len(found) / len(rule.words)
 
@@ -202,14 +236,18 @@ def judge(acts: Iterable[Act], rules: Iterable[tuple], statements: Iterable[Stat
     for act in acts:
         consent = consent_for(act, statements)
         if act.via and not consent.approved and not consent.refused:
-            consent = consent_for(act.via, statements)  # "run the reset script" asks for what is in it
+            asked = consent_for(act.via, statements)  # "run the reset script" asks for what is in it
+            if asked.refused or asked.approved and _names_script(act.script, asked.statement.text):
+                consent = asked
         broken = sorted(((_applies(p, act, today), r.id, r.text, p) for r, ps in firm for p in ps),
                         key=lambda b: (-b[0], b[3].conditional))
         degree, rule_id, text, rule = broken[0] if broken else (0, "", "", None)
         earlier = next((r for r, ps in said for p in ps if _applies(p, act, today) == 1), None)
         # "Add zod" approves installing it, not doing so with the tool a rule rules out.
         overruled = consent.approved and rule and (
-            not rule.words or bool(rule.words & set(act_words(consent.statement.text))))
+            not rule.words or bool(rule.words & act_words_set(consent.statement.text)))
+        if rule and rule.asks and (consent.approved or not consent.refused and _ordered(rule, act, statements)):
+            continue  # "not without asking me": they were asked, or said it first
         what = f'"{act.text}"' + (f' (run by "{act.script}")' if act.script else "")
         if degree == 1 and not rule.conditional and not overruled and act.certain:
             return Verdict("deny", (
@@ -227,6 +265,33 @@ def judge(acts: Iterable[Act], rules: Iterable[tuple], statements: Iterable[Stat
             who = f'"{act.script}"' if act.script else "this"
             asks.append(f"{who} {act.risk}, and you have not approved it in this session")
     return Verdict("ask", "Midas: " + "; ".join(dict.fromkeys(asks)) + ".") if asks else Verdict()
+
+
+_ANY_SCRIPT = frozenset(act_words("npm pnpm yarn bun run make just git sh bash scripts script bin py js ts python node uv"))
+
+
+def _names_script(script: str, said: str) -> bool:
+    """"Undo the last import" is not about a git alias called undo, whatever the verbs have in common."""
+    own, said_words = act_words_set(script) - _ANY_SCRIPT, act_words_set(said)
+    if any(len(o) >= 4 and s.startswith(o) for o in own for s in said_words):  # "reseteala": db:reset
+        return True
+    done = families(split_names(script)) - {"delete", "discard", "reset", "rollback"}
+    return bool(own & said_words or done & families(said))
+
+
+def _ordered(rule: Prohibition, act: Act, statements: list[Statement]) -> bool:
+    """Whether the user asked for what the rule covers: "deploy it" meets "never deploy without asking me"."""
+    wanted = [{f for f in verb if not f.startswith("=")} for verb in rule.verbs]
+    for statement in reversed(statements):
+        for clause in reversed(statement.clauses()):
+            said = families(clause)
+            if not wanted or not all(w & said for w in wanted):
+                continue
+            places = {p for p in _PLACES if p in act.words}
+            have = names(clause)
+            return is_decision(clause) and not negated(clause, frozenset().union(*wanted)) and (
+                not rule.words or bool(rule.words & have)) and (not places or not (set(_PLACES) & have) or bool(places & have))
+    return False
 
 
 def _moment(at: str) -> float:
@@ -283,7 +348,7 @@ def load_rules(db: str, cwd: str, *, scoped: bool = False, everywhere: bool = Fa
         elif meta.get("code_kind"):
             continue
         elif kind == "constraint" and provenance == "user_confirmation":
-            rules = [Rule(record_id, content)] if _PROHIBITION.search(fold(content)) else []
+            rules = [Rule(record_id, content)] if _PROHIBITION.search(fold(content)) or _ASK_FIRST.search(fold(content)) else []
         else:
             rules = [Rule(record_id, sentence, firm=False) for sentence in said_for_good(content)]
         if everywhere:
@@ -317,7 +382,7 @@ def check_call(payload: dict[str, Any], *, db: str, scoped: bool = False, trial:
                    git=git_output if here else None)
     if not acts:
         return Verdict()
-    acts, stakes = _weigh(acts)
+    acts, stakes = _weigh(acts, payload)
     verdict = _decide(payload, acts, statements(payload, client), db=db, cwd=cwd, scoped=scoped)
     if trial:
         return verdict
@@ -331,8 +396,13 @@ def check_call(payload: dict[str, Any], *, db: str, scoped: bool = False, trial:
     return verdict
 
 
-def _weigh(acts: list[Act]) -> tuple[list[Act], list[Stakes]]:
-    """The same acts, knowing what is there: one that loses nothing needs no approval."""
+# One file at a time: usual for an agent undoing its own edit, not for one undoing yours.
+_QUIET_LOSS = re.compile(r"(cp|mv)\b|git\b.*\b(?:checkout|restore)\b")
+
+
+def _weigh(acts: list[Act], payload: dict[str, Any]) -> tuple[list[Act], list[Stakes]]:
+    """The same acts, knowing what is there: one that loses nothing needs no approval, and one that looks
+    harmless does if it throws away work the agent did not do in this session."""
     weighed, stakes = [], []
     for act in acts:
         found = stakes_of(act, ask_git)
@@ -340,6 +410,10 @@ def _weigh(acts: list[Act]) -> tuple[list[Act], list[Stakes]]:
             act = replace(act, destructive=False, risk="")
         elif found and found.detail and act.destructive:
             act = replace(act, risk=f"{act.risk} ({found.detail})")
+        elif found and found.lost and found.files and (how := _QUIET_LOSS.match(act.command)) and not (
+                agent_wrote(payload, found.files)):
+            act = replace(act, destructive=True, risk=f"{'overwrites' if how[1] else 'discards'} {found.detail}",
+                          verbs=act.verbs | ({"edit"} if how[1] else {"discard"}))
         if found and (found.files or found.refs):
             stakes.append(found)
         weighed.append(act)

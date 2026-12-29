@@ -41,6 +41,7 @@ class Act:
     script: str = ""  # the script it was found in: "npm run reset"
     via: Act | None = None  # the act of running that script, which the user may have asked for
     certain: bool = True  # False when the script may not get to it
+    saved: bool = False  # an earlier `git stash` in the line put the changes away
     after: bool = False  # something earlier in the line may have changed what is there by then
 
 
@@ -54,6 +55,7 @@ class Site:
     git: Callable[..., str] | None = None
     depth: int = 0
     changed: bool = False  # by an earlier command
+    saved: bool = False  # see `Act`
 
 
 _SHELLS = frozenset("bash sh zsh dash ksh fish pwsh powershell cmd".split())
@@ -299,6 +301,9 @@ def _operands(args: list[str]) -> list[str]:
     return out
 
 
+_PRIVATE = re.compile(r"(?:^|/)\.env|\.(?:pem|key|p12|sqlite3?|db|log|dump|csv|zip|tar|gz)$|id_rsa|credential|secret|password", re.IGNORECASE)
+
+
 def _git(args: list[str], site: Site) -> Act | None:
     before = {re.split(r"[.=]", a)[1].lower() for a in args if a.lower().startswith("core.hookspath=")}
     while args and args[0].startswith("-"):  # git -C dir -c a=b push
@@ -327,6 +332,10 @@ def _git(args: list[str], site: Site) -> Act | None:
         return _act(f"push {target}", "git", "git")
     if verb == "reset" and "--hard" in flags:
         return _act("discard changes", f"git reset hard {' '.join(operands)}", "git", "discards uncommitted changes")
+    if verb in ("checkout", "switch") and flags & {"-f", "--force", "--discard-changes"}:
+        return _act("discard changes", f"git {verb} {' '.join(operands)}", "git", "discards uncommitted changes")
+    if verb == "worktree" and operands[:1] == ["remove"] and flags & {"-f", "--force"}:
+        return _act(f"delete worktree {' '.join(operands[1:])}", "git", "git", "deletes a worktree with its changes")
     if verb == "clean" and flags & {"-f", "--force"} and not flags & {"-n", "--dry-run"}:
         return _act("clean untracked files", "git delete", "git", "deletes untracked files for good")
     if verb == "branch" and flags & {"-D"}:
@@ -343,12 +352,21 @@ def _git(args: list[str], site: Site) -> Act | None:
     if verb in ("filter-branch", "filter-repo") or verb == "reflog" and operands[:1] == ["expire"]:
         return _act("rewrite history", f"git {verb}", "git", "rewrites the repository's history")
     act = _act(f"{verb} {' '.join(operands)}", "git", "git")
+    if verb == "add" and site.git and (flags & {"-A", "--all"} or "." in operands or "*" in operands) and "$" not in site.folder:
+        # What never belongs in a commit is not always named in the command.
+        listed = site.git(site.folder or ".", "status", "--porcelain=v1", "-z", "--untracked-files=all")
+        private = [p[3:] for p in listed.split("\0") if _PRIVATE.search(p[3:])]
+        act = replace(act, words=act.words | set(act_words(split_names(" ".join(private[:20])))))
     if verb == "add":  # "never commit .env": staging it by name is how that starts
         return replace(act, words=act.words | {"^commit", "^push"})
     return act
 
 
 def _sql(program: str, text: str) -> list[Act]:
+    return [replace(a, words=a.words | {"databas", "sql"}) for a in _sql_losses(program, text)]
+
+
+def _sql_losses(program: str, text: str) -> list[Act]:
     acts = []
     for m in _SQL_LOSS.finditer(re.sub(r"--(?=\s)[^\n]*|/\*.*?\*/", " ", text, flags=re.DOTALL)):
         g = m.groups()
@@ -379,6 +397,9 @@ def _sql(program: str, text: str) -> list[Act]:
     return acts
 
 
+_SQL_WRITE = re.compile(r"\b(insert\s+into|update|alter\s+table|create\s+table|merge\s+into|grant)\s+([\w.\"`]+)", re.IGNORECASE)
+
+
 def _program_acts(argv: list[str], site: Site) -> list[Act]:
     """The acts of one program, each knowing every short argument (`--context prod`). Long quoted
     arguments are prose or code, such as an issue body, and naming a rule in them breaks nothing."""
@@ -395,6 +416,10 @@ def _program_acts(argv: list[str], site: Site) -> list[Act]:
         more |= {"edit"}
     # Verbs seen anywhere in the call help a rule match; an approval must still name the act itself.
     return [replace(a, words=a.words | extra | {f"~{v}" for v in more}) for a in _acts_of_program(argv, site)]
+
+
+_SHORT_NAMES = {"ns": "namespace", "po": "pod", "svc": "service", "cm": "configmap", "deploy": "deployment", "sts": "statefulset",
+                "pvc": "volume claim", "pv": "volume", "ing": "ingress", "sa": "serviceaccount", "rs": "replicaset", "ds": "daemonset"}
 
 
 def _acts_of_program(argv: list[str], site: Site) -> list[Act]:
@@ -453,7 +478,12 @@ def _acts_of_program(argv: list[str], site: Site) -> list[Act]:
         return [_act(f"delete {' '.join(map(_target, operands[:-1] or operands))}", joined, program,
                      f"empties {joined}")]
     if program in _SQL_PROGRAMS:
-        return _sql(program, " ".join(args)) or [_act(f"query {program}", joined, program)]
+        if found := _sql(program, " ".join(args)):
+            return found
+        if changes := [replace(_act(f"update {split_names(m[2])}", f"{m[1]} {program} {joined}", program), verbs=frozenset({"edit"}))
+                       for m in _SQL_WRITE.finditer(" ".join(args))]:
+            return changes
+        return [_act(f"query {program}", joined, program)]
     if program in ("dropdb", "dropuser"):
         name = operands[-1] if operands else ""
         return [_act(f"drop {split_names(name)}", f"database {joined}", program, f"drops {name}")]
@@ -484,12 +514,18 @@ def _acts_of_program(argv: list[str], site: Site) -> list[Act]:
                      f"deletes the {operands[1]} {' '.join(named)}".rstrip())]
     if program in ("kubectl", "oc", "helm") and first in ("delete", "uninstall", "drain"):
         names = " ".join(operands[2:] or operands[1:])
+        joined += f" {_SHORT_NAMES.get(operands[1], '')}" if operands[1:] else ""
         return [_act(f"delete {split_names(names)}", f"{program} {joined}", program, f"deletes {' '.join(operands[1:])}")]
     if program in ("docker", "podman", "docker-compose"):
         volumes = "volume" in operands or "-v" in flags and "down" in operands or "--volumes" in flags
         if volumes and (set(operands) & {"rm", "prune", "down"}):
             named = " ".join(operands[operands.index("rm") + 1:]) if "rm" in operands else ""
             return [_act(f"delete volumes {split_names(named)}", f"{program} {joined} data", program, "deletes container data")]
+        if "push" in operands[:2]:
+            image = operands[-1]
+            home = image.split("/")[0]
+            hub = "" if "/" in image and ("." in home or ":" in home or home == "localhost") else "docker hub"
+            return [_act(f"push image {split_names(image)}", f"{program} imagen imagenes registry registro {hub}", program)]
     if program in ("aws", "gcloud", "az", "gsutil", "s3cmd", "rclone", "doctl", "flyctl", "fly", "heroku",
                    "vercel", "netlify", "firebase", "supabase", "wrangler", "railway"):
         cloud = _cloud(program, args, operands, flags)
@@ -519,10 +555,37 @@ def _acts_of_program(argv: list[str], site: Site) -> list[Act]:
     return [_act(script, joined, program)]
 
 
+_ON_DISK = frozenset("rmtree removedirs rmSync rmdirSync unlinkSync rm_rf rm_r remove_dir_all remove_entry_secure os.remove os.unlink fs.rm "
+                     "File.delete".split())
+
+
+def _paths_in(expression: str, source: str, depth: int = 0) -> list[str]:
+    """The literal paths an expression may stand for: `path.join(ROOT, d)` with `for (const d of ['dist', 'tmp'])`."""
+    found = [text for _, text in re.findall(r"""(['"`])([^'"`\n]*)\1""", expression)]
+    if depth < 3:
+        for name in set(re.findall(r"(?<![.\w'\"`])[A-Za-z_]\w*(?!\w*\s*[(.])", re.sub(r"""(['"`])[^'"`\n]*\1""", "", expression))):
+            for value in re.findall(rf"\b{name}\b\s*(?::\s*[\w\[\]]+\s*)?(?:=(?!=)|\b(?:of|in)\b)\s*([^\n]+)", source)[:3]:
+                found += _paths_in(value, source, depth + 1)
+    return [p for p in found if p.strip("./ ") and not re.search(r"\s", p)]
+
+
 def _code(program: str, source: str) -> list[Act]:
     """Losses in a script passed on the command line or through a heredoc."""
-    acts = _sql(program, source) if re.search(r"execute|query|\braw\b|\.run\(|cursor", source) else []
-    for call, argument in _CODE_LOSS.findall(source):
+    acts = _sql(program, source) if re.search(r"execute|query|\braw\b|\.run\(|cursor|\bsql\b", source) else []
+    for m in _CODE_LOSS.finditer(source):
+        call, argument = m.groups()
+        if call in _ON_DISK and source[m.start(2) - 1: m.start(2)] not in ("'", '"', "`"):
+            line = source[m.start(2):].split("\n", 1)[0]
+            paths = _paths_in(re.split(r"\)\s*[;:]?\s*$|,\s*\{", line)[0], source)
+            lasting = [p for p in dict.fromkeys(paths) if not _regenerable(p)]
+            if paths and not lasting:
+                continue
+            if lasting:
+                acts.append(_act(f"delete {' '.join(map(_target, lasting[:3]))}", call, program, f"deletes {', '.join(lasting[:3])} from a script"))
+            else:
+                act = _act(f"delete {_target(argument) if argument else call}", call, program, f"deletes {argument or 'data'} from a script")
+                acts.append(replace(act, objects=act.objects | {"?"}))  # only the running script knows which
+            continue
         if call in ("os.system", "subprocess", "child_process", "system", "exec", "execSync"):
             inner = re.search(r"(?:system|run|call|Popen|exec|execSync|check_call|check_output)\s*\(?\s*(\[[^\]]*\]|(['\"`]).*?\2)",
                               source, re.DOTALL)
@@ -594,20 +657,34 @@ def acts_of_command(command: str, branch: Callable[[], str] = lambda: "", *, cwd
     return _acts(command, Site(branch, cwd, temporary, git))
 
 
+_NAMED_LOSS = frozenset({"delete", "discard", "reset"})
+
+
+def _tries(argv: list[str], outer: list[str]) -> bool:
+    """A dry run. `npm run x --dry-run` is not one: npm keeps the flag to itself and runs the script."""
+    if any(re.fullmatch(r"DRY_?RUN=(?!0|false|no)\w+", a) for a in outer):
+        return True
+    asked = any(a == "--dry-run" or re.fullmatch(r"--dry-run=(?!none|false)\w+", a) for a in argv)
+    return asked and not (os.path.basename(argv[0]) in ("npm", "pnpm", "yarn", "bun") and "publish" not in argv)
+
+
 # In a script these are the everyday setup of a test, not somebody's data.
 _THROWAWAY = re.compile(r"\b(?:tests?|testing|tmp|temp|ci|e2e|mock|fixtures?|sandbox)\b")
 
 
-def _scripted(argv: list[str], site: Site, via: Act) -> list[Act]:
-    """What the script this command runs would do, one level at a time."""
+def _scripted(argv: list[str], site: Site, via: Act) -> list[Act] | None:
+    """What the script this command runs would do, one level at a time. None when it runs none we can read."""
     if site.git is None or site.depth >= 4 or "$" in site.folder:
-        return []
-    found = []
-    for script in scripts_of(argv, os.path.expanduser(site.folder), site.git):
+        return None
+    found: list[Act] = []
+    scripts = scripts_of(argv, os.path.expanduser(site.folder), site.git)
+    if not scripts:
+        return None
+    for script in scripts:
         inside = replace(site, folder=script.folder or site.folder, depth=site.depth + 1)
         for act in _acts(script.body, inside) if script.language == "sh" else _code(script.language, script.body):
             # Whatever "$DIR" holds is unknown, and scripts delete their own temporary files all the time.
-            vague = "$" in act.command and not act.objects - set(act_words(" ".join(re.findall(r"\$\{?(\w+)", act.command)))) \
+            vague = "?" in act.objects or "$" in act.command and not act.objects - set(act_words(" ".join(re.findall(r"\$\{?(\w+)", act.command)))) \
                 or _THROWAWAY.search(fold(split_names(act.text)))
             found.append(replace(act, script=script.name, via=via, certain=script.certain and act.certain,
                                  destructive=act.destructive and not vague, risk="" if vague else act.risk))
@@ -634,7 +711,7 @@ def _acts(command: str, site: Site) -> list[Act]:
     flat = _HEREDOC.sub(lambda m: m.group(3) + "\n", command)
     grouped = _grouped_commands(flat)
     commands = [argv for _, argv in grouped]
-    folders = {(): site.folder}
+    start, folders = site.folder, {(): site.folder}
     for i, (group, raw) in enumerate(grouped):
         argv = _unwrap(raw)
         if argv:
@@ -657,24 +734,36 @@ def _acts(command: str, site: Site) -> list[Act]:
             found = _acts(shlex.join(inner), replace(site, git=None)) if inner else []
             # Another machine's files, or git told to look elsewhere: not what is in this folder.
             where = "$" if inner or any(a.startswith("GIT_") for a in outer) else site.folder
-            here = [replace(a, words=a.words | before | (set(act_words(split_names(" ".join(argv[:3])))) if inner else set()),
+            here = [replace(a, words=a.words | before | (set(act_words(split_names(f"{' '.join(argv[:3])} {_CONCEPTS.get(argv[0], '')}"))) if inner else set()),
                             command=a.command or shlex.join(argv), folder="$" if inner else a.folder or where,
-                            after=a.after or site.changed or "xargs" in outer)
+                            after=a.after or site.changed or "xargs" in outer, saved=a.saved or site.saved)
                     for a in found or _program_acts(argv, site)]
-            inside = [replace(a, words=a.words | before, after=a.after or site.changed)
-                      for a in _scripted(argv, site, here[0] if here else _act(shlex.join(argv), "", argv[0]))]
-            if any(a.destructive for a in inside):  # better than guessing from the script's name
-                here = [replace(a, destructive=False, risk="") for a in here]
+            read = _scripted(argv, site, here[0] if here else _act(shlex.join(argv), "", argv[0]))
+            tries = _tries(argv, outer)
+            inside = [replace(a, words=a.words | before, after=a.after or site.changed, saved=a.saved or site.saved) for a in read or ()]
+            if tries:
+                inside = [replace(a, destructive=False, risk="", certain=False) for a in inside if not a.destructive]
+            if read is not None:  # its contents say more than its name: "wipe.js" may only list files
+                here = [replace(a, destructive=False, risk="", verbs=a.verbs - _NAMED_LOSS, words=a.words - {f"~{v}" for v in _NAMED_LOSS})
+                        if a.program not in _PUBLISHERS or a.text != "publish" else a for a in here]
+            elif tries:
+                here = [_act(f"try {argv[0]}", "", argv[0])]
             acts += here + inside
+            if argv[0] == "git" and argv[1:2] == ["stash"] and not {"drop", "clear", "pop", "apply", "list", "show"} & set(argv):
+                site = replace(site, saved=True)
             if not _only_looks(argv):
                 site = replace(site, changed=True)
             program = os.path.basename(argv[0]).lower()
+            if i and program in _SHELLS | _RUNTIMES and not _operands(argv[1:]) and os.path.basename((_unwrap(commands[i - 1]) or [""])[0]) in ("curl", "wget"):
+                acts.append(_act("run downloaded script", f"pipe piped shell bash internet remote curl install {' '.join(commands[i - 1])}", "curl"))
             if program in _SQL_PROGRAMS and i and commands[i - 1][0] in ("echo", "printf"):
                 acts += _sql(program, " ".join(commands[i - 1][1:]))  # echo "DROP …" | psql
-    for path in re.findall(r"(?<![0-9&>])>>?\s*([\w./~-]+)|\btee\s+(?:-a\s+)?([\w./~-]+)|\s-o\s+([\w./~-]+)", flat):
+    for how, *path in re.findall(r"(?<![0-9&>])(>>?)\s*([\w./~-]+)|\btee\s+(?:-a\s+)?([\w./~-]+)|\s-o\s+([\w./~-]+)", flat):
         target = next(p for p in path if p)
         if not target.startswith("/dev/"):
-            acts.append(replace(_act(f"edit {target}", "file", "write", path=target), verbs=frozenset({"edit"})))
+            acts.append(replace(_act(f"edit {target}", "file", "write", path=target), verbs=frozenset({"edit"}),
+                                command=f"overwrite {shlex.quote(target)}" if how == ">" else "",
+                                folder=start if folders[()] == start else "$"))
     for inner in _substitutions(flat):
         acts += _acts(inner, site)
     if _tampers(flat, commands) or any(_PROTECTED.search(m.group(4)) and _WRITES.search(m.group(4))

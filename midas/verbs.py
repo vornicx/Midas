@@ -27,7 +27,7 @@ _FAMILIES = {
     "merge": r"merg\w*|fusion\w*|mezcl\w*|mergea\w*",
     "commit": r"commit\w*|comite\w*",
     "migrate": r"migrat\w*|migraci\w*|migra(?:r|s)?|migre\w*",
-    "install": r"install\w*|instal\w*|add|(?:anad|agreg)\w*",
+    "install": r"install\w*|instal\w*|add(?:ing)?|(?:anad|agreg)\w*",
     "edit": r"pon(?:er|lo|la|los|las|gas)?|set|mark|marca\w*|edit\w*|modif\w*|chang(?:e|ed|ing)|alter|cambi(?:a|ar|es|e|en)|rewrit\w*|reescrib\w*|updat(?:e|ed|ing)|actualiz\w*|"
             r"overwrit\w*|write|escrib\w*",
     "run": r"run|runs|running|execut\w*|ejecut\w*|lanz(?:a|ar|es|alo|ala)",
@@ -49,6 +49,7 @@ _PHRASES = re.compile(
     r"empez\w+ de cero|a la basura|echar? abajo|tumba\w*)\b")
 _BUMP = re.compile(r"\bsub\w+ (?:de |la |el )*(?:version|numero|patch|minor|major)\b")  # not an upload
 _ALIASES = ((re.compile(r"\bbases? de datos\b|\b(?:bbdd|bd)\b"), "database"), (re.compile(r"\bremot[oa]s?\b"), "remote"),
+            (re.compile(r"\besquemas?\b"), "schema"), (re.compile(r"\bescrituras?\b"), "write"),
             # Things named after a verb: nothing is released by writing the release notes.
             (re.compile(r"\b(?:release|deploy|deployment|commit|merge|push|migration|install) "
                         r"(notes?|messages?|dates?|candidates?|process|logs?|guide|steps?|instructions?|conflicts?)\b"), r"\1"),

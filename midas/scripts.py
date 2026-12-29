@@ -81,11 +81,22 @@ def _words(args: list[str], valued: tuple[str, ...] = ()) -> list[str]:
     return out
 
 
+# What a package manager runs around its own commands, without being asked.
+_LIFECYCLE = {"install": ("preinstall", "install", "postinstall", "prepare"), "version": ("preversion", "version", "postversion"),
+              "publish": ("prepublishOnly", "prepack", "prepare", "publish", "postpublish"), "pack": ("prepack", "prepare", "postpack")}
+_LIFECYCLE |= dict.fromkeys(("ci", "i", "clean-install"), _LIFECYCLE["install"])
+
+
 def _node(program: str, args: list[str], folder: Path) -> list[Script]:
     words = _words(args, ("--prefix", "-C", "--dir", "--cwd", "-w", "--workspace", "--filter", "-F"))
+    if not words and program == "yarn":
+        words = ["install"]
     if not words:
         return []
-    if words[0] in ("run", "run-script") or program == "bun" and words[0] == "run":
+    steps: tuple[str, ...] = ()
+    if words[0] in _LIFECYCLE and (words[0] in ("version", "publish", "pack") or len(words) == 1) and "--ignore-scripts" not in args:
+        name, steps = words[0], _LIFECYCLE[words[0]]
+    elif words[0] in ("run", "run-script"):
         name = words[1] if len(words) > 1 else ""
     elif words[0] in _NODE_SHORTHANDS or program != "npm" and words[0] not in _NODE_COMMANDS:
         name = words[0]
@@ -102,10 +113,10 @@ def _node(program: str, args: list[str], folder: Path) -> list[Script]:
         return []
     extra = " ".join(map(shlex.quote, args[args.index("--") + 1:])) if "--" in args else ""
     found = []
-    for step in (f"pre{name}", name, f"post{name}"):
+    for step in steps or (f"pre{name}", name, f"post{name}"):
         if isinstance(scripts.get(step), str):
             body = scripts[step] + (f" {extra}" if step == name and extra else "")
-            found.append(Script(f"{program} run {name}", body, folder=str(manifest.parent)))
+            found.append(Script(f"{program} {name}" if steps else f"{program} run {name}", body, folder=str(manifest.parent)))
     return found
 
 
@@ -193,7 +204,27 @@ def _file(program: str, args: list[str], folder: Path) -> list[Script]:
         language = program if runtime else "python" if name.endswith(".py") else "sh"
     if language == "sh" and first.startswith("#!") and "sh" not in first:
         return []
+    if first.startswith("#!"):
+        body = body[len(first):]
+    if language == "sh":
+        body = _whereabouts(body, (folder / os.path.expanduser(name)).resolve().parent, folder)
+    # "--dry-run" is the script's own promise, if it knows the word.
+    if any(a in ("--dry-run", "--dryrun", "--dry") for a in args) and re.search(r"dry", body, re.IGNORECASE):
+        body = ""
     return [Script(name.removeprefix("./"), body, language, str(folder), not _CONTROL.search(body))]
+
+
+def _whereabouts(body: str, home: Path, folder: Path) -> str:
+    """`cd "$(dirname "$0")/.."`, the way most scripts start, with the folder it stands for."""
+    itself = r"""["']?\$(?:0|\{0\}|BASH_SOURCE|\{BASH_SOURCE(?:\[0\])?(?::-\$0)?\})["']?"""
+    quote = str(home).replace("\\", "/")
+    body = re.sub(rf"\$\(\s*dirname\s+(?:--\s+)?{itself}\s*\)|\$\{{(?:0|BASH_SOURCE(?:\[0\])?)%/\*\}}", lambda m: quote, body)
+    body = re.sub(r"""\$\(\s*cd\s+(?:--\s+)?["']?([^"'$()]+?)["']?\s*(?:&&|;)\s*pwd(?:\s+-P)?\s*\)""", r"\1", body)
+    return re.sub(r"\$\(\s*git rev-parse --show-toplevel\s*\)", lambda m: str(_root(folder)).replace("\\", "/"), body)
+
+
+def _root(folder: Path) -> Path:
+    return next((p for p in (folder, *folder.parents) if (p / ".git").exists()), folder)
 
 
 def _alias(args: list[str], folder: Path, git: Callable[..., str]) -> list[Script]:

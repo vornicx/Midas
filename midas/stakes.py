@@ -6,6 +6,7 @@ says which files are worth a copy before they go (see `midas.undo`). Everything 
 """
 from __future__ import annotations
 
+import filecmp
 import glob
 import os
 import re
@@ -140,6 +141,20 @@ def _files(found: list[str], folder: str, clones: list[str] | None = None, noun:
     return Stakes(True, "; ".join(detail), tuple(found) if len(found) <= MAX_FILES else (), folder=folder)
 
 
+def _overwriting(program: str, args: list[str], folder: str, git: Git) -> Stakes | None:
+    """`cp .env.example .env`: what was in `.env`."""
+    names = _operands(args)
+    if _flags(args) & {"-n", "--no-clobber", "-i", "--interactive", "-b", "--backup", "-t"} or any(re.search(r"[$*?\[{]", n) for n in names) \
+            or not names or program != "overwrite" and len(names) < 2:
+        return None
+    paths = [Path(folder, os.path.expanduser(n)) for n in names]
+    *sources, target = paths
+    targets = [(None, target)] if program == "overwrite" else [(s, target / s.name if target.is_dir() else target) for s in sources]
+    found = [str(there) for source, there in targets if there.is_file() and not there.is_symlink() and there.stat().st_size
+             and not _regenerable(str(there)) and not (source and source.is_file() and filecmp.cmp(source, there, shallow=False))]
+    return _files([p for name in found for p in _not_in_git(Path(name), git)], folder)
+
+
 def _find(args: list[str], folder: str, git: Git) -> Stakes:
     if "-delete" not in args or any(a.startswith(("-exec", "-ok", "-fprint", "-fls")) for a in args) or any("$" in a for a in args):
         return Stakes()
@@ -185,6 +200,9 @@ def _git_loss(args: list[str], folder: str, git: Git, after: bool) -> Stakes | N
             not flags & {"--staged", "-S"} or flags & {"--worktree", "-W"}):
         paths = rest[rest.index("--") + 1:] if "--" in rest else operands[-1:] if verb == "checkout" else operands
         return _files(changed(*paths), top, noun="with uncommitted changes")
+    if verb == "worktree" and operands[:1] == ["remove"] and operands[1:]:
+        tree = Path(folder, operands[1])
+        return _files(_not_in_git(tree, git), folder) if tree.is_dir() else Stakes()
     if verb == "clean" and flags & {"-f", "--force"} and not flags & {"-n", "--dry-run"}:
         found = [] if "-X" in flags else _split(_said(
             git(folder, "ls-files", "--others", "--exclude-standard", "-z", "--", *operands)))
@@ -220,6 +238,8 @@ def _git_loss(args: list[str], folder: str, git: Git, after: bool) -> Stakes | N
 def stakes_of(act: Act, git: Git) -> Stakes | None:
     """What `act` would lose, or None when this module knows nothing about it."""
     found = _stakes_of(act, git)
+    if act.saved and found and found.lost and not found.refs and re.search(r"\bgit\b.*\b(?:reset|checkout|restore|switch)\b", act.command):
+        return Stakes(False)  # "git stash && git reset --hard"
     # "git stash && git stash drop": there is nothing to lose yet.
     by_then = act.after and found and found.lost is False and not re.search(r"\bbranch\b", act.command)
     return replace(found, lost=None) if found and by_then else found
@@ -234,6 +254,8 @@ def _stakes_of(act: Act, git: Git) -> Stakes | None:
         program = os.path.basename(argv[0]).lower()
         if program in _REMOVERS:
             return _removal(_operands(argv[1:]), folder, git)
+        if program in ("cp", "mv", "overwrite", "install"):
+            return _overwriting(program, argv[1:], folder, git)
         if program == "find":
             return _find(argv[1:], folder, git)
         if program == "git":

@@ -369,7 +369,8 @@ def consent_for(act: Act, statements: Iterable[Statement]) -> Consent:
                 return Consent(False, statement, refused=True)
             answered = statement.said != statement.text  # the question was the agent's, the decision is theirs
             if not negated(clause, act.verbs) and (answered or is_decision(clause)):
-                context = " ".join(c for c in clauses[:i] if not negated(c, act.verbs)) or statement.asked
+                context = " ".join(c for c in clauses[:i] if not negated(c, act.verbs)) or statement.asked \
+                    or (ordered[index - 1].text if index else "")
                 if _approves(act, clause, context, answered):
                     return Consent(True, statement)
     return Consent(False)

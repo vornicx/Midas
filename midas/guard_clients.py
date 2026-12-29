@@ -143,6 +143,23 @@ def statements(payload: dict[str, Any], client: str) -> list[Statement]:
     return read_rows(row for row, after in zip(rows, [*rows[1:], None]) if row != after)
 
 
+_WROTE = re.compile(rb'"(?:Edit|Write|MultiEdit|NotebookEdit|replace|write_file|create|edit)"|apply_patch|sed -i|>>? ?[^&=]|\btee ')
+
+
+def agent_wrote(payload: dict[str, Any], files: Iterable[str]) -> bool:
+    """Whether every one of `files` was written by the agent in this session, as far as its record tells."""
+    left = {os.path.basename(f).encode() for f in files}
+    calls = (b'"tool_use"', b'"function_call"', b'"custom_tool_call"', b'"toolCalls"', b'"tool.execution_start"')
+    try:
+        with open(str(payload.get("transcript_path") or ""), "rb") as handle:
+            for line in handle:
+                if any(name in line for name in left) and any(c in line for c in calls) and _WROTE.search(line):
+                    left = {name for name in left if name not in line}
+    except OSError:
+        return False
+    return not left
+
+
 # ---- the answer ----------------------------------------------------------------------------------
 
 def answer_for(decision: str, reason: str, client: str) -> str:
