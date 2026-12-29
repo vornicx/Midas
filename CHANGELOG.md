@@ -6,7 +6,7 @@ consolidate / supersession / forget), the guard (`guard_reliance`, `decide_memor
 breaking changes only land in a major. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [1.4.0]
 
 ### Added
 - **Correct the protection from the app.** A question that was not needed has *Stop asking* in the log: that command, in that
