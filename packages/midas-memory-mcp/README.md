@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/vornicx/Midas/main/docs/brand/banner.png" alt="Midas" width="100%"></p>
+
 # midas-memory-mcp
 
 The **MCP server** for [Midas](https://github.com/vornicx/Midas) — local-first, source-traceable

@@ -1,3 +1,5 @@
+<p align="center"><img src="brand/banner.png" alt="Midas" width="100%"></p>
+
 # Midas documentation
 
 Midas is the local memory layer for long-horizon AI agents — no LLM at ingest, $0 per message,
@@ -11,6 +13,7 @@ client it finds) and the headline numbers. This page is the map of everything el
 | Doc | What it answers |
 |---|---|
 | [README](../README.md) | Install, connect your coding agent, quickstart, troubleshooting |
+| [Install without a terminal](INSTALL.md) | The installers for Windows and macOS, the warning they show, updating and removing |
 | [**MIDAS.md** — the complete picture](MIDAS.md) | What Midas is, the design bets, the architecture, everything measured, honest limits |
 | [ROADMAP](../ROADMAP.md) | The semver contract, design invariants, what's next, what's deliberately *not* planned |
 

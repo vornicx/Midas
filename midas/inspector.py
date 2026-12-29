@@ -18,8 +18,10 @@ import ipaddress
 import json
 import secrets
 import time
+from base64 import b64encode
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from socketserver import TCPServer
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlparse
@@ -267,30 +269,38 @@ def api_meta(mem: "Memory", *, db: str, embedder_name: str) -> dict[str, Any]:
 
 # --- The embedded UI ---------------------------------------------------------------------------
 
+def page() -> str:
+    """One file with everything inside: it asks for nothing else."""
+    def inside(name: str, kind: str = "") -> str:
+        return kind + b64encode((Path(__file__).parent / "web" / name).read_bytes()).decode()
+
+    return INDEX_HTML.replace("{{ICON}}", inside("icon-64.png", "data:image/png;base64,")).replace("{{FONT}}", inside("display.woff2"))
+
+
 INDEX_HTML = r"""<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Midas Inspector</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="{{ICON}}">
 <script>(function(){try{var t=localStorage.getItem('midas-theme');
 if(!t){t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';}
 document.documentElement.dataset.theme=t;}catch(e){}})();</script>
 <style>
 :root{
- --bg:#0d0d15;--plane:#0a0a10;--surf:rgba(255,255,255,.034);--surf2:rgba(255,255,255,.065);--surf3:rgba(255,255,255,.09);
- --text:#eceef5;--steel:#8b93ad;--muted:#6f7795;
+ --bg:#0b0b0c;--plane:#0b0b0c;--surf:rgba(255,255,255,.034);--surf2:rgba(255,255,255,.065);--surf3:rgba(255,255,255,.09);
+ --text:#f0ebe0;--steel:#a5a198;--muted:#858177;
  --line:rgba(255,255,255,.10);--line2:rgba(255,255,255,.15);
- --gold:#FFD700;--gold2:#e9bd28;--gsoft:rgba(255,215,0,.10);--gline:rgba(255,215,0,.22);--gold-ink:#3a2e00;
+ --gold:#ffb822;--gold2:#e5a21a;--gsoft:rgba(255,184,34,.10);--gline:rgba(255,184,34,.24);--gold-ink:#3a2e00;
  --shadow:0 1px 2px rgba(0,0,0,.4),0 10px 34px rgba(0,0,0,.28);
  --good:#0ca30c;--warning:#fab219;--serious:#ec835a;--critical:#d03b3b;
  --good-soft:rgba(12,163,12,.14);--warning-soft:rgba(250,178,25,.16);--critical-soft:rgba(208,59,59,.14);
  --good-line:rgba(12,163,12,.34);--warning-line:rgba(250,178,25,.4);--critical-line:rgba(208,59,59,.34);
  --hue-aqua:#199e70;--hue-amber:#c98500;--hue-blue:#3987e5;--hue-magenta:#d55181;--hue-violet:#9085e9;--hue-orange:#d95926;
- --focus:0 0 0 3px rgba(255,215,0,.32);
+ --focus:0 0 0 3px rgba(255,184,34,.34);
 }
 :root[data-theme="light"]{
- --bg:#f7f6f2;--plane:#f2f1ec;--surf:#ffffff;--surf2:#fdfcf8;--surf3:#f4f2ec;
+ --bg:#f4f3f0;--plane:#eceae5;--surf:#ffffff;--surf2:#fdfcf8;--surf3:#f4f2ec;
  --text:#17160f;--steel:#5c5a4e;--muted:#83806f;
  --line:rgba(20,18,8,.11);--line2:rgba(20,18,8,.18);
- --gold:#a86f00;--gold2:#8f5e00;--gsoft:rgba(168,111,0,.10);--gline:rgba(168,111,0,.30);--gold-ink:#3a2e00;
+ --gold:#805300;--gold2:#6b4500;--gsoft:rgba(255,184,34,.20);--gline:rgba(128,83,0,.34);--gold-ink:#3a2e00;
  --shadow:0 1px 2px rgba(20,18,8,.06),0 10px 28px rgba(20,18,8,.10);
  --good:#0a7d0a;--warning:#a56600;--serious:#b3502f;--critical:#b4302f;
  --good-soft:rgba(10,125,10,.10);--warning-soft:rgba(165,102,0,.12);--critical-soft:rgba(180,48,47,.10);
@@ -301,9 +311,6 @@ document.documentElement.dataset.theme=t;}catch(e){}})();</script>
 *{box-sizing:border-box}html,body{height:100%}
 body{margin:0;color:var(--text);-webkit-font-smoothing:antialiased;letter-spacing:-.006em;
 font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;background:var(--bg);transition:background .2s,color .2s}
-:root[data-theme="dark"] body{background:
- radial-gradient(900px 520px at 10% -8%,rgba(92,92,156,.18),transparent 60%),
- radial-gradient(760px 460px at 110% 2%,rgba(255,215,0,.07),transparent 55%),var(--bg)}
 ::selection{background:var(--gline)}a{color:var(--gold);text-decoration:none}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:var(--line2);border-radius:8px;border:2px solid transparent;background-clip:content-box}
 :focus-visible{outline:none;box-shadow:var(--focus);border-radius:6px}
@@ -316,10 +323,10 @@ button,input,select{font-family:inherit}
 position:sticky;top:0;height:100vh;overflow-y:auto}
 :root[data-theme="dark"] .side{background:linear-gradient(180deg,rgba(255,255,255,.018),transparent)}
 .brand{display:flex;align-items:center;gap:11px;padding:6px 8px 18px}
-.brand .m{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;color:#15151f;font-weight:900;font-size:17px;
-background:linear-gradient(145deg,#ffe874,#e0ad00);box-shadow:0 4px 16px rgba(255,200,0,.32),inset 0 1px 0 rgba(255,255,255,.5);flex-shrink:0}
+.brand .m{width:36px;height:36px;border-radius:8px;box-shadow:0 0 0 1px var(--line2);flex-shrink:0}
 .brand .bt{display:flex;flex-direction:column;line-height:1.18;flex:1;min-width:0}
-.brand .bt b{font-size:15px;font-weight:700;letter-spacing:-.01em}
+@font-face{font-family:"Midas Display";src:url("data:font/woff2;base64,{{FONT}}")}
+.brand .bt b{font:400 25px/1 "Midas Display",Georgia,serif}
 .brand .bt span{font-size:10px;color:var(--steel);text-transform:uppercase;letter-spacing:.15em}
 .themebtn{flex-shrink:0;width:30px;height:30px;display:grid;place-items:center;border-radius:9px;border:1px solid var(--line2);
 background:var(--surf);color:var(--steel);cursor:pointer;transition:border-color .15s,color .15s}
@@ -392,7 +399,7 @@ border:1px solid transparent;display:inline-flex;align-items:center;gap:5px;whit
 .tl{margin-top:12px;border-left:1.5px solid var(--gline);padding-left:18px;display:flex;flex-direction:column;gap:13px}
 .tl .ev{position:relative}.tl .ev::before{content:"";position:absolute;left:-25px;top:5px;width:9px;height:9px;border-radius:50%;background:var(--steel);border:2px solid var(--bg)}
 .tl .ev.cur::before{background:var(--gold)}
-:root[data-theme="dark"] .tl .ev.cur::before{box-shadow:0 0 0 4px rgba(255,215,0,.18),0 0 12px var(--gold)}
+:root[data-theme="dark"] .tl .ev.cur::before{box-shadow:0 0 0 4px rgba(255,184,34,.18),0 0 12px var(--gold)}
 .tl .t{font-size:11px;color:var(--steel);font-variant-numeric:tabular-nums;display:flex;gap:8px;align-items:center}
 .tl .meta-row{margin-bottom:5px}
 .verdict{animation:rise .34s cubic-bezier(.16,1,.3,1) both;border-radius:18px;padding:22px 24px;border:1px solid var(--line2);
@@ -507,7 +514,7 @@ overflow:hidden;animation:pop .16s cubic-bezier(.16,1,.3,1) both}
 <a class="skiplink" href="#main">Skip to content</a>
 <div class="app">
 <aside class="side">
-<div class="brand"><span class="m">M</span><span class="bt"><b>Midas</b><span>Inspector</span></span>
+<div class="brand"><img class="m" src="{{ICON}}" alt=""><span class="bt"><b>Midas</b><span>Inspector</span></span>
 <button class="themebtn" id="themebtn" type="button" aria-label="Toggle theme" title="Toggle theme (dark/light)"></button>
 </div>
 <div class="mobnav" id="mobnav"></div>
@@ -1042,7 +1049,7 @@ def _make_handler(mem: "Memory", *, db: str = "", embedder_name: str = "", token
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Security-Policy", (
                 f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; "
-                "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; "
+                "connect-src 'self'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; "
                 "frame-ancestors 'none'") if nonce else "default-src 'none'; frame-ancestors 'none'")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -1086,7 +1093,7 @@ def _make_handler(mem: "Memory", *, db: str = "", embedder_name: str = "", token
             qs = {k: v[0] for k, v in parse_qs(u.query).items()}
             if u.path in ("/", "/index.html"):
                 nonce = secrets.token_urlsafe(16)
-                return self._send(INDEX_HTML.replace("<script>", f'<script nonce="{nonce}">').encode(),
+                return self._send(page().replace("<script>", f'<script nonce="{nonce}">').encode(),
                                   "text/html; charset=utf-8", nonce=nonce)
             if u.path == "/api/stats":
                 return self._json(api_stats(mem))

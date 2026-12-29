@@ -3,7 +3,7 @@ name: installers
 # Builds Midas-Setup.exe and Midas.dmg, and uses them on real machines: install, try, install over it, remove.
 on:
   pull_request:
-    paths: &paths ["installers/**", ".github/workflows/installers.yml", "midas/shortcut.py", "midas/app.py", "midas/cli.py", "pyproject.toml"]
+    paths: &paths ["installers/**", "midas/web/**", ".github/workflows/installers.yml", "midas/shortcut.py", "midas/app.py", "midas/cli.py", "pyproject.toml"]
   push:
     branches: ["claude/**"]
     paths: *paths

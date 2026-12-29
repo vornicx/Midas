@@ -1,6 +1,7 @@
 import argparse
 import io
 import json
+import os
 import sys
 import tomllib
 from pathlib import Path
@@ -96,3 +97,16 @@ def test_update_uses_the_current_environment_installer(monkeypatch, tmp_path):
     (prefix / "uv-receipt.toml").touch()
     assert cli._update_command() == ["uv", "tool", "upgrade", "midas-memory"]
     assert cli._update_command(pip=True)[:3] == [sys.executable, "-m", "pip"]
+
+
+def test_without_uv_on_the_path_the_one_of_the_installers_updates(monkeypatch, tmp_path):
+    for name in ("HOME", "USERPROFILE", "LOCALAPPDATA"):
+        monkeypatch.setenv(name, str(tmp_path))
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    assert cli._uv() == ["uv"]
+    ours = tmp_path / ("Programs/Midas/uv.exe" if os.name == "nt" else ".midas/bin/uv")
+    ours.parent.mkdir(parents=True)
+    ours.touch()
+    assert cli._uv() == [str(ours), "--system-certs"]
+    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/bin/{name}")
+    assert cli._uv() == ["uv"]

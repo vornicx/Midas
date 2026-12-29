@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from midas import HashingEmbedder, Memory, cli
+from midas import HashingEmbedder, Memory, cli, project_scope as scope
 from midas.project_scope import project_scope
 from midas.sqlite_store import SQLiteStore
 
@@ -108,3 +108,20 @@ def test_mcp_auto_scope_filters_lookup_capture_maintenance_and_delete(tmp_path, 
         mcp_server._session.reset(token)
     assert store.get(first["id"]) is not None and store.get(second["id"]) is None
     store.close()
+
+
+@pytest.mark.parametrize(("tools", "asked"), [(0, 1), (2, 0)])
+def test_a_mac_without_developer_tools_is_not_asked_to_install_them(monkeypatch, tmp_path, tools, asked):
+    ran = []
+
+    def run(command, **options):
+        ran.append(command[0])
+        return subprocess.CompletedProcess(command, tools if "xcode-select" in command[0] else 0, "", "")
+
+    monkeypatch.setattr(scope.sys, "platform", "darwin")
+    monkeypatch.setattr(scope.shutil, "which", lambda name: "/usr/bin/git")
+    monkeypatch.setattr(scope.subprocess, "run", run)
+    scope._has_git.cache_clear()
+    scope.ask_git(tmp_path, "status")
+    scope._has_git.cache_clear()
+    assert ran.count("git") == asked

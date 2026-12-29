@@ -1,4 +1,4 @@
-"""What the installers carry: uv, checked against a fixed hash, and Midas's icons.
+"""What the installers carry: uv, checked against a fixed hash, and the icons.
 
     python installers/parts.py windows|macos OUTPUT_FOLDER
 """
@@ -36,17 +36,14 @@ def uv(platform: str) -> bytes:
 
 def main() -> None:
     system, out = sys.argv[1], Path(sys.argv[2])
-    sys.path.insert(0, str(ROOT))
-    from midas.shortcut import WEB, _icns, _ico
-
     out.mkdir(parents=True, exist_ok=True)
     if system == "windows":
         (out / "uv.exe").write_bytes(uv("win_amd64"))
-        (out / "midas.ico").write_bytes(_ico((WEB / "icon-256.png").read_bytes()))
+        (out / "midas.ico").write_bytes((ROOT / "midas/web/midas.ico").read_bytes())
     else:
         for chip, platform in (("arm64", "macosx_11_0_arm64"), ("x86_64", "macosx_10_12_x86_64")):
             (out / f"uv-{chip}").write_bytes(uv(platform))
-        (out / "midas.icns").write_bytes(_icns((WEB / "icon-512.png").read_bytes()))
+        (out / "midas.icns").write_bytes((ROOT / "midas/web/midas.icns").read_bytes())
 
 
 if __name__ == "__main__":

@@ -170,12 +170,15 @@ const URGENT = ['not_on_path', 'no_agents', 'split'];
 
 const fresh = () => !state.agents.some(a => a.connected) && state.guard.mode === 'off' && !state.memories;
 
+// The hand of Midas, about to touch.
+const hands = () => el('img', { src: '/hands.webp', alt: '', width: 1720, height: 514 });
+
 function setupPage() {
   const found = state.agents.filter(a => a.installed && a.connected === false);
   const chosen = new Set(found.map(a => a.id));
   const want = { guard: true, capture: true, icon: true };
   const pick = (label, set) => { const s = toggle(label, true, on => { s.setAttribute('aria-checked', String(on)); set(on); }); return s; };
-  const hero = top_(t('setup_title'), t('setup_text'));
+  const hero = el('section', { class: 'hero' }, hands(), el('div', { class: 'said' }, el('div', {}, el('h1', {}, t('setup_title')), el('p', {}, t('setup_text')))));
   if (!found.length) return [hero, panel('', '', empty(t('setup_none'), t('setup_none_text'), el('p', {}, el('br'), button(t('reload'), async () => { await refresh(); await draw(); }))))];
   return [hero,
     panel(t('setup_agents'), t('setup_agents_text'), el('ul', { class: 'rows' }, found.map(a => row(a.name, '', pick(t('connect_x', { x: a.name }), on => on ? chosen.add(a.id) : chosen.delete(a.id)))))),
@@ -202,8 +205,8 @@ async function homePage() {
   const names = state.agents.filter(a => a.connected).map(a => a.name);
   const fact = (href, n, label, sub) => el('a', { class: 'panel', href }, el('b', {}, num(n)), el('span', {}, label, sub ? ` · ${sub}` : ''));
   return [
-    el('section', { class: 'panel status' + (bad ? ' warn' : '') }, el('div', { class: 'badge' }, icon(bad ? 'warn' : 'guard')),
-      el('div', {}, el('h1', {}, t(bad ? 'attention_title' : 'ok_title')), el('p', {}, names.length ? t('with', { x: list(names) }) + ' ' : '', t(state.guard.mode === 'off' ? 'guard_off' : 'guard_on')))),
+    el('section', { class: 'hero short' + (bad ? ' warn' : '') }, hands(), el('div', { class: 'said' }, el('div', { class: 'badge' }, icon(bad ? 'warn' : 'guard')),
+      el('div', {}, el('h1', {}, t(bad ? 'attention_title' : 'ok_title')), el('p', {}, names.length ? t('with', { x: list(names) }) + ' ' : '', t(state.guard.mode === 'off' ? 'guard_off' : 'guard_on'))))),
     state.problems.map(p => el('div', { class: 'notice' + (URGENT.includes(p.code) ? '' : ' info') }, icon(URGENT.includes(p.code) ? 'warn' : 'info'),
       el('div', {}, el('h3', {}, t('p_' + p.code, { x: p.detail })), el('p', { class: 'dim small' }, t(`p_${p.code}_text`, { x: p.detail }))), job.state !== 'running' && FIXES[p.code]?.())),
     el('div', { class: 'facts' }, fact('#memory', state.memories, plural('memories', state.memories), state.new ? t('new_week', { n: '+' + num(state.new) }) : ''),
@@ -405,7 +408,7 @@ function drawNav() {
   document.documentElement.lang = lang;
   const skip = document.querySelector('.skip'); skip.textContent = t('skip'); skip.onclick = e => { e.preventDefault(); main.focus(); };
   const urgent = state && !fresh() ? state.problems.filter(p => URGENT.includes(p.code)).length : 0;
-  document.getElementById('nav').replaceChildren(el('div', { class: 'brand' }, el('img', { src: '/icon.svg', alt: '' }), 'Midas'),
+  document.getElementById('nav').replaceChildren(el('div', { class: 'brand' }, el('img', { src: '/icon-64.png', alt: '' }), 'Midas'),
     ...Object.keys(PAGES).map(p => el('a', { href: '#' + p, 'aria-current': p === page ? 'page' : null }, icon(p), el('span', {}, t(p)), p === 'home' && urgent > 0 && el('span', { class: 'count' }, urgent))));
 }
 async function draw() {

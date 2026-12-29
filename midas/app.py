@@ -6,6 +6,7 @@ It starts when the app is opened and leaves by itself when nobody is looking at 
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import secrets
@@ -20,15 +21,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import cli, control, guard_state, inspector
+from . import cli, control, guard_state, inspector, shortcut
 
 PORT = 7777
 IDLE_SECONDS = 15 * 60
 WEB = Path(__file__).parent / "web"
 _TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
-          ".js": "text/javascript; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml",
+          ".js": "text/javascript; charset=utf-8", ".png": "image/png", ".webp": "image/webp", ".woff2": "font/woff2",
           ".webmanifest": "application/manifest+json"}
-_POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+_POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; "
            "manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
@@ -183,7 +184,6 @@ def _handler(db: str, token: str) -> type:
             raise control.Refused(out["error"])
         return out
 
-    from . import shortcut
 
     reads: dict[str, Callable[[dict[str, str]], Any]] = {
         "overview": lambda q: control.overview(db, mem, model_state()),
@@ -335,6 +335,8 @@ def run(db: str) -> int:
             return 0  # another one is starting or running
         _find_programs()
         cli._ensure_store(db)
+        with contextlib.suppress(Exception):  # only a picture
+            shortcut.refresh()
         token = _key(where)
         app = _handler(db, token)
         try:

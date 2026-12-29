@@ -95,6 +95,33 @@ jobs:
           mcp-publisher login github-oidc
           mcp-publisher publish server.json
 
+  installers:
+    needs: pypi
+    uses: ./.github/workflows/installers.yml
+
+  github:
+    name: Put the installers in the GitHub release
+    needs: installers
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Midas-*
+          path: out
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(python3 -c "import json; print(json.load(open('server.json'))['version'])")"
+          # The notes are this version's part of the changelog.
+          awk -v version="## [${tag#v}]" 'index($0, "## [") == 1 { on = ($0 == version); next } on' CHANGELOG.md > notes.md
+          test -s notes.md
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --title "Midas ${tag#v}" --notes-file notes.md
+          gh release upload "$tag" out/Midas-Setup.exe out/Midas.dmg --clobber
+
   npm:
     name: Publish the TS port to npm
     runs-on: ubuntu-latest

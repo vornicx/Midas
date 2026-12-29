@@ -6,6 +6,21 @@ consolidate / supersession / forget), the guard (`guard_reliance`, `decide_memor
 breaking changes only land in a major. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+- **Installers for Windows and macOS**, for people who do not use a terminal: [`Midas-Setup.exe` and `Midas.dmg`](docs/INSTALL.md).
+  They need no administrator rights, open Midas when they finish, and can remove it keeping your memories.
+- **A new image**: the hands of *The Creation of Adam* drawn with characters, with the one of Midas in gold. It is in the app,
+  the icon, the installers, the inspector and the terminal, and agents that show icons receive it too. An icon you
+  already have changes by itself.
+- When you turn Midas on in the app it downloads the search model at that moment, so the first agent does not wait for it. There is
+  a button for it in Settings too.
+
+### Fixed
+- On a Mac without developer tools, Midas no longer makes macOS ask to install them.
+- In Windows, the app finds the agents installed while it was open.
+
 ## [1.2.1]
 
 ### Fixed

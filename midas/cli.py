@@ -288,6 +288,8 @@ def cmd_init(args: argparse.Namespace) -> int:
         return 1
     if not dry:
         _ensure_store(db)
+    if not as_json:
+        _greet()
     scoped = getattr(args, "project_scoped", False)
     force = getattr(args, "force", False)
     embedder = getattr(args, "embedder", None)
@@ -654,6 +656,16 @@ def cmd_inspect(args: argparse.Namespace) -> int:
                            open_browser=not args.no_browser)
 
 
+def _greet() -> None:
+    """The hands of Midas, for a person at a terminal that has room for them."""
+    if sys.stdout is None or not sys.stdout.isatty() or os.getenv("TERM") == "dumb" or shutil.get_terminal_size().columns < 80:
+        return
+    picture = (Path(__file__).parent / "web/hands.txt").read_text(encoding="utf-8")
+    # The console of Windows only understands colours inside Windows Terminal.
+    colours = not os.getenv("NO_COLOR") and (os.name != "nt" or bool(os.getenv("WT_SESSION")))
+    print("\n" + picture.replace("<", "\x1b[38;5;214m" if colours else "").replace(">", "\x1b[0m" if colours else ""))
+
+
 def cmd_app(args: argparse.Namespace) -> int:
     from midas.app import open_app
 
@@ -668,6 +680,7 @@ def cmd_app(args: argparse.Namespace) -> int:
     if db == ":memory:":
         print("the app needs a store in a file", file=sys.stderr)
         return 1
+    _greet()
     return open_app(db, browser=args.browser)
 
 

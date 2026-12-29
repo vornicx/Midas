@@ -1,6 +1,14 @@
-<h1 align="center">Midas</h1>
+<h1 align="center"><img src="https://raw.githubusercontent.com/vornicx/Midas/main/docs/brand/banner.png" alt="Midas: two hands about to touch, drawn with characters. One is gold, and the finger it is about to touch is turning into gold" width="100%"></h1>
 
-<p align="center"><b>The local memory layer for long-horizon AI agents — remembers across sessions, keeps what's current, and won't act on stale memory.</b><br/>No LLM at ingest · $0 per message · fully local · every recall traces to its source.</p>
+<p align="center"><b>Memory and protection for your AI agents, on your computer.</b><br/>They remember what matters from one session to the next, and ask before they lose something of yours.<br/>No LLM at ingest · $0 per message · nothing leaves your machine · every memory traces to its source.</p>
+
+<p align="center">
+  <a href="https://github.com/vornicx/Midas/releases/latest/download/Midas-Setup.exe"><b>Download for Windows</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/vornicx/Midas/releases/latest/download/Midas.dmg"><b>Download for macOS</b></a>
+  &nbsp;·&nbsp;
+  <a href="docs/INSTALL.md">how to install it</a>
+</p>
 
 <p align="center">
   <a href="https://github.com/vornicx/Midas/actions/workflows/ci.yml"><img src="https://github.com/vornicx/Midas/actions/workflows/ci.yml/badge.svg" alt="tests"></a>
@@ -16,6 +24,8 @@ ago — without piping every message through an LLM to "extract" facts. It costs
 **nothing leaves your computer**, every memory **traces back to the exact turn it came from**, and it
 **won't let an agent act on memory that's stale or never confirmed**.
 
+Or from a terminal:
+
 ```bash
 uv tool install "midas-memory[mcp,local]"   # install
 midas                                       # open the app: it finds your agents and sets everything up
@@ -24,7 +34,7 @@ midas                                       # open the app: it finds your agents
 ```
 
 <p align="center">
-  <img src="docs/app.png" alt="The Midas app: memory, protection and connected agents, each with a switch" width="820">
+  <img src="https://raw.githubusercontent.com/vornicx/Midas/main/docs/app.png" alt="The Midas app: memory, protection and connected agents, each with a switch" width="820">
 </p>
 
 <p align="center">

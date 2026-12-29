@@ -5,7 +5,6 @@ import os
 import plistlib
 import shlex
 import shutil
-import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -31,17 +30,6 @@ def _command() -> list[str]:
     return [str(python), "-P", "-m", _OURS]
 
 
-def _icns(png: bytes) -> bytes:
-    """A macOS icon file: a table of PNGs, here one of 512 pixels."""
-    entry = b"ic09" + struct.pack(">I", len(png) + 8) + png
-    return b"icns" + struct.pack(">I", len(entry) + 8) + entry
-
-
-def _ico(png: bytes) -> bytes:
-    """A Windows icon file with one PNG of 256 pixels (written as 0)."""
-    return struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", 0, 0, 0, 0, 1, 32, len(png), 22) + png
-
-
 def installed() -> bool:
     return place().exists()
 
@@ -53,7 +41,7 @@ def install() -> dict[str, object]:
         inside = path / "Contents"
         (inside / "MacOS").mkdir(parents=True, exist_ok=True)
         (inside / "Resources").mkdir(exist_ok=True)
-        (inside / "Resources/midas.icns").write_bytes(_icns((WEB / "icon-512.png").read_bytes()))
+        (inside / "Resources/midas.icns").write_bytes((WEB / "midas.icns").read_bytes())
         (inside / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundleName": "Midas", "CFBundleIdentifier": "io.github.vornicx.midas", "CFBundleExecutable": "Midas",
             "CFBundleIconFile": "midas", "CFBundlePackageType": "APPL", "LSUIElement": True}))
@@ -63,7 +51,7 @@ def install() -> dict[str, object]:
     elif os.name == "nt":
         icon = Path.home() / ".midas" / "midas.ico"
         icon.parent.mkdir(parents=True, exist_ok=True)
-        icon.write_bytes(_ico((WEB / "icon-256.png").read_bytes()))
+        icon.write_bytes((WEB / "midas.ico").read_bytes())
         python, *args = _command()
         # The values travel in the environment, so no path can be read as code.
         script = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:MIDAS_LNK);$s.TargetPath=$env:MIDAS_EXE;"
@@ -82,6 +70,15 @@ def install() -> dict[str, object]:
         path.write_text("[Desktop Entry]\nType=Application\nName=Midas\nComment=Memory and protection for your AI agents\n"
                         f"Exec={command}\nIcon=midas-memory\nTerminal=false\nCategories=Development;Utility;\n", encoding="utf-8")
     return {"installed": True}
+
+
+def refresh() -> None:
+    """After an update, the icon someone already has gets the new picture."""
+    have, new = {"darwin": (place() / "Contents/Resources/midas.icns", "midas.icns"),
+                 "win32": (Path.home() / ".midas/midas.ico", "midas.ico")}.get(
+                     sys.platform, (place().parent.parent / "icons/hicolor/256x256/apps/midas-memory.png", "icon-256.png"))
+    if installed() and have.is_file() and have.read_bytes() != (WEB / new).read_bytes():
+        install()
 
 
 def remove() -> dict[str, object]:

@@ -5,7 +5,7 @@ Python: they carry [uv](https://docs.astral.sh/uv/), which downloads Python and 
 is a normal uv installation, so `midas update` and the update button work as always. They also put the Midas icon among
 the programs, and can remove everything again. The memory is always kept.
 
-- `parts.py` downloads uv from PyPI, checks it against the SHA-256 written there, and makes the icons.
+- `parts.py` downloads uv from PyPI, checks it against the SHA-256 written there, and takes the icons from `midas/web`.
 - `windows/midas.iss` is an [Inno Setup](https://jrsoftware.org/isinfo.php) script. It installs for the current user only.
 - `macos/` holds a small AppleScript app (`midas.applescript`) over a shell script that does the work (`install.sh`).
 - `check.py` proves an installation from outside: the commands, an agent that remembers, the app and its icon.
