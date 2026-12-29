@@ -24,7 +24,8 @@ def new_path() -> str:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
             return winreg.QueryValueEx(key, "Path")[0]
     env = {"HOME": str(HOME), "PATH": "/usr/bin:/bin"}
-    return subprocess.run([os.environ.get("SHELL", "/bin/zsh"), "-lic", "echo $PATH"], capture_output=True, text=True, env=env).stdout
+    terminal = [os.environ.get("SHELL", "/bin/zsh"), "-lic", "echo $PATH"]
+    return subprocess.run(terminal, capture_output=True, text=True, env=env, check=False).stdout
 
 
 def icon() -> Path:
@@ -86,10 +87,10 @@ def main() -> None:
         return
     version = sys.argv[2]
     midas = str(BIN / f"midas{EXE}")
-    said = subprocess.run([midas, "--version"], capture_output=True, text=True).stdout.strip()
+    said = subprocess.run([midas, "--version"], capture_output=True, text=True, check=False).stdout.strip()
     check(f"midas --version: {said}", said == f"midas {version}")
     check("a new terminal finds it", str(BIN).lower() in new_path().lower())
-    update = subprocess.run([midas, "update", "--dry-run"], capture_output=True, text=True).stdout.strip()
+    update = subprocess.run([midas, "update", "--dry-run"], capture_output=True, text=True, check=False).stdout.strip()
     check(update, "tool upgrade midas-memory" in update)
     check("its icon is there", icon().exists())
     server, found = ask_agent()
