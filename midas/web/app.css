@@ -1,3 +1,4 @@
+@font-face { font-family: "Midas Mono"; src: url("/mono.woff2"); font-weight: 800; }
 @font-face { font-family: "Midas Display"; src: url("/display.woff2") format("woff2"); font-display: block; }
 :root {
   color-scheme: light dark;
@@ -102,20 +103,25 @@ select { width: auto; max-width: 100%; }
 
 /* status */
 .hero { overflow: hidden; border-radius: 16px; background: var(--night); color: var(--cream); color-scheme: dark; border: 1px solid light-dark(var(--night), var(--line)); }
-.hero > img { display: block; width: 100%; height: auto; }
-.hero.short > img { aspect-ratio: 4.3; object-fit: cover; object-position: 50% 62%; }
+.hero > .art { display: block; width: 100%; height: auto; }
+.hero.short > .art { margin: -4% 0 -2.4%; }
 .hero .said { display: flex; gap: 16px; align-items: center; padding: 6px 24px 24px; }
 .hero h1 { font-size: 34px; }
 .hero:not(.short) h1 { font-size: 46px; }
 .hero p { color: #b9b4a8; margin-top: 5px; max-width: 64ch; }
 .hero .badge { display: grid; place-items: center; width: 50px; height: 50px; border-radius: 14px; flex: none; background: #16291e; color: #5fce8b; }
-.hero.side { position: relative; display: flex; align-items: flex-end; min-height: 204px; }
-.hero.side > img { position: absolute; inset: 0 0 0 auto; width: auto; height: 100%; max-width: 74%; object-fit: cover; object-position: 100% 50%; mask-image: linear-gradient(90deg, transparent, #000 34%); }
-.hero.side .said { position: relative; display: block; width: 49%; padding: 22px 0 22px 24px; }
+.hero.side { position: relative; display: flex; align-items: flex-end; min-height: 246px; }
+.hero.side > .art { position: absolute; right: 0; bottom: 0; width: auto; height: 100%; }
+.hero.side.book > .art { height: 95%; }
+.hero.side.finger > .art { top: 16px; bottom: auto; right: 78px; height: 160%; }
+.hero.side.apple > .art { top: 14px; bottom: auto; right: 64px; height: 136%; }
+.hero.side.ring > .art { right: 26px; bottom: 5%; height: 90%; }
+.hero.side.small > .art { right: 22px; bottom: calc(50% - 64px); height: 128px; }
+.hero.side .said { position: relative; display: block; width: 46%; padding: 22px 0 22px 24px; }
 .hero.side h1 { font-size: 46px; }
 .hero.side h2 { font: 400 25px/1.15 "Midas Display", Georgia, serif; }
 .hero.side .actions, .hero.side p > .btn { margin-top: 14px; }
-.hero.side.small { min-height: 132px; align-items: center; }
+.hero.side.small { min-height: 150px; align-items: center; }
 .hero.warn .badge { background: var(--fill); color: var(--ink); }
 .hero .badge svg { width: 26px; height: 26px; }
 .notice { display: flex; gap: 14px; align-items: center; padding: 14px 18px; border-radius: 12px; background: var(--warn-bg); }
@@ -163,6 +169,15 @@ dialog .actions { justify-content: flex-end; margin-top: 18px; }
 progress { width: 100%; height: 8px; accent-color: var(--fill); }
 details > summary { cursor: pointer; font-weight: 600; }
 
+@media (max-width: 1060px) {
+  .hero.side, .hero.side.small { min-height: 0; display: block; }
+  .hero.side:is(.book, .ring, .rest, .open) > .art { position: static; margin: 14px 14px 0 auto; height: 126px; }
+  .hero.side.book > .art { margin-right: 0; }
+  .hero.side.finger, .hero.side.apple { min-height: 220px; display: flex; }
+  .hero.side.finger > .art, .hero.side.apple > .art { right: 6px; height: 112%; }
+  .hero.side .said { width: auto; padding: 14px 16px 18px; }
+  .hero.side.finger .said, .hero.side.apple .said { width: 56%; padding-right: 0; }
+}
 @media (max-width: 720px) {
   body { display: block; padding-bottom: 66px; }
   #nav { position: fixed; inset: auto 0 0; top: auto; height: auto; flex-direction: row; padding: 5px 6px calc(5px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid #2b2b2f; z-index: 4; }
@@ -175,13 +190,9 @@ details > summary { cursor: pointer; font-weight: 600; }
   .facts b { font-size: 28px; }
   h1 { font-size: 32px; }
   .hero:not(.short) h1, .hero h1 { font-size: 30px; }
-  .hero.side { min-height: 168px; }
   .hero.side h1 { font-size: 38px; }
-  .hero.side .said { width: 66%; padding: 18px 0 18px 16px; }
-  .hero.side > img { max-width: 80%; opacity: .5; }
   .pair { grid-template-columns: 1fr; }
   .hero .said { align-items: flex-start; padding: 6px 16px 18px; }
-  .hero.short > img { aspect-ratio: 3.35; }
   .notice { flex-wrap: wrap; }
   .notice > div { flex-basis: 70%; }
   .rows > li:has(> .actions, > .choice) { flex-wrap: wrap; }

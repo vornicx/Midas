@@ -27,7 +27,7 @@ PORT = 7777
 IDLE_SECONDS = 15 * 60
 WEB = Path(__file__).parent / "web"
 _TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
-          ".js": "text/javascript; charset=utf-8", ".png": "image/png", ".webp": "image/webp", ".woff2": "font/woff2",
+          ".js": "text/javascript; charset=utf-8", ".png": "image/png", ".woff2": "font/woff2",
           ".webmanifest": "application/manifest+json"}
 _POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; "
            "manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")

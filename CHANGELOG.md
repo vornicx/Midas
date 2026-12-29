@@ -11,9 +11,10 @@ breaking changes only land in a major. Format loosely follows
 ### Added
 - **Installers for Windows and macOS**, for people who do not use a terminal: [`Midas-Setup.exe` and `Midas.dmg`](docs/INSTALL.md).
   They need no administrator rights, open Midas when they finish, and can remove it keeping your memories.
-- **A new image**: works of Michelangelo drawn with characters, and what Midas touches in gold. The hands of *The Creation of
-  Adam* are the new icon, and each page of the app has its own figure. It is also in the installers, the inspector, the
-  terminal and the README, and agents that show icons receive it. An icon you already have changes by itself.
+- **A new image**: the hands of *The Creation of Adam* drawn with characters, and the one of Midas is gold. In the app that hand
+  makes the gesture of each page: it keeps a book, asks to wait, gives back an apple or turns a dial (after drawings of Dürer and
+  Leonardo). They are real characters, not pictures, and what you touch turns into gold. The icon, the installers, the inspector,
+  the terminal and the README have the new image too, and agents that show icons receive it. An icon you already have changes by itself.
 - When you turn Midas on in the app it downloads the search model at that moment, so the first agent does not wait for it. There is
   a button for it in Settings too.
 

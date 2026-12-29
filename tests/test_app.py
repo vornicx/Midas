@@ -376,9 +376,7 @@ def test_the_installers_can_ask_for_the_icon_alone(home, monkeypatch, capsys) ->
 def test_every_picture_and_letter_of_the_page_is_inside(server) -> None:
     pages = "".join((WEB / name).read_text(encoding="utf-8") for name in ("index.html", "app.css", "app.js", "app.webmanifest"))
     files = set(re.findall(r"/([\w-]+\.(?:png|webp|woff2|css|js|webmanifest))", pages))
-    drawn = {f"{name}.webp" for name in ("hands", "calm", "memory", "guard", "undo", "settings")}  # one for each page
-    files |= drawn
-    assert {"display.woff2", "icon-64.png"} <= files and all((WEB / name).is_file() for name in files)
+    assert {"display.woff2", "mono.woff2", "art.js", "icon-64.png"} <= files and all((WEB / name).is_file() for name in files)
     for start, name in ((b"icns", "midas.icns"), (b"\0\0\1\0", "midas.ico")):
         assert (WEB / name).read_bytes().startswith(start)
 

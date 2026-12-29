@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import heapq
+import html
 import ipaddress
 import json
 import secrets
@@ -274,10 +275,12 @@ def complete(page: str) -> str:
     def inside(name: str, kind: str) -> str:
         return kind + b64encode((Path(__file__).parent / "web" / name).read_bytes()).decode()
 
-    for mark, name, kind in (("{{ICON}}", "icon-64.png", "data:image/png;base64,"), ("{{FONT}}", "display.woff2", ""),
-                             ("{{HANDS}}", "hands.webp", "data:image/webp;base64,")):
+    for mark, name, kind in (("{{ICON}}", "icon-64.png", "data:image/png;base64,"), ("{{FONT}}", "display.woff2", "")):
         if mark in page:
             page = page.replace(mark, inside(name, kind))
+    if "{{HANDS}}" in page:
+        drawing = html.escape((Path(__file__).parent / "web/hands.txt").read_text(encoding="utf-8"))
+        page = page.replace("{{HANDS}}", drawing.replace("&lt;", "<b>").replace("&gt;", "</b>"))
     return page
 
 
@@ -988,8 +991,8 @@ LOCKED_HTML = """<!doctype html><html><head><meta charset="utf-8"><meta name="vi
 <title>Midas</title><link rel="icon" href="{{ICON}}"><style>
 @font-face{font-family:"Midas Display";src:url("data:font/woff2;base64,{{FONT}}")}
 body{margin:0;min-height:100vh;display:grid;place-content:center;background:#0b0b0c;color:#b9b4a8;text-align:center;font:16px/1.5 system-ui,sans-serif}
-img{width:min(860px,100vw)}h1{margin:8px 0 12px;font:400 64px/1 "Midas Display",Georgia,serif;color:#f0ebe0}p{margin:4px 20px}code{color:#ffb822}
-</style></head><body><main><img src="{{HANDS}}" alt=""><h1>Midas</h1>
+pre{margin:0;color:#d9d4c8;font:700 min(13px,2.1vw)/1.2 ui-monospace,Consolas,Menlo,monospace;text-align:left}b{color:#ffb822}h1{margin:8px 0 12px;font:400 64px/1 "Midas Display",Georgia,serif;color:#f0ebe0}p{margin:4px 20px}code{color:#ffb822}
+</style></head><body><main><pre aria-hidden="true">{{HANDS}}</pre><h1>Midas</h1>
 <p>Abre Midas desde su icono, o escribe <code>midas</code> en un terminal.</p>
 <p>Open Midas from its icon, or type <code>midas</code> in a terminal.</p></main></body></html>"""
 
