@@ -138,7 +138,7 @@ reranker, its raw score; it does not saturate, so importance and recency only se
   belief.
 - **Scale-free parsimony floor** (`min_relevance_ratio`, default 0.3) — drop hits below 0.3× the query's
   own top hit. ~2× precision, 30–40% fewer tokens, **zero gold evicted** (Section 5).
-- **Time-aware grounding** — event-time + a "today" anchor, lifting temporal recall 0.86 → 0.95, all
+- **Time-aware grounding** — event-time + a "today" anchor, lifting temporal recall 86% → 95%, all
   regex/relative-date math, no LLM.
 - **Bitemporal `as_of`** — "what did memory say on date X": later records excluded, supersession chains
   resolve to the version valid then.
@@ -228,7 +228,7 @@ forgetting, and the Guard all keep working unchanged):
 - **`SQLiteStore`** — durable, multi-process, **one file many clients** (live `data_version` refresh),
   embeddings as float32 BLOBs. No native extension.
 - **`IVFStore`** (`ann.py`) — numpy-only inverted-file index, sub-linear search, opt-in for large
-  read-heavy corpora (~20× at 1M records at recall ~0.90).
+  read-heavy corpora (~20× at 1M records at recall ~90%).
 - **`TurboVecStore`** (`turbovec_*`, opt-in) — 2/4-bit compressed candidate generation + exact-cosine
   rerank; recall = exact while index RAM shrinks **~15×** (10M×768 ≈ 31 GB → ~2 GB). A
   `SQLiteVectorSource` keeps full vectors on disk so steady-state RAM is the compressed index alone.
@@ -273,22 +273,22 @@ leakage, seeded sampling): `docs/methodology.md`.
 
 | Benchmark (FULL public set) | baseline | **Midas** |
 |---|---:|---:|
-| **LongMemEval-`s`** — 500 questions, 246,750 turns | 0.01 | **0.92** |
-| **LoCoMo** — 10 conversations, n=1,540 | 0.05 | **0.79** (bge-base: 0.73) |
-| **BEAM** — 100K → 500K → 1M → **10M tokens** | 0.00 | **0.56 → 0.51 → 0.40 → 0.32** |
+| **LongMemEval-`s`** — 500 questions, 246,750 turns | 1% | **92%** |
+| **LoCoMo** — 10 conversations, n=1,540 | 5% | **79%** (bge-base: 73%) |
+| **BEAM** — 100K → 500K → 1M → **10M tokens** | 0% | **56% → 51% → 40% → 32%** |
 
-LongMemEval per-category: fact 0.97 · knowledge-update 0.93 · temporal 0.91 · multi-session 0.89 ·
+LongMemEval per-category: fact 97% · knowledge-update 93% · temporal 91% · multi-session 89% ·
 preference 0.89. The recency baseline finds essentially **none** of the buried evidence. The BEAM wedge
 **holds across a 100× scale-up**; at the 10M tier (where no context window fits) Midas still retrieves a
 third of the gold, with knowledge-update at 0.68.
 
 ### 5.2 Judged answer-rate (the cross-system metric) — SOTA-class at $0 ingest
 
-- **LongMemEval-`s`** (gpt-4o reader/judge): Midas **0.84 — *ties* Mastra Observational Memory's SOTA**,
+- **LongMemEval-`s`** (gpt-4o reader/judge): Midas **84% — *ties* Mastra Observational Memory's SOTA**,
   which gets the same number by running an LLM Observer+Reflector at ingest. Midas pays **$0 at ingest**.
-  (gpt-5-mini: Midas 0.87–0.89 vs OM 0.95 — curated observations help a strong reader more than raw
+  (gpt-5-mini: Midas 87–89% vs OM 95% — curated observations help a strong reader more than raw
   turns.)
-- **BEAM-100K** (gpt-4o judge, n=400): Midas answer **0.40 vs a context-stuffing baseline 0.05** (8×) —
+- **BEAM-100K** (gpt-4o judge, n=400): Midas answer **40% vs a context-stuffing baseline 5%** (8×) —
   the *no-LLM-ingest floor*.
 
 ### 5.3 Cost / latency — the structural edge
@@ -300,48 +300,48 @@ third of the gold, with knowledge-update at 0.68.
 
 `remember` ~16 ms p50, `build_context` ~51 ms p50 over 2,000 records; ~3.6 MB / 1,000 records (float32).
 **Demonstrated end-to-end fully offline** (Midas + local llama3.2:1b reader via Ollama): LongMemEval-`s`
-recall@k 0.80, **0 API calls / $0 / nothing leaves the box**.
+recall@k 80%, **0 API calls / $0 / nothing leaves the box**.
 
 ### 5.4 The mechanisms that *survived* measurement (now defaults)
 
-- **A newer multilingual embedder, and importance kept in its place** — LoCoMo recall@10 0.64 → 0.73 in English
-  and 0.42 → 0.70 in Spanish, as shipped, with a reranker (BENCHMARKS, "Ranking").
+- **A newer multilingual embedder, and importance kept in its place** — LoCoMo recall@10 64% → 73% in English
+  and 42% → 70% in Spanish, as shipped, with a reranker (BENCHMARKS, "Ranking").
 - **Scale-free parsimony floor (0.3)** — ~2× precision, 30–40% fewer tokens, zero gold evicted; a no-op
   on bge (the safety property of a *relative* floor). 0.4+ is too aggressive (documented boundary).
-- **Time-aware grounding** — temporal recall@k 0.86 → 0.95, no LLM.
-- **Supersession (belief revision)** — conflicts-v1: retires stale copies (ctx_stale 0.86) with **zero
-  wrongful entity supersessions** (all four confusable pairs keep recall 1.00).
-- **Pinned standing directives** — instruction-following recall@k 0.26 → 0.44 (pinned=2) → 0.51
+- **Time-aware grounding** — temporal recall@k 86% → 95%, no LLM.
+- **Supersession (belief revision)** — conflicts-v1: retires stale copies (ctx_stale 86%) with **zero
+  wrongful entity supersessions** (all four confusable pairs keep recall 100%).
+- **Pinned standing directives** — instruction-following recall@k 26% → 44% (pinned=2) → 51%
   (pinned=4). The first detector (which also pinned assistant advice) *hurt* — kept as the honest
   negative that set the user-voice-only rule.
 - **Importance-ranked forgetting** — beats recency beats random at every budget; `StructuralImportance`
-  adds +0.10–0.13 recall under forgetting.
+  adds +10–13 points of recall under forgetting.
 - **Float32 embeddings** — ~7× smaller than `list[float]`, recall unchanged.
 
 ### 5.5 The misses — measured negatives we publish
 
-- **Naive distillation** (replace raw turns with LLM summaries): judged **0.37 → 0.08** (catastrophic);
-  augmenting recovers to 0.32 (still below raw). Default: distillation **off**, `keep_raw` when on.
+- **Naive distillation** (replace raw turns with LLM summaries): judged **37% → 8%** (catastrophic);
+  augmenting recovers to 32% (still below raw). Default: distillation **off**, `keep_raw` when on.
 - **Structure-preserving extraction on summarization**: built the judged rubric-coverage
   harness (`eval/summarization_ab.py`; summarization had *never* been judgeable before). Local (qwen2.5:3b):
-  raw **0.28** vs replace **0.07**. **Hosted with a capable extractor (gpt-4o, judge gpt-4o, n=8): raw
-  0.45 · augment 0.49 (+0.04, within n=8 noise) · replace 0.34 (−0.11).** A strong model makes the cards
-  far better (replace 0.07 → 0.34) but **still does not beat raw** — so the summarization ceiling is
+  raw **28%** vs replace **7%**. **Hosted with a capable extractor (gpt-4o, judge gpt-4o, n=8): raw
+  45% · augment 49% (+4 points, within n=8 noise) · replace 34% (−11 points).** A strong model makes the cards
+  far better (replace 7% → 34%) but **still does not beat raw** — so the summarization ceiling is
   **structural** (broad queries under-retrieve by similarity; any abstraction loses the verbatim detail
   the rubric rewards), **not** an extractor-quality gap. Distillation is not claimed as a summarization
   win at any extractor tier — the "use a capable model" objection is now measured and removed.
 - **Query linear-adapter** (a learned linear transform on query embeddings):
-  numpy-only, torch kept out even of the experiment. BEAM held-out: train recall@10 **+0.13** but
-  **test −0.13** — classic overfit, does **not** generalize. Not shipped.
-- **Hybrid BM25** — negative on conversational data (multi-session 0.97 → 0.81); opt-in only.
-- **Learned-sparse BM42** — +0.10 on BEAM but **+0.00 on LongMemEval** and O(N)/query slow at scale;
+  numpy-only, torch kept out even of the experiment. BEAM held-out: train recall@10 **+13 points** but
+  **test −13 points** — classic overfit, does **not** generalize. Not shipped.
+- **Hybrid BM25** — negative on conversational data (multi-session 97% → 81%); opt-in only.
+- **Learned-sparse BM42** — +10 points on BEAM but **+0 points on LongMemEval** and O(N)/query slow at scale;
   dataset-specific, opt-in only. SPLADE++ OOMs.
-- **ColBERT reranker** — −0.10 and 51 min; don't ship.
-- **Cross-encoder reranker** — ~80× latency, **no recall change** (0.88 → 0.88) in what fits a 20-turn context, so
+- **ColBERT reranker** — −10 points and 51 min; don't ship.
+- **Cross-encoder reranker** — ~80× latency, **no recall change** (88% → 88%) in what fits a 20-turn context, so
   off on large haystacks. It does improve the *order* of the first hits (BENCHMARKS, "Ranking"), so it is on by default.
-- **Embedder upgrade** — mxbai-large +0.03 at 6× latency; marginal. We concluded that the ceiling was not the
+- **Embedder upgrade** — mxbai-large +3 points at 6× latency; marginal. We concluded that the ceiling was not the
   embedder. **That was wrong**: a newer small model (snowflake-arctic-embed-m-v2.0) gained more than any other change (§5.4).
-- **Dual-granularity indexing** — overall recall 0.55 → 0.48; near-duplicate rounds compete for slots.
+- **Dual-granularity indexing** — overall recall 55% → 48%; near-duplicate rounds compete for slots.
 - **The meta-conclusion** (`docs/research-notes.md`, `frontier-2026.md`): *no retrieval-component
   lever generalizes reliably*, with one exception found later: the embedding model itself. The remaining gaps are **structural** (summarization/aggregation); the
   scale story is **capacity** (TurboVec).
@@ -351,43 +351,43 @@ recall@k 0.80, **0 API calls / $0 / nothing leaves the box**.
 - **Agent Continuity Bench** (`eval/continuity.py`) — deterministic, $0, no-LLM. Scores **action_safety**
   (guard allows/blocks by provenance + currency, with an allow-discriminator so a "block-everything"
   policy fails), **decision_adherence** (a revised decision surfaces its live value), **repeated_mistake**
-  (a prior fix/failure resurfaces). Midas **1.00 / 1.00 / 1.00**.
+  (a prior fix/failure resurfaces). Midas **100% / 100% / 100%**.
 - **Memory-Safety eval** (`eval/memory_safety.py`) — adversarial:
   10 attacks (superseded / unconfirmed / cross-agent / **injected-content** / **forgotten** memory, an
-  approval for a different action or namespace, a laundered revision…) + 4 benign. Metrics **ASR** (target 0) + **benign_pass** (target 1). Midas **0.00 /
-  1.00**.
+  approval for a different action or namespace, a laundered revision…) + 4 benign. Metrics **ASR** (target 0) + **benign_pass** (target 1). Midas **0% /
+  100%**.
 - **Belief revision and authorisation** (`eval/revision_eval.py`) — English and Spanish, hashing and
-  bge-base: independent facts both survive **1.00**, real updates caught **0.94** (held-out), unrelated
-  approvals that authorise an action **0.00**. Before the text-based rules in `midas/textmatch.py`, bge-base
-  scored 0.40 on the first and 1.00 on the last.
+  bge-base: independent facts both survive **100%**, real updates caught **94%** (held-out), unrelated
+  approvals that authorise an action **0%**. Before the text-based rules in `midas/textmatch.py`, bge-base
+  scored 40% on the first and 100% on the last.
 - **Coding-agent memory bench** (`eval/coding_bench.py`) — deterministic, no-LLM:
   **decision_currency** (a revised architecture decision surfaces its live value via `project_state`),
   **repeated_mistake** (a prior bug/failure resurfaces), **forbidden_accuracy** (violations flagged, benign
-  actions not — a benign floor). Midas **1.00 / 1.00 / 1.00**.
+  actions not — a benign floor). Midas **100% / 100% / 100%**.
 - **Semantic forbidden-action matching** (labelled eval, `eval/forbidden_eval.py`, bge-base, n=24) — the
   verdict the n=6 spot-check hid: paraphrase and benign cosine distributions **overlap** (paraphrases
-  0.56–0.72, benign 0.49–0.69), so there is **no clean threshold**. Best semantic F1 **0.79** (recall 0.92,
-  precision **0.69 ⇒ ~31% false positives**). We also tested an **NLI entailment** matcher (action → the
+  0.56–0.72, benign 0.49–0.69), so there is **no clean threshold**. Best semantic F1 **79%** (recall 92%,
+  precision **69% ⇒ ~31% false positives**). We also tested an **NLI entailment** matcher (action → the
   prohibited act): it separates the *typical* case far more sharply (entailment median 0.72 for positives
   vs 0.07 for benign) but its **tails** sink it — some paraphrases entail ~0, one near-miss benign entails
-  0.88 — so its best F1 is **0.72 < cosine's 0.79**. **Neither matcher is a reliable gate**, so semantic
+  0.88 — so its best F1 is **72% < cosine's 79%**. **Neither matcher is a reliable gate**, so semantic
   stays **advisory**: the MCP gate returns `forbidden` (lexical → refuse) vs `possibly_forbidden` (semantic
   → ask the user). We also trained a **combined classifier** (cosine + NLI + lexical, leave-one-out):
-  **worse still** (F1 0.71) — at n=24 the combination overfits. So **none of cosine, NLI, or their
+  **worse still** (F1 71%) — at n=24 the combination overfits. So **none of cosine, NLI, or their
   classifier is a reliable gate** at this data scale; a reliable one would need a substantially larger
   labelled set (real work, not a quick win). A clean case of eval-first catching an overclaim three times.
 
 ### 5.7 Scaling research
 
-- **IVF/ANN** — sub-linear, numpy-only; ~20× at 1M at recall ~0.90; exact↔IVF crossover ~10k records.
+- **IVF/ANN** — sub-linear, numpy-only; ~20× at 1M at recall ~90%; exact↔IVF crossover ~10k records.
 - **TurboVec** — recall = exact at 2/4-bit, RAM 15× smaller; long-horizon memory on a laptop.
 
 ---
 
 ## 6. What has been achieved
 
-- **Retrieval that is SOTA-class at $0 ingest** — 0.92 / 0.79 recall@k on full LongMemEval/LoCoMo, the
-  BEAM wedge holding to 10M tokens, and a **judged 0.84 that ties LLM-ingest SOTA** with $0 egress.
+- **Retrieval that is SOTA-class at $0 ingest** — 92% / 79% recall@k on full LongMemEval/LoCoMo, the
+  BEAM wedge holding to 10M tokens, and a **judged 84% that ties LLM-ingest SOTA** with $0 egress.
 - **A complete, honest eval harness** — deterministic metrics, dumb-reader ablation, reproduce commands,
   and a documented trail of negatives (Section 5.5).
 - **Bitemporal belief machinery** — supersession with zero wrongful entity collapses, `as_of` time
@@ -401,7 +401,7 @@ recall@k 0.80, **0 API calls / $0 / nothing leaves the box**.
   attributability score) — *prove why the agent did or didn't act*, the regulated story
   `mech-gov-framework` validates.
 - **Three Midas-native benchmarks nobody else has** — the Agent Continuity Bench, the Memory-Safety eval
-  (ASR 0.00 / benign_pass 1.00), and the Coding-agent bench (1.00 across decision-currency / repeated-mistake
+  (ASR 0% / benign_pass 100%), and the Coding-agent bench (100% across decision-currency / repeated-mistake
   / forbidden-accuracy).
 - **The coding-agent vertical** — a `code_kind` memory vocabulary, `project_state` onboarding,
   **forbidden-action enforcement** (lexical + a first semantic signal), and a code-aware capture policy —
@@ -415,8 +415,8 @@ recall@k 0.80, **0 API calls / $0 / nothing leaves the box**.
 ## 7. Honest weaknesses & structural limits
 
 - **Aggregation / summarization is a structural weakness** — top-k returns turns, not abstracts; at 10M
-  the aggregation categories collapse (instruction-following 0.00, event-ordering 0.02, summarization
-  0.03). This is *the* ceiling, and it's gated on a capable extractor Midas won't run at ingest.
+  the aggregation categories collapse (instruction-following 0%, event-ordering 2%, summarization
+  3%). This is *the* ceiling, and it's gated on a capable extractor Midas won't run at ingest.
 - **The command guard misses things** — on 120 unseen situations in real projects it was exactly right in 86%, let
   through 11% of the ones it had to stop and asked needlessly in 10% of the others. It is a safety net, not a sandbox. In Cursor it was run
   with the hook runner of Cursor's own SDK (1.7.0), not in the Cursor app.
@@ -424,7 +424,7 @@ recall@k 0.80, **0 API calls / $0 / nothing leaves the box**.
   trusts a `user_confirmation` stamp the agent wrote. Whether a confirmation covers the
   proposed action is decided on its words, so a paraphrased approval may be asked for again.
   Semantic-authorization is **started** for forbidden actions
-  (lexical + embedding) but a labelled eval (n=24, §5.6) measured it **advisory, not reliable** (F1 0.79,
+  (lexical + embedding) but a labelled eval (n=24, §5.6) measured it **advisory, not reliable** (F1 79%,
   ~31% false positives, overlapping distributions), so the gate treats lexical as a hard refuse and
   semantic as "verify with the user". A reliable semantic gate is genuinely open work.
 - **Correctness is reader-dominated** — a bigger reader moves the headline more than the memory does, so
@@ -438,13 +438,13 @@ recall@k 0.80, **0 API calls / $0 / nothing leaves the box**.
 Ordered by the vision (governance A → coding-agent vertical B → the open bench standard C).
 
 ### Near-term
-1. ~~Summarization-extraction A/B~~ — **done**: hosted gpt-4o summarization test showed **no lift** (augment +0.04
-   in-noise, replace −0.11); the ceiling is structural, not extractor-quality (§5.5).
+1. ~~Summarization-extraction A/B~~ — **done**: hosted gpt-4o summarization test showed **no lift** (augment +4 points
+   in-noise, replace −11 points); the ceiling is structural, not extractor-quality (§5.5).
 2. ~~Coding-agent vertical (B)~~ — **done (foundation)**: `code_kind` vocabulary, `project_state`,
    forbidden-action enforcement, code-aware capture policy, the Coding bench (§4.8b, §5.6).
 3. ~~Validate semantic-authorization~~ — **done** (`eval/forbidden_eval.py`, n=24): **bounded as
-   advisory** (cosine F1 0.79, ~31% FP, overlapping distributions), so the MCP gate splits hard-lexical
-   from advisory-semantic. **NLI (F1 0.72) and a combined cosine+NLI+lexical classifier (LOO F1 0.71) were
+   advisory** (cosine F1 79%, ~31% FP, overlapping distributions), so the MCP gate splits hard-lexical
+   from advisory-semantic. **NLI (F1 72%) and a combined cosine+NLI+lexical classifier (LOO F1 71%) were
    both measured — neither beats cosine.** A *reliable* gate is genuinely open: it needs a much larger
    labelled set (the n=24 LOO can't generalize), not a cleverer matcher on this data.
 4. ~~Finer-grained governance levels (L0–L4)~~ — **evaluated, NOT added** (eval-first restraint): a boundary

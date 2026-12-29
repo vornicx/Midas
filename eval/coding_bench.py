@@ -93,7 +93,7 @@ def run(verbose: bool = True) -> dict[str, float]:
     if verbose:
         print("\n=== Coding-agent memory bench ===")
         for k, v in scores.items():
-            print(f"{k:<20}{v:>6.2f}")
+            print(f"{k:<20}{v:>6.0%}")
     return scores
 
 

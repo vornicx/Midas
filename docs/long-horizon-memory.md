@@ -15,7 +15,7 @@ multi-day agent session that window fails in four distinct ways — and each nee
 
 | Failure | What happens | Where we stand |
 |---|---|---|
-| **Missing** | the fact is in history but isn't retrieved | retrieval — solved-ish (recall@k **0.83**) |
+| **Missing** | the fact is in history but isn't retrieved | retrieval — solved-ish (recall@k **83%**) |
 | **Cluttered** | too many turns → distractors → dilution | *demonstrated here*: more budget → **worse** correctness |
 | **Stale / contradictory** | a fact changed; old + new versions both linger | **the distinctive multi-day failure** |
 | **Ungrounded** | no source/recency → the model fills gaps by guessing | abstention/provenance — rarely addressed |
@@ -28,7 +28,7 @@ The job of long-horizon memory: **turn "everything that happened" into the minim
 ## 2. The thesis (what our own data forced us to accept)
 
 **Solving multi-day hallucination is not a retrieval problem.** In this repo's eval we reached
-**recall@k 0.83** while judged correctness stalled at **~0.33** — retrieving the right turn did
+**recall@k 83%** while judged correctness stalled at **~33%** — retrieving the right turn did
 **not** fix the answers. The bottleneck is **belief management**: keeping a small, *current*,
 *consistent*, *grounded* set of beliefs as the world changes, and knowing the boundary of what's
 known.
@@ -106,52 +106,52 @@ summarisation** (zero LLM at ingest preserved). *Maintains: Clean + Current; add
 ## 5. Where Midas is today  *(updated 2026-06-03)*
 
 - **Complete + Clean** — *built and strong.* Semantic recall + neighbour-window + parsimony, all in
-  `midas.Memory`, no LLM at ingest/query. On LongMemEval-`s` (n=40) **recall@k 0.95** vs a recency
-  baseline's 0.03. With the same reader as the SOTA (gpt-4o) this converts to **answer 0.84 — matching
-  Observational Memory's 0.84 — while doing ZERO LLM at ingest** (they run an LLM per conversation).
+  `midas.Memory`, no LLM at ingest/query. On LongMemEval-`s` (n=40) **recall@k 95%** vs a recency
+  baseline's 0.03. With the same reader as the SOTA (gpt-4o) this converts to **answer 84% — matching
+  Observational Memory's 84% — while doing ZERO LLM at ingest** (they run an LLM per conversation).
 - **Current** — *two no-LLM mechanisms; ordering is the safe default.*
   **(a) Time-aware recency ordering** surfaces the latest belief first, so the reader answers with the
-  *current* value — on LongMemEval-`s` knowledge-update this gives **answer 1.00**, at no recall cost.
+  *current* value — on LongMemEval-`s` knowledge-update this gives **answer 100%**, at no recall cost.
   This is the safe, default conversational-currency mechanism.
   **(b) Hard supersession** (remove the old). On typed facts it works directly. On conversations the
   first cut (strict revision-*cue* gate) was safe on LoCoMo but **regressed large diverse haystacks**
-  (LongMemEval temporal 0.95→0.76 — "similar + cue" is often a *distinct* fact). **Fixed with a local
+  (LongMemEval temporal 95%→76% — "similar + cue" is often a *distinct* fact). **Fixed with a local
   NLI model** (`midas/nli.py`, a ~70 MB int8 ONNX MNLI cross-encoder — no LLM, no API): a chat turn
   revises an earlier belief only when NLI scores it an actual **CONTRADICTION** (not mere similarity).
-  This **restores LongMemEval recall (temporal back to 0.95, current 1.00)** while staying precise on
+  This **restores LongMemEval recall (temporal back to 95%, current 100%)** while staying precise on
   real updates (unit tests: "I switched to Rust" *contradicts* "main language is Python" → revise;
   distinct facts don't). The §7 "cheap no-LLM contradiction detection" open problem is now **closed**:
   the answer is a small local NLI cross-encoder. Opt-in (`--midas-supersede-convo --midas-nli`).
 - **Calibrated** — *measured, and the honest hard frontier (unsolved no-LLM).* We now measure
   abstention on LongMemEval's unanswerable questions — a metric the harness previously skipped. Three
   findings, all measured:
-  1. Midas **abstains 0.83 vs a recency baseline's 0.97** — *worse*: Midas's strong retrieval surfaces
+  1. Midas **abstains 83% vs a recency baseline's 97%** — *worse*: Midas's strong retrieval surfaces
      topically-near distractors that *tempt* the reader to confabulate (baseline's recency window just
      lacks the topic, so the reader abstains).
   2. Bi-encoder **cosine does NOT separate** answerable (mean 0.70) from unanswerable (mean 0.64).
   3. The **cross-encoder reranker DOES separate the score** (answerable median 0.93 vs unanswerable
-     0.17) — but **no intervention built on it beat plain Midas (0.83)**, across four measured variants:
-     rerank-on + soft warning → 0.73 (reorder surfaces distractors); separate calibration-rerank (no
-     reorder) + firm warning → 0.70 (telling the reader "answer only if explicit" makes it scrutinise
-     and confabulate); separate-cal + hard-prune the context at a conservative floor → 0.83 (no-op,
+     0.17) — but **no intervention built on it beat plain Midas (83%)**, across four measured variants:
+     rerank-on + soft warning → 73% (reorder surfaces distractors); separate calibration-rerank (no
+     reorder) + firm warning → 70% (telling the reader "answer only if explicit" makes it scrutinise
+     and confabulate); separate-cal + hard-prune the context at a conservative floor → 83% (no-op,
      too few cases score that low). A higher floor would prune more unanswerable but also drop
      answerable evidence (the score distributions still overlap at the tails).
   4. We then built the **local NLI** check itself ("does any retrieved turn *entail* an answer?"). The
      signal separates in aggregate (answerable entailment median **0.98** vs unanswerable **0.37** —
-     far better than cosine or relevance), but gating abstention on it is still **neutral** (0.77–0.80
-     vs plain 0.83): the specific near-miss distractors that make the *reader* confabulate also score
+     far better than cosine or relevance), but gating abstention on it is still **neutral** (77–80%
+     vs plain 83%): the specific near-miss distractors that make the *reader* confabulate also score
      high on NLI, so they aren't pruned. The same distractor fools both.
-  5. Reader-side calibration (a firm answerer clause): also neutral (abstention 0.77). Eight
+  5. Reader-side calibration (a firm answerer clause): also neutral (abstention 77%). Eight
      pre-generation/prompt attempts; none beat 0.83.
   6. **Post-hoc answer-grounding — verify the ANSWER, not the question** (`--answer-verify-nli`):
      after the reader answers, override to "I don't know" if no retrieved turn *entails that answer*.
-     It looked like a win on the hosted reader (gpt-4o 0.83 → 0.87, answerable held 0.84) — **but the
-     reproducible deterministic-reader A/B shows NO effect (0.37 → 0.37)**, so the 0.87 was noise (the
-     floor was non-monotonic: 0.5→0.87, 0.6→0.80, impossible unless the hosted reader's answers drift).
+     It looked like a win on the hosted reader (gpt-4o 83% → 87%, answerable held 84%) — **but the
+     reproducible deterministic-reader A/B shows NO effect (37% → 37%)**, so the 87% was noise (the
+     floor was non-monotonic: 0.5→87%, 0.6→80%, impossible unless the hosted reader's answers drift).
   **ROOT CAUSE (the real finding): the reader's confabulation is drawn FROM a retrieved distractor, so
   that distractor *entails* the wrong answer** — which is why cosine, the cross-encoder, NLI-entailment,
   reader prompts, AND post-hoc grounding all fail: they inspect the very turn that genuinely supports
-  the confabulation. 10 reproducibly-tested approaches; none beat plain Midas (0.83). Calibration needs
+  the confabulation. 10 reproducibly-tested approaches; none beat plain Midas (83%). Calibration needs
   *entity-grained* verification (does the turn answer **about the same entity** the question asks?) or a
   reasoning reader that catches the mismatch — not a relevance/entailment gate. The contribution: the
   abstention *metric*, this rigorously-mapped negative, and the root-cause diagnosis. The
@@ -182,28 +182,28 @@ honest.
 - **Cheap contradiction/supersession detection** — ✅ **SOLVED (2026-06-03).** A small local int8 ONNX
   MNLI cross-encoder (`midas/nli.py`, ~70 MB, no torch/API) scores CONTRADICTION between a new turn and
   an existing belief; gating revision on it fixed the cue-heuristic regression (LongMemEval recall
-  0.76→0.95) and is precise on real updates. Mem0 pays an LLM per write; Midas does this **locally,
+  76%→95%) and is precise on real updates. Mem0 pays an LLM per write; Midas does this **locally,
   $0**. Remaining: tune the contradiction threshold per domain.
 - **A no-LLM importance signal for raw turns** — *first version built + measured 2026-06-04.*
   `midas/importance.py::ContentImportance` scores a turn 1–5 from content alone (content-word density,
   numbers/dates, proper-noun-like tokens, anti-backchannel) — no LLM; `Memory(importance_scorer=…)`
   auto-applies it to turns that arrive without one. Measured on LoCoMo (where forgetting was previously
-  stuck at recency): **used as a *protection* it lifts recall@k under forgetting from 0.10 (recency) to
-  0.18** — Midas sheds ~34% filler but refuses to drop fact-bearing turns. **As a pure eviction *rank*
-  (equal budget) it helps only at moderate compression** (50% keep: 0.13 vs 0.10) and is too noisy at
-  aggressive cuts (25%: 0.08 vs 0.10). So the coarse content heuristic belongs as a *protection/tier*
+  stuck at recency): **used as a *protection* it lifts recall@k under forgetting from 10% (recency) to
+  18%** — Midas sheds ~34% filler but refuses to drop fact-bearing turns. **As a pure eviction *rank*
+  (equal budget) it helps only at moderate compression** (50% keep: 13% vs 10%) and is too noisy at
+  aggressive cuts (25%: 8% vs 10%). So the coarse content heuristic belongs as a *protection/tier*
   signal, not the sole rank. The next lever, **novelty-vs-store**, was built and **tested 2026-06-04 —
   and it is a measured NEGATIVE.** `Memory(novelty_weight=…)` blends importance with `1 − max-cosine-to-
   store` (no LLM, 7 unit tests, off by default), on the hypothesis that a *new* fact should outrank a
   *repeated* one. At equal budget it is **neutral on LoCoMo/synthetic recall@k and HARMFUL on multiday**
-  (value-rank recall@k **1.00 → 0.60** at 50% keep, 0.60 → 0.40 at 25%). Why: novelty demotes a repeated
+  (value-rank recall@k **100% → 60%** at 50% keep, 60% → 40% at 25%). Why: novelty demotes a repeated
   fact as "redundant", but in real memory **repetition usually signals importance** (reinforcement), and
   when the gold evidence is itself restated, demoting the repeats *evicts* it. So novelty is the **wrong
   signal for eviction-ranking** — its correct home is **consolidation** (merge true duplicates, keep one
   copy), which `Memory.consolidate` already does. We then built the **inverse — reinforcement**
   (`Memory(reinforce=True)`: a restated turn *boosts* the matched memory's importance + recency, 7 unit
   tests, off by default) — and it is **also a measured NEGATIVE**: at equal budget recall@k *drops*
-  (LoCoMo 0.13→0.11 @50%, 0.08→**0.03** @25%; multiday 0.60→0.40 @25%). Why the symmetric failure is the
+  (LoCoMo 13%→11% @50%, 8%→**3%** @25%; multiday 60%→40% @25%). Why the symmetric failure is the
   real lesson: **on raw conversation, repetition tracks *commonness*, not importance** — generic phrasings
   recur while a key fact is often stated once. So novelty drops repeated *facts* (multiday) and
   reinforcement boosts repeated *filler* (LoCoMo); **the repetition-vs-store signal — in either direction
@@ -214,18 +214,18 @@ honest.
   *better* signal — **structural importance** (`StructuralImportance`: content salience + boost for an
   *assertion of a durable attribute*, demote questions/meta; it provably fixes a ContentImportance blind
   spot — "My favorite food is sushi" now outranks "Where is the best sushi in Tokyo?", which content
-  scored backwards) — and it is **neutral on LoCoMo/multiday** (value-rank 0.13→0.14 @50%, 0.08→0.06
+  scored backwards) — and it is **neutral on LoCoMo/multiday** (value-rank 13%→14% @50%, 8%→6%
   @25%; multiday unchanged), but those benchmarks **cannot isolate importance** (gold is diverse, so
   recall doesn't gate on it, or saturated). So — rule #1, the moat is measuring — we **built the right
   eval (multi-sample LongMemEval-`s`, real evidence buried among distractors, `eval/retention.py` now
   averages over all samples) and the signal RESOLVES POSITIVE — strongly, at n=40.** Under forgetting,
   **importance-ranked eviction beats recency at every level** (value > fifo > random, consistent): e.g.
-  keep-50% value-rank recall@k **0.43 (content) / 0.56 (structural) vs fifo 0.36 vs random 0.25**;
-  keep-25% **0.26 / 0.36 vs fifo 0.19 vs random 0.12**. And **structural beats content by +0.10 to +0.13
-  recall@k** under forgetting (no longer noise) — plus +0.05 on the no-forget recall ranking (0.59 →
-  0.64). **Conclusion: the three earlier "neutrals" were the EVAL, not the signal — the right
+  keep-50% value-rank recall@k **43% (content) / 56% (structural) vs fifo 36% vs random 25%**;
+  keep-25% **26% / 36% vs fifo 19% vs random 12%**. And **structural beats content by +10 to +13 points
+  of recall@k** under forgetting (no longer noise) — plus +5 points on the no-forget recall ranking (59% →
+  64%). **Conclusion: the three earlier "neutrals" were the EVAL, not the signal — the right
   measurement vindicates both importance-as-rank (where importance actually matters: buried facts) and
-  the structural refinement, substantially.** Importance also wins as a **protection** (0.10→0.18).
+  the structural refinement, substantially.** Importance also wins as a **protection** (10%→18%).
   `StructuralImportance` ships as the default scorer for `capture`/auto-memory (measured-better).
 
 - **Calibrated — entity-grained abstention built + offline-validated (2026-06-05).** A new no-LLM lever
@@ -245,7 +245,7 @@ honest.
   near-**duplicate** restatements to the single highest-value copy — extractive (drops whole redundant
   records, never LLM-rewrites them, so provenance survives) and conservative (highest-value-first
   representative, cosine ≥ threshold only, chains kept). Measured **safe** — recall@k held (LoCoMo
-  0.27→0.26 dropping 10 dups at 0.92; multiday held 1.00 at 0.85). Honest limit: **yield is modest at
+  27%→26% dropping 10 dups at 0.92; multiday held 100% at 0.85). Honest limit: **yield is modest at
   safe thresholds** (2–8% here) because LoCoMo/multiday restate facts by *paraphrase* (cosine 0.7–0.9),
   not verbatim; merging paraphrases needs a lower threshold and the same caution as supersession (the
   recall@k guard says where it's safe). Yield grows with literal redundancy → with scale (see §8 / the
@@ -266,23 +266,23 @@ honest.
 
   | adapter | current_acc | stale_rate | abstention_acc |
   |---|---|---|---|
-  | baseline-raw | 1.00 | 0.00 | 1.00 |
-  | midas | **0.40** | **0.50** | 1.00 |
-  | mem0 | 0.80 | 0.50 | 0.67 |
+  | baseline-raw | 100% | 0% | 100% |
+  | midas | **40%** | **50%** | 100% |
+  | mem0 | 80% | 50% | 67% |
 
   **Key finding — Midas's selectivity has a failure mode.** It confidently retrieves the prominent,
   important, keyword-matching OLD value and *drops the subtly-worded NEW update* → 50% stale. This is
   the flip side of "selection beats volume": here selection **hurts** currency. **The fix is
-  supersession (belief revision), not more retrieval.** baseline's 1.00 is a small-scale artifact
+  supersession (belief revision), not more retrieval.** baseline's 100% is a small-scale artifact
   (all 24 events fit the budget → the LLM saw the full chronology and reasoned "instead / taken over")
-  and won't scale. Abstention again favours Midas (1.00 vs Mem0 0.67). **This empirically motivates the
+  and won't scale. Abstention again favours Midas (100% vs Mem0 67%). **This empirically motivates the
   *Current* piece below — and gives it a metric to be built against.**
 - [~] **Current — belief revision (supersession) BUILT + validated** in `midas.Memory`. On the
-  adversarial multi-day detector it fixes staleness: stale_rate 0.50 → **0.00**, ctx_stale/contradict
-  **0.00**, abstention 1.00, ~13× fewer tokens. **Gated to typed durable facts (`same_kind_only=True`)
+  adversarial multi-day detector it fixes staleness: stale_rate 50% → **0%**, ctx_stale/contradict
+  **0%**, abstention 100%, ~13× fewer tokens. **Gated to typed durable facts (`same_kind_only=True`)
   after a regression check caught that ungated supersession DESTROYS conversational retrieval
-  (LoCoMo recall@k 0.62 → 0.00 — bge's high baseline cosine + a keyword heuristic over-supersede
-  all-chat data). The gate makes it a safe no-op on chat (recall back to 0.62).** Open limits: it
+  (LoCoMo recall@k 62% → 0% — bge's high baseline cosine + a keyword heuristic over-supersede
+  all-chat data). The gate makes it a safe no-op on chat (recall back to 62%).** Open limits: it
   therefore does *nothing* on raw conversations yet (needs fact-typing or a hybrid LLM-confirm — the
   documented hard problem); and the keyword heuristic is untested on real fact-heavy multi-session
   data (→ LongMemEval). Toggle: `--midas-supersede` on the runner.
@@ -291,13 +291,13 @@ honest.
   retention harness (`eval/retention.py`) that compares eviction policies at the **same** retained
   budget — the honest control, not "forget vs not":
   - **On data with an importance signal** (synthetic, multiday) value-based forgetting **holds recall@k
-    1.00 at 50% and 25% retention** while the recency control (fifo) falls to **0.60 / 0.33** and random
-    to **0.40 / 0.17**: it protects the durable, answer-bearing tier and sheds the rest (and refuses to
+    100% at 50% and 25% retention** while the recency control (fifo) falls to **60% / 33%** and random
+    to **40% / 17%**: it protects the durable, answer-bearing tier and sheds the rest (and refuses to
     evict below the protected floor — visible in the store count).
   - **On uniform-importance conversational data** (LoCoMo, every event `importance=1`) value-based
     forgetting **correctly reduces to recency** (value == fifo, exactly), cuts context tokens **~3×**
-    (87 → 27), and still beats random under aggressive cuts (0.10 vs 0.03 at 25%). Regression-safe:
-    no-forget LoCoMo recall@k holds at **0.62** (rerank on) — the change is purely additive, retrieval
+    (87 → 27), and still beats random under aggressive cuts (10% vs 3% at 25%). Regression-safe:
+    no-forget LoCoMo recall@k holds at **62%** (rerank on) — the change is purely additive, retrieval
     is untouched. Honest limit: with no
     importance signal it cannot protect gold, so recall decays with the cut — **deriving importance from
     raw turns without an LLM is the next step** (see §7).
@@ -308,8 +308,8 @@ honest.
   forgets, so context stays flat. Extractive consolidation at scale strips **5 % (282 records)** of
   near-duplicate restatements at 0.92 — vs 2 % on a single LoCoMo conversation, confirming **redundancy
   yield grows with scale** as predicted (§7). **Multi-question recall@k now measured (2026-06-05, n=3
-  via `eval.runner --variant m --midas-only`): recall@k 0.78 (fact 1.00, temporal 0.67)** — the earlier
-  n=1 0.00 was a single hard temporal-3-gold question, not representative; at 500-session scale retrieval
+  via `eval.runner --variant m --midas-only`): recall@k 78% (fact 100%, temporal 67%)** — the earlier
+  n=1 0% was a single hard temporal-3-gold question, not representative; at 500-session scale retrieval
   is healthy. The structural token-bound + this recall@k + the consolidation-yield are the measured wins
   (full multi-question is still CPU-bound on a modest box). Data: `data/longmemeval_m.json`;
   `eval/retention.py --dataset longmemeval --variant m`.
@@ -320,7 +320,7 @@ honest.
   buried updates). Linked from README and BENCHMARKS.md.
 - [x] **Adversarial conflicts benchmark (`conflicts-v1`)** — same fact/different date, same plan/one
   constraint changed, entity-confusable near-duplicates (Apollo/Artemis). Deterministic ctx_* metrics;
-  supersede on drops ctx_stale 1.00 → 0.86 without losing ctx_current. `eval.multiday --dataset
+  supersede on drops ctx_stale 100% → 86% without losing ctx_current. `eval.multiday --dataset
   conflicts --context-only --ab-supersede`; `eval.runner --dataset conflicts --dumb-reader`.
 - [~] **Calibrated — provenance + Guard BUILT** (2026-06): four provenance tags on every memory
   (`planning`, `action`, `observation`, `user_confirmation`); MCP `check_memory_use` / SDK

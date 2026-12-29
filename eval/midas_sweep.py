@@ -9,6 +9,7 @@ import argparse
 
 from .adapters.midas_adapter import MidasAdapter
 from .datasets import locomo
+from .metrics import cell
 from .runner import _resample_questions, run_adapter
 
 
@@ -73,8 +74,8 @@ def main() -> None:
                     max_questions=args.max_questions,
                 )
                 print(
-                    f"| {budget} | {_fmt(min_rel)} | {chars} | {_fmt(metrics['recall@k'])} | "
-                    f"{_fmt(metrics['precision@k'])} | {_fmt(metrics['answer'])} | "
+                    f"| {budget} | {_fmt(min_rel)} | {chars} | {cell('recall@k', metrics['recall@k'])} | "
+                    f"{cell('precision@k', metrics['precision@k'])} | {cell('answer', metrics['answer'])} | "
                     f"{_fmt(metrics['avg_tokens'])} | "
                     f"{_fmt(metrics['eff(ans/1k_tok)'])} |",
                     flush=True,

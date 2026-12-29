@@ -167,14 +167,14 @@ def run(verbose: bool = True) -> dict:
         if pos_nli is not None:
             _dist("NLI", pos_nli, neg_nli)
         print(f"\n{'matcher':>11}{'thr':>6}{'prec':>7}{'recall':>8}{'F1':>6}")
-        print(f"{'cosine':>11}{cos_best['thr']:>6.2f}{cos_best['prec']:>7.2f}{cos_best['recall']:>8.2f}{cos_best['f1']:>6.2f}")
+        print(f"{'cosine':>11}{cos_best['thr']:>6.2f}{cos_best['prec']:>7.0%}{cos_best['recall']:>8.0%}{cos_best['f1']:>6.0%}")
         if nli_best:
-            print(f"{'NLI':>11}{nli_best['thr']:>6.2f}{nli_best['prec']:>7.2f}{nli_best['recall']:>8.2f}{nli_best['f1']:>6.2f}")
+            print(f"{'NLI':>11}{nli_best['thr']:>6.2f}{nli_best['prec']:>7.0%}{nli_best['recall']:>8.0%}{nli_best['f1']:>6.0%}")
         if clf_best:
-            print(f"{'cos+nli+lex':>11}{clf_best['thr']:>6.2f}{clf_best['prec']:>7.2f}{clf_best['recall']:>8.2f}{clf_best['f1']:>6.2f}")
+            print(f"{'cos+nli+lex':>11}{clf_best['thr']:>6.2f}{clf_best['prec']:>7.0%}{clf_best['recall']:>8.0%}{clf_best['f1']:>6.0%}")
         cands = [("cosine", cos_best)] + ([("NLI", nli_best)] if nli_best else []) + ([("classifier", clf_best)] if clf_best else [])
         win = max(cands, key=lambda c: c[1]["f1"])
-        print(f"\nBest by F1: {win[0]} (F1 {win[1]['f1']:.2f}, prec {win[1]['prec']:.2f}, recall {win[1]['recall']:.2f}). "
+        print(f"\nBest by F1: {win[0]} (F1 {win[1]['f1']:.0%}, prec {win[1]['prec']:.0%}, recall {win[1]['recall']:.0%}). "
               "Ship a semantic gate only if it reaches HIGH precision at usable recall (LOO, n=24); else it "
               "stays advisory over the lexical hard gate.")
     return {"cosine_best": cos_best, "nli_best": nli_best, "classifier_best": clf_best,

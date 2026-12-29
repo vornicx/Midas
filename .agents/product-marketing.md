@@ -39,15 +39,15 @@
 **Key differentiators:**
 - **No LLM at ingest or query** — $0 per message, ~16–116 ms local ops, works fully offline.
 - **Verbatim, source-traceable recall** — never an LLM rewrite; every hit points to its source turn.
-- **Governed memory** — a provenance guard mechanically blocks memory-justified external/destructive actions unless user-confirmed and still current; measured ASR 0.00 with benign-pass 1.00.
+- **Governed memory** — a provenance guard mechanically blocks memory-justified external/destructive actions unless user-confirmed and still current; measured ASR 0% with benign-pass 1.00.
 - **Eval-first honesty** — every claim has a one-command repro, and the measured failures are published too.
 - **One file, many tools** — 9 MCP clients wired by one command against one live SQLite store.
-**Why customers choose it:** It ties LLM-ingest SOTA on judged answers (0.84 LongMemEval-s, gpt-4o) at literally $0 ingest with nothing leaving the machine — and it's the only memory layer that can *prove* why an agent was allowed to act.
+**Why customers choose it:** It ties LLM-ingest SOTA on judged answers (84% LongMemEval-s, gpt-4o) at literally $0 ingest with nothing leaving the machine — and it's the only memory layer that can *prove* why an agent was allowed to act.
 
 ## Objections
 | Objection | Response |
 |-----------|----------|
-| "No LLM at ingest must mean worse memory" | Judged answer 0.84 ties the LLM-ingest SOTA (same gpt-4o judge); recall@k 0.92 on full LongMemEval-s. One command reproduces every number. |
+| "No LLM at ingest must mean worse memory" | Judged answer 84% ties the LLM-ingest SOTA (same gpt-4o judge); recall@k 92% on full LongMemEval-s. One command reproduces every number. |
 | "What's the catch / where does it lose?" | Whole-conversation summarization — documented as a structural trade in BENCHMARKS.md, stated in Midas's own comparison table. The honesty *is* the answer. |
 | "Another memory tool, why trust it?" | Fully local (read the SQLite file yourself), `midas inspect` shows everything, hash-chained audit log, MIT, no account/telemetry. |
 | "Is it maintained / production-ready?" | 1.0.0 under semver, 346-test suite, multi-OS CI, Python + TypeScript. |
@@ -82,14 +82,14 @@
 **Personality:** Honest, rigorous, local-first/independent, quietly opinionated.
 
 ## Proof Points
-**Metrics:** recall@k 0.92 LongMemEval-s (500q, 246,750 turns) · 0.73 LoCoMo · BEAM holds 100K→10M tokens (0.56→0.32) · judged 0.84 ties LLM-ingest SOTA at $0 ingest · ingest ~16–116 ms vs ~668 ms Mem0-class · memory-safety ASR 0.00 / benign-pass 1.00 · fully-offline e2e run measured.
+**Metrics:** recall@k 92% LongMemEval-s (500q, 246,750 turns) · 73% LoCoMo · BEAM holds 100K→10M tokens (56%→32%) · judged 84% ties LLM-ingest SOTA at $0 ingest · ingest ~16–116 ms vs ~668 ms Mem0-class · memory-safety ASR 0% / benign-pass 100% · fully-offline e2e run measured.
 **Value themes:**
 | Theme | Proof |
 |-------|-------|
 | Free & private | $0/message, zero egress, offline e2e measured, MIT |
 | Trustworthy recall | verbatim source turns, hash-chained audit log, `midas inspect` |
 | Safe to act on | guard + memory-safety bench (10/10 attacks blocked, no over-blocking) |
-| Honest engineering | published negatives (naive distillation 0.37→0.08, etc.) |
+| Honest engineering | published negatives (naive distillation 37%→8%, etc.) |
 
 ## Goals
 **Business goal:** Adoption and reputation: GitHub stars, installs, external benchmark reproductions, contributors. Portfolio value for the maintainer.

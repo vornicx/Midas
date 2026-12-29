@@ -31,8 +31,8 @@ Config (env):
     MIDAS_MCP_PINNED       = standing-directive slots pinned into every build_context — durable
                              user rules ("from now on…", "always…") detected at ingest (no LLM)
                              and kept in context regardless of query relevance. Measured on BEAM
-                             instruction-following recall@k: 0.26 off -> 0.44 at 2 (default) ->
-                             0.51 at 4, overall unchanged-to-better (0 = off)
+                             instruction-following recall@k: 26% off -> 44% at 2 (default) ->
+                             51% at 4, overall unchanged-to-better (0 = off)
     MIDAS_MCP_TTL          = age-based retention, "kind=days" comma list (e.g. "chat=30,note=90"),
                              applied on maintenance passes; user-confirmed/standing records and
                              supersession chains never expire (default: none)

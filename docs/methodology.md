@@ -44,22 +44,22 @@ bottom of the ladder and treat the top as a secondary, noisy signal:
 ### The dumb reader (`--dumb-reader`)
 
 The dumb reader (`eval/metrics.py: extractive_answer`) picks the single retrieved turn with the
-highest content-word overlap with the question and scores it against gold (1.0 if the gold answer
+highest content-word overlap with the question and scores it against gold (100% if the gold answer
 appears verbatim in that turn, else token F1). It cannot reason, combine turns, or paraphrase — so
 its score can only move with retrieval quality. **If `answer_dumb` tracks `recall@k`, no heroic
 reader recovery is inflating the numbers.** Measured (hashing embedder, fully offline):
 
 | dataset | adapter | recall@k | answer_dumb |
 |---|---|---:|---:|
-| synthetic-v0 | baseline-raw | 0.50 | 0.38 |
-| synthetic-v0 | **midas** | **1.00** | **1.00** |
-| conflicts-v1 | baseline-raw | 0.78 | 0.49 |
-| conflicts-v1 | **midas** | **1.00** | 0.82 |
+| synthetic-v0 | baseline-raw | 50% | 38% |
+| synthetic-v0 | **midas** | **100%** | **100%** |
+| conflicts-v1 | baseline-raw | 78% | 49% |
+| conflicts-v1 | **midas** | **100%** | 82% |
 
 `answer_dumb` rises and falls with `recall@k` for both systems — the gap between the two systems is
 retrieval, not the reader. The per-question trace also exposes a real failure case worth publishing:
-on the two temporal-conflict questions (`q-review`, `q-logs`) the dumb reader scores 0.18 even with
-recall@k 1.00, because it extracts the **stale repetition** ("Reminder: the quarterly security
+on the two temporal-conflict questions (`q-review`, `q-logs`) the dumb reader scores 18% even with
+recall@k 100%, because it extracts the **stale repetition** ("Reminder: the quarterly security
 review is scheduled for March 3") — the stale copy lexically mirrors the question better than the
 buried update does. That is precisely the "bad memory is worse than no memory" trap: when both
 values are in context, a zero-reasoning consumer quotes the prominent stale one. Supersession
@@ -89,15 +89,15 @@ Deterministic results (hashing embedder, `--context-only`, no LLM anywhere):
 
 | adapter | ctx_current | ctx_stale | ctx_contradict | avg_tokens |
 |---|---:|---:|---:|---:|
-| midas (supersede=on) | 1.00 | **0.71** | **0.71** | **75** |
-| midas (supersede=off) | 1.00 | 1.00 | 1.00 | 112 |
+| midas (supersede=on) | 100% | **71%** | **71%** | **75** |
+| midas (supersede=off) | 100% | 100% | 100% | 112 |
 
 Reading it: with belief revision **off**, every updated fact drags its stale twin into the context
-(ctx_stale 1.00 — the adversarial construction works). Turning supersession **on** starts retiring
-stale copies (0.71) and shrinks the context, **without ever losing a current value (ctx_current
-stays 1.00) and without one wrongful entity supersession** — all four confusable questions keep
-recall@k 1.00 and their correct value in context, because supersession is decided on what the
-two texts say, not on cosine similarity alone. The remaining 0.71 is the honest gap: several
+(ctx_stale 100% — the adversarial construction works). Turning supersession **on** starts retiring
+stale copies (71%) and shrinks the context, **without ever losing a current value (ctx_current
+stays 100%) and without one wrongful entity supersession** — all four confusable questions keep
+recall@k 100% and their correct value in context, because supersession is decided on what the
+two texts say, not on cosine similarity alone. The remaining 71% is the honest gap: several
 stale copies survive (see the failure cases below).
 
 ```bash
@@ -122,7 +122,7 @@ The direct answer to "how do you handle conflicting memories right now":
    still count (Apollo never supersedes Artemis), and a local NLI contradiction check is optional
    (`midas/nli.py`, no LLM). An agent that knows which memory it is replacing can say so (`supersedes`).
    Measured with `eval.revision_eval`. Chat does not revise chat by default —
-   an earlier cue-only heuristic regressed temporal recall@k 0.95 → 0.76 and was rolled back
+   an earlier cue-only heuristic regressed temporal recall@k 95% → 76% and was rolled back
    (documented in `docs/long-horizon-memory.md`).
 3. **Superseded records are excluded from assembled context** (and protected from forgetting while
    they anchor a chain), so the agent sees the current belief, with the history still queryable.

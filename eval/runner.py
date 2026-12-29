@@ -29,6 +29,7 @@ from .adapters.baseline_raw import BaselineRawAdapter
 from .datasets import beam, conflicts, locomo, longmemeval, multiday, synthetic, synthetic_es
 from .llm import from_env, load_dotenv
 from .metrics import (
+    cell,
     answer_recoverable,
     contains_answer,
     dumb_reader_score,
@@ -291,7 +292,7 @@ def leaderboard(results: dict[str, dict[str, float | None]]) -> str:
     sep = "| --- " * (len(columns) + 1) + "|"
     rows = [header, sep]
     for name, metrics in results.items():
-        cells = " | ".join(_fmt(metrics.get(c)) for c in columns)
+        cells = " | ".join(cell(c, metrics.get(c)) for c in columns)
         rows.append(f"| {name} | {cells} |")
     return "\n".join(rows)
 
@@ -351,17 +352,17 @@ def category_breakdown_table(results: dict[str, dict[str, float | None]]) -> str
         for adapter_name, adapter_results in results.items():
             cat_data = adapter_results.get("categories", {}).get(category, {})
             recall = cat_data.get("recall@k")
-            cells.append(_fmt(recall))
+            cells.append(cell('recall', recall))
 
         for adapter_name, adapter_results in results.items():
             cat_data = adapter_results.get("categories", {}).get(category, {})
             precision = cat_data.get("precision@k")
-            cells.append(_fmt(precision))
+            cells.append(cell('precision', precision))
         
         for adapter_name, adapter_results in results.items():
             cat_data = adapter_results.get("categories", {}).get(category, {})
             answer = cat_data.get("answer")
-            cells.append(_fmt(answer))
+            cells.append(cell('answer', answer))
         
         rows.append("| " + " | ".join(cells) + " |")
     
@@ -388,8 +389,8 @@ def category_breakdown_by_adapter(results: dict[str, dict[str, float | None]]) -
             answer = cat_metrics.get("answer")
             avg_tokens = cat_metrics.get("avg_tokens")
             rows.append(
-                f"| {category} | {count} | {_fmt(recall)} | {_fmt(precision)} | "
-                f"{_fmt(answer)} | {_fmt(avg_tokens)} |"
+                f"| {category} | {count} | {cell('recall', recall)} | {cell('precision', precision)} | "
+                f"{cell('answer', answer)} | {_fmt(avg_tokens)} |"
             )
         
         tables.append("\n".join(rows))
@@ -440,10 +441,10 @@ def question_trace_by_adapter(results: dict[str, dict[str, float | None]]) -> st
             cells = [
                 str(trace.get("id", "-")),
                 str(trace.get("category", "-")),
-                _fmt(trace.get("recall@k")),
-                _fmt(trace.get("precision@k")),
-                _fmt(trace.get("answer")),
-                *([_fmt(trace.get("answer_dumb"))] if include_dumb else []),
+                cell("recall@k", trace.get("recall@k")),
+                cell("precision@k", trace.get("precision@k")),
+                cell("answer", trace.get("answer")),
+                *([cell("answer_dumb", trace.get("answer_dumb"))] if include_dumb else []),
                 _fmt(trace.get("tokens")),
                 predicted,
                 gold or "-",
@@ -775,11 +776,11 @@ def main() -> None:
         for name, m in results.items():
             if m.get("abstention") is not None:
                 g = m.get("abstention_grounded")
-                extra = f"  ->  +verifier: {_fmt(g)}" if g is not None and g != m["abstention"] else ""
-                print(f"  {name} abstention: {_fmt(m['abstention'])}  (n={m.get('n_abstention', 0)}){extra}")
+                extra = f"  ->  +verifier: {cell('answer', g)}" if g is not None and g != m["abstention"] else ""
+                print(f"  {name} abstention: {cell('answer', m['abstention'])}  (n={m.get('n_abstention', 0)}){extra}")
             ag = m.get("answer_grounded")
             if ag is not None and m.get("answer") is not None and ag != m["answer"]:
-                print(f"  {name} answer (verifier cost): {_fmt(m['answer'])}  ->  {_fmt(ag)}")
+                print(f"  {name} answer (verifier cost): {cell('answer', m['answer'])}  ->  {cell('answer', ag)}")
 
     print("\n" + "=" * 60)
     print("COST / LATENCY  (memory layer only - excludes shared reader/judge LLM)")

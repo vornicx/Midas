@@ -38,9 +38,9 @@ These are the bet, not a backlog. They are load-bearing for the cost/privacy/aud
 
 ## Shipped (1.0.0)
 
-The retrieval core (LongMemEval-`s` `recall@k` 0.92, LoCoMo 0.73, BEAM to 10M tokens), typed belief
-revision, selective forgetting, the provenance guard + memory-safety bench (ASR 0.00 / benign-pass
-1.00), the coding-agent vocabulary, per-project scoping, the MCP server + `midas` CLI (`init` / `serve`
+The retrieval core (LongMemEval-`s` `recall@k` 92%, LoCoMo 73%, BEAM to 10M tokens), typed belief
+revision, selective forgetting, the provenance guard + memory-safety bench (ASR 0% / benign-pass
+100%), the coding-agent vocabulary, per-project scoping, the MCP server + `midas` CLI (`init` / `serve`
 / `status` / `doctor` / `inspect` / `export` / `import`), the machine-readable wiring receipt, and the
 TypeScript port. Full detail in [CHANGELOG.md](CHANGELOG.md) and [BENCHMARKS.md](BENCHMARKS.md).
 
@@ -65,7 +65,7 @@ Ordered by leverage, not certainty. Several are [`good first issue`](https://git
 
 Kept here so nobody has to guess — each is a documented, measured ceiling, not an oversight:
 
-- **LLM-summarized / abstractive memory at ingest.** Measured to hurt (naive distillation 0.37 → 0.08)
+- **LLM-summarized / abstractive memory at ingest.** Measured to hurt (naive distillation 37% → 8%)
   and it breaks the $0 / zero-egress / traceable invariants. See [`docs/frontier-2026.md`](docs/frontier-2026.md).
 - **Whole-conversation aggregation / summarization queries.** Top-k retrieval structurally can't cover
   these; documented as the trade Midas makes. See [BENCHMARKS.md](BENCHMARKS.md).

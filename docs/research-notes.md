@@ -11,7 +11,7 @@ On LongMemEval-style benchmarks, the final answer accuracy is driven mostly by t
 - Public SOTA reports roughly **+45 points from the memory system** (full-context vs their memory, same
   reader) but **another ~8 points from simply swapping in a bigger reader** (open model → frontier
   model), same architecture. A large chunk of the headline is the reader, not the memory.
-- In our own runs, Midas retrieved the evidence at **recall@k ≈ 0.9** on buried-evidence questions yet
+- In our own runs, Midas retrieved the evidence at **recall@k ≈ 90%** on buried-evidence questions yet
   end-to-end correctness stayed low — because the bottleneck was the reader *reasoning over* retrieved
   evidence (temporal math, cross-session counting), not finding it.
 
@@ -20,8 +20,8 @@ as reader-bound and secondary.
 
 ## 2. Hosted MoE judges are not reproducible across sessions
 
-We graded answers with a hosted MoE model at temperature 0. Identical inputs scored **~0.46 one day
-and ~0.07–0.20 the next** — a swing far larger than the effect sizes we were trying to measure. MoE
+We graded answers with a hosted MoE model at temperature 0. Identical inputs scored **~46% one day
+and ~7–20% the next** — a swing far larger than the effect sizes we were trying to measure. MoE
 routing (and silent server-side model updates) make API judges non-deterministic even at temp 0.
 
 Fixes we found:
@@ -58,11 +58,11 @@ component helps — and measure its cost, not just its quality.
 
 ## 6. The retrieval ceiling is the embedder, not the budget
 
-On LongMemEval-`s`, bi-encoder `recall@k` went 0.88 (tight 2k-token budget) → 0.92 (4k budget) →
-**0.92 (8k budget, top-100)** — it plateaus. So ~4% of the misses were budget truncation (recoverable
+On LongMemEval-`s`, bi-encoder `recall@k` went 88% (tight 2k-token budget) → 92% (4k budget) →
+**92% (8k budget, top-100)** — it plateaus. So ~4% of the misses were budget truncation (recoverable
 with more context, at ~2× tokens), but the remaining ~8% is **retrieval-bound**: the bge-base
 bi-encoder simply doesn't rank those gold turns highly, and no amount of budget fixes it. The lever to
-go past 0.92 is a **better retriever** — a stronger embedding model, or a **hybrid lexical+semantic**
+go past 92% is a **better retriever** — a stronger embedding model, or a **hybrid lexical+semantic**
 index (BM25 fused with cosine), which stays inside the no-LLM design. (This is what hybrid systems like
 Hindsight's TEMPR do for retrieval — minus the per-turn LLM extraction.)
 
@@ -71,12 +71,12 @@ Hindsight's TEMPR do for retrieval — minus the per-turn LLM extraction.)
 So we built it: BM25 fused with semantic recall (`Memory.recall(hybrid=True)`), the no-LLM version of
 what hybrid systems do. On LongMemEval-`s` it **did not help**:
 
-- With the **full candidate pool** (top-100), hybrid `recall@k` = 0.92 = semantic-only. That means
+- With the **full candidate pool** (top-100), hybrid `recall@k` = 92% = semantic-only. That means
   **BM25 surfaced no gold the embedder's top-100 missed** — if lexical found unique evidence this would
   exceed 0.92. So the residual ~8% is **inference-bound** (the gold shares neither lexical nor semantic
   surface with the query), not lexical-recoverable.
 - At a **tight budget** (top-20, the deployment config), naive `max(cosine, BM25)` fusion actually
-  *hurt* (0.88 → 0.83): lexical false-positives outscored and displaced true semantic gold.
+  *hurt* (88% → 83%): lexical false-positives outscored and displaced true semantic gold.
 
 Conclusion: on conversational multi-session data, the bi-encoder alone is the right retriever. Hybrid
 stays **off by default** (kept as an option — it may help on lexical/keyword/code corpora, untested).
@@ -86,7 +86,7 @@ adding retrieval channels. Reporting a negative result cleanly is the point of e
 **Update (we tested the *proper* fusion).** A SOTA retrieval-centric system (True Memory, *"Storage Is
 Not Memory"*, 2026) fuses lexical+dense with **RRF** (reciprocal-rank fusion), not the naive
 `max(cosine, bm25)` we'd used — so we implemented RRF and re-ran (LongMemEval-`s`, n=40, top-20):
-**dense 0.93 · RRF 0.89 · max 0.88**. RRF is gentler than max (rank-based, no scale mismatch) but still
+**dense 93% · RRF 89% · max 88%**. RRF is gentler than max (rank-based, no scale mismatch) but still
 **below pure dense** — the conclusion holds against the better technique. Why it can't win here: at full
 pool BM25 surfaces no gold the embedder missed, so fusion only *reorders*, and any lexical
 false-positive displaces true semantic gold at a tight budget. Systems that benefit from hybrid likely
@@ -131,14 +131,14 @@ dependency, just numpy. Measured on 36k **real** bge-base embeddings (k=10, held
 
 | nprobe | recall@10 vs exact | speedup |
 |---:|---:|---:|
-| 4 | 0.82 | 6× |
-| 8 | 0.91 | 3× |
-| 16 | 0.95 | 1.5× |
+| 4 | 82% | 6× |
+| 8 | 91% | 3× |
+| 16 | 95% | 1.5× |
 
 Two honest findings. (1) **There's a crossover**: below ~10k records the exact cached scan *wins*,
 because IVF's cluster-probe overhead outweighs the savings — so exact stays the default and IVF is
 opt-in. (2) **The win grows with N**: candidates scale as √N while exact scales as N, so the speedup
-rises with corpus size — extrapolating the candidate count, ~20× at 1M (recall ~0.90). The recurring
+rises with corpus size — extrapolating the candidate count, ~20× at 1M (recall ~90%). The recurring
 lesson: don't add machinery until you've measured the point where it actually pays — and even the
 "scale" feature can stay zero-native-dependency, in keeping with the rest of the library.
 
@@ -152,12 +152,12 @@ answers in [`methodology.md`](methodology.md):
 
 - **No query rewriting** — questions pass verbatim to `adapter.query(question.text)`.
 - **`answer_dumb` (`--dumb-reader`)** — a deterministic extractive reader (no LLM) whose score can only
-  move with retrieval. On synthetic-v0, Midas gets recall@k 1.00 and answer_dumb 1.00; on conflicts-v1,
-  recall@k 1.00 and answer_dumb 0.82 (the gap is the dumb reader quoting a stale repetition that
+  move with retrieval. On synthetic-v0, Midas gets recall@k 100% and answer_dumb 100%; on conflicts-v1,
+  recall@k 100% and answer_dumb 82% (the gap is the dumb reader quoting a stale repetition that
   lexically matches the question — a publishable failure case, not hidden heroic recovery).
 - **`conflicts-v1`** — adversarial near-duplicates and temporal conflicts ("same fact, different date",
   "same plan, one constraint changed", entity-confusable pairs). Supersession drops ctx_stale from
-  1.00 → 0.86 without losing ctx_current; the residual 0.86 is the honest gap.
+  100% → 86% without losing ctx_current; the residual 86% is the honest gap.
 
 **Takeaway:** lead with `recall@k` / `precision@k` / `answer_dumb`; publish traces and failure cases,
 not just averages. See [`methodology.md`](methodology.md) and [`BENCHMARKS.md`](../BENCHMARKS.md).

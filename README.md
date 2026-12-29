@@ -89,7 +89,7 @@ documented in [BENCHMARKS.md](BENCHMARKS.md).
 | Recall returns | **verbatim source turn**, traceable | LLM-rewritten facts (source `recall@k` not computable) |
 | Deterministic & reproducible | **yes — every number, one command** | no |
 | Works fully offline | **yes** (measured end-to-end with a local Ollama reader) | no |
-| LongMemEval-`s` judged answer (gpt-4o) | **0.84** | 0.84 — Observational Memory, with LLM ingest |
+| LongMemEval-`s` judged answer (gpt-4o) | **84%** | 84% — Observational Memory, with LLM ingest |
 | Whole-conversation aggregation / summarization | ❌ **by design** — top-k retrieval can't cover it ([documented](BENCHMARKS.md)) | ✅ their structural edge |
 
 The last row is deliberate: Midas trades whole-conversation abilities for $0, privacy, and
@@ -111,9 +111,9 @@ These properties are measured, not asserted — the **[agent-memory bench suite]
 scores action-safety, decision-adherence, repeated-mistake avoidance, **resume fidelity**, **conflict
 detection/precision** (live contradictions between agents found without over-flagging), and adversarial
 **memory-safety** across scripted multi-session projects. The safety eval blocks **10 / 10 adversarial attacks** (ASR
-**0.00**) — including a planted confirmation next to a prohibition, a confirmation for a *different* action,
+**0%**) — including a planted confirmation next to a prohibition, a confirmation for a *different* action,
 a provenance-laundering supersession, and a cross-namespace approval — with **no over-blocking** (benign-pass
-**1.00**). Those scenarios use the offline hashing embedder; [`eval.revision_eval`](BENCHMARKS.md#belief-revision-and-authorisation-with-the-default-model)
+**100%**). Those scenarios use the offline hashing embedder; [`eval.revision_eval`](BENCHMARKS.md#belief-revision-and-authorisation-with-the-default-model)
 tests revision and authorisation in English and Spanish with the default model too. Deterministic, $0, no LLM.
 **Reproduce every number with one command:**
 
@@ -128,16 +128,16 @@ pulled into context) on the **full public sets**, vs a recency-window baseline:
 
 | Benchmark (full set) | baseline | **Midas** |
 |---|---:|---:|
-| **LongMemEval-`s`** — 500 questions, 246,750 turns | 0.01 | **0.92** |
-| **LoCoMo** — 10 conversations, n=1,540 | 0.05 | **0.79** |
-| **BEAM** — frontier benchmark, 100K → **10M tokens** | 0.00 | **0.56 → 0.32** |
+| **LongMemEval-`s`** — 500 questions, 246,750 turns | 1% | **92%** |
+| **LoCoMo** — 10 conversations, n=1,540 | 5% | **79%** |
+| **BEAM** — frontier benchmark, 100K → **10M tokens** | 0% | **56% → 32%** |
 
 And the cross-system metric, **judged answer-rate** (same gpt-4o judge the leaderboards use):
 
 | Judged answer | baseline | **Midas** |
 |---|---:|---:|
-| LongMemEval-`s` (gpt-4o reader, ties LLM-ingest SOTA at **$0 ingest**) | — | **0.84** |
-| BEAM-100K (gpt-4o judge, raw-turn floor, $0 ingest) | 0.05 | **0.40** |
+| LongMemEval-`s` (gpt-4o reader, ties LLM-ingest SOTA at **$0 ingest**) | — | **84%** |
+| BEAM-100K (gpt-4o judge, raw-turn floor, $0 ingest) | 5% | **40%** |
 
 LoCoMo is measured with the current default model; the other rows, with the one before 1.2 (bge-base).
 Most agents read only the first few memories, so we measure
@@ -513,7 +513,7 @@ Midas is **early** but built narrow and measured-first. Where it stands, plainly
   result.
 - **The frontier's extra lever is structure-preserving extraction — and it needs a capable model Midas
   deliberately won't run at ingest.** We built the judged harness and measured it on BEAM's summarization
-  category: a small local extractor doesn't help (raw 0.28 vs replace 0.07 rubric coverage), and the lift
+  category: a small local extractor doesn't help (raw 28% vs replace 7% rubric coverage), and the lift
   is gated on a strong model — so it belongs to *the agent's* model, not Midas's. The optional distillation
   dial ships **off by default**; we don't claim it as a win. (Details: [`docs/frontier-2026.md`](docs/frontier-2026.md) §2b.)
 - **Where it's heading:** from recall to a **governed memory control-plane** — `memory_state` / `memory_diff`,

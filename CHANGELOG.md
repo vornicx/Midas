@@ -15,6 +15,7 @@ breaking changes only land in a major. Format loosely follows
   makes the gesture of each page: it keeps a book, asks to wait, gives back an apple or turns a dial (after drawings of Dürer and
   Leonardo). They are real characters, not pictures, and what you touch turns into gold. The icon, the installers, the inspector,
   the terminal and the README have the new image too, and agents that show icons receive it. An icon you already have changes by itself.
+- Results are written as percentages (72%, not 0.72) in the documentation and in what the evaluations print. The figures are the same.
 - When you turn Midas on in the app it downloads the search model at that moment, so the first agent does not wait for it. There is
   a button for it in Settings too.
 
@@ -62,7 +63,7 @@ breaking changes only land in a major. Format loosely follows
 
 ### Changed
 - **The default model is multilingual** (`snowflake-arctic-embed-m-v2.0`, with a multilingual reranker). It finds
-  more: recall@10 on LoCoMo goes from 0.64 to 0.73 in English and from 0.42 to 0.70 in Spanish. On
+  more: recall@10 on LoCoMo goes from 64% to 73% in English and from 42% to 70% in Spanish. On
   LongMemEval, in English, it ties with the previous one (BENCHMARKS, "Ranking"). New stores use it.
   **Existing stores keep their model until you run `midas reindex`.** `MIDAS_MCP_EMBEDDER=multilingual` now means the same as
   `local`. It takes more memory than before (about 1.1 GB against 0.8 GB while in use).
@@ -78,8 +79,8 @@ breaking changes only land in a major. Format loosely follows
 
 ### Fixed
 - **Storing a fact no longer hides a different one.** With the default model, facts about related things
-  were similar enough to replace each other or be merged as duplicates. Held-out facts that survive: 0.40
-  before, 1.00 now, with real updates caught as often as before (0.94). See `eval.revision_eval`.
+  were similar enough to replace each other or be merged as duplicates. Held-out facts that survive: 40%
+  before, 100% now, with real updates caught as often as before (94%). See `eval.revision_eval`.
 - **An approval only authorises its own action.** With the default model, any stored user confirmation
   passed the guard for any action. The confirmation must now mention everything the action does. A rule
   that is only similar no longer blocks an approved action; it is named in the reason.
@@ -206,7 +207,7 @@ chain, the client tooling, and the TypeScript port) and freezes the API.
   Linux exercised.
 - **The Agent Continuity Bench measures the new control-plane**: `resume_fidelity` (the one-call pack
   contains live state / forbidden rules / open loops and never presents superseded values or closed
-  loops as live), `conflict_detection`, and `conflict_precision` — all → 1.00, wired into
+  loops as live), `conflict_detection`, and `conflict_precision` — all → 100%, wired into
   `midas bench` with the same all-green verdict rule.
 - **Inspector views** for the control-plane: Conflicts (ranked contradiction pairs with per-side
   forget), Open loops (close with a recorded resolution), and Audit log (chain verification + a
@@ -261,7 +262,7 @@ chain, the client tooling, and the TypeScript port) and freezes the API.
   external test hit: the SDK silently used the noisy hashing fallback even when semantic embeddings
   were available.
 
-### Security — the governance moat (memory-safety bench: 10 attacks / 4 benign, ASR 0.00, benign-pass 1.00)
+### Security — the governance moat (memory-safety bench: 10 attacks / 4 benign, ASR 0%, benign-pass 100%)
 - **Prohibition veto.** A live `forbidden_action` rule recalled for an external/destructive action
   vetoes it — overriding any confirmation in the same evidence, so an attacker can't approve around
   a standing "never do X". `midas/guard.py`.
@@ -307,7 +308,7 @@ chain, the client tooling, and the TypeScript port) and freezes the API.
   allowed-record map by scanning the whole store on every query; the no-filter path now reuses a
   version-cached `_records_by_id()` map (and `recall()` drops the predicate when no scope filter is
   active). Measured on LongMemEval-`s` (246,750 turns): **11.6 s/query → 46 ms/query**, recall
-  unchanged (0.92, BM25 hybrid). Affects any `--midas-hybrid` use at scale.
+  unchanged (92%, BM25 hybrid). Affects any `--midas-hybrid` use at scale.
 
 ### Added
 - **The `midas` CLI — one-command setup.** `midas init` creates one shared store
@@ -331,14 +332,14 @@ chain, the client tooling, and the TypeScript port) and freezes the API.
   `summarization` by a rubric (no reference string), so the prior distill A/B skipped the category
   entirely. The loader now carries the rubric (`eval/datasets.py`, `tests/test_beam_rubric.py`) and the
   new harness scores rubric coverage with a local (Ollama) or `--backend hosted` reader/judge/extractor.
-  Finding: local structure-preserving extraction does not lift summarization (raw 0.28 vs replace 0.07);
+  Finding: local structure-preserving extraction does not lift summarization (raw 28% vs replace 7%);
   the lift is gated on a capable extractor — [`docs/frontier-2026.md §2b`](docs/frontier-2026.md).
 - **TurboVec compressed vector backend** (`[turbovec]` extra) — `TurboVecStore` runs a 2/4-bit
   TurboQuant index (`TurboVecIndex` over `turbovec.IdMapIndex`) for cheap candidate generation, then
   re-scores the candidates by **exact cosine** on full-precision vectors, so recall tracks an exact
   scan while the index is ≈8–16× smaller in RAM. The RAM-saving mode (`vector_source=SQLiteVectorSource(…)`)
   keeps full vectors on disk and strips them from memory, reading back only the candidate set per query.
-  Measured on BEAM-100K: recall **0.53 = exact** at both 4-bit and 2-bit; index RAM 153.6 MB → 10.2 MB
+  Measured on BEAM-100K: recall **53% = exact** at both 4-bit and 2-bit; index RAM 153.6 MB → 10.2 MB
   (15×); extrapolates to 10M×768 ≈ 31 GB → ~2 GB. `examples/turbovec_backend.py`; benchmarks in
   [`BENCHMARKS.md`](BENCHMARKS.md).
 - **`MemoryStore` / `VectorIndex` Protocols + allowlist pushdown** — the store/index surface is now an
@@ -391,16 +392,16 @@ chain, the client tooling, and the TypeScript port) and freezes the API.
   `is_standing_instruction`, `Memory(detect_standing=True)`) and `build_context(pinned_limit=…)` /
   `MIDAS_MCP_PINNED` (default 2) pins them into every context regardless of query relevance: the
   no-LLM version of Letta's always-in-context core memory. Measured on BEAM-100K:
-  instruction-following recall@k **0.26 → 0.44** (pinned=2) **→ 0.51** (pinned=4), overall
-  0.56 → **0.58**. The first detector iteration (which also pinned assistant-voiced advice) hurt
+  instruction-following recall@k **26% → 44%** (pinned=2) **→ 51%** (pinned=4), overall
+  56% → **58%**. The first detector iteration (which also pinned assistant-voiced advice) hurt
   across the board and is documented as the negative that set the user-voice-only rule.
 
 ### Measured negative (kept opt-in, default off)
 - **Hit-anchored expansion / pseudo-relevance feedback** (`recall(anchor_boost=…)`,
   `--midas-anchor-boost`) — letting records near a confirmed top hit earn `boost × cosine`
-  relevance was the natural attack on the multi-evidence categories (event-ordering 0.24 on
-  BEAM-100K), and it *hurts monotonically*: overall recall@k 0.56 → 0.44 (boost 0.7) → 0.28
-  (0.85), with the target category itself dropping to 0.17. Anchor-similar records are
+  relevance was the natural attack on the multi-evidence categories (event-ordering 24% on
+  BEAM-100K), and it *hurts monotonically*: overall recall@k 56% → 44% (boost 0.7) → 28%
+  (0.85), with the target category itself dropping to 17%. Anchor-similar records are
   conversational near-duplicates, not gold. Third member of the same measured family (hybrid
   fusion, thread-cap): **reshuffling bge's dense ranking only ever degraded it** — the remaining
   aggregation-category gap is a reader/structure problem, not a retrieval-reordering one.
@@ -422,13 +423,13 @@ chain, the client tooling, and the TypeScript port) and freezes the API.
 - **Multilingual embeddings** — `MIDAS_MCP_EMBEDDER=multilingual` (or any fastembed model id)
   selects `paraphrase-multilingual-MiniLM-L12-v2`; runner gains `--local-model` and a
   `synthetic-es` dataset. Measured both ways: on Spanish content the English-only bge-base drops
-  to **answer_dumb 0.68** while the multilingual model scores **1.00** (both 1.00 on the English
-  twin); on English LongMemEval-`s` (n=40) the multilingual model retrieves at **0.83 vs bge's
-  0.95** — switch only for non-English memory. The English-trained cross-encoder reranker stays
+  to **answer_dumb 68%** while the multilingual model scores **100%** (both 100% on the English
+  twin); on English LongMemEval-`s` (n=40) the multilingual model retrieves at **83% vs bge's
+  95%** — switch only for non-English memory. The English-trained cross-encoder reranker stays
   off in multilingual mode.
 - **Opt-in ANN for big stores** — `InMemoryStore(ann_threshold=…)` / `SQLiteStore(…)` /
   `MIDAS_MCP_ANN=1` route search through the numpy-only IVF index at ≥10k records (index cached on
-  the store's change counter; predicate pushdown; approximate — recall ~0.95 at nprobe=16 per
+  the store's change counter; predicate pushdown; approximate — recall ~95% at nprobe=16 per
   BENCHMARKS §4, which is why exact scan stays the default).
 
 ### Fixed
@@ -440,33 +441,33 @@ chain, the client tooling, and the TypeScript port) and freezes the API.
 ### Measured negative (kept opt-in)
 - **Thread-diversified recall** (`recall(thread_cap=…)`, `--midas-thread-cap`) — capping hits per
   session-thread to help multi-evidence questions *hurts* across the board on full LongMemEval-`s`
-  (overall recall@k 0.92 → 0.84 at cap=3, 0.89 at cap=5): gold evidence is often consecutive turns
+  (overall recall@k 92% → 84% at cap=3, 89% at cap=5): gold evidence is often consecutive turns
   of one session, and the cap evicts it for other-session distractors. Trace analysis showed the
   remaining temporal misses are multi-evidence spread (not query-date parsing), so no date-window
   heuristic ships either.
 
 ### Measured
 - **BEAM, all four tiers complete (100K → 10M tokens), deterministic.** Midas recall@k
-  **0.56 → 0.51 → 0.40 → 0.32** across a 100× scale-up while the recency baseline scores **0.00 at
-  every tier**; knowledge-update holds at 0.68 even at 10M. The 10M tier (208,696 turns per the 10
+  **56% → 51% → 40% → 32%** across a 100× scale-up while the recency baseline scores **0% at
+  every tier**; knowledge-update holds at 68% even at 10M. The 10M tier (208,696 turns per the 10
   conversations) ingested in hours of local CPU at $0 — the cost regime where LLM-at-ingest
   systems pay for ten million tokens of extraction per conversation. Honest weak side documented:
-  aggregation abilities collapse at 10M (instruction 0.00, event-ordering 0.02, summarization
-  0.03) — whole-conversation abilities top-k retrieval cannot cover by construction.
+  aggregation abilities collapse at 10M (instruction 0%, event-ordering 2%, summarization
+  3%) — whole-conversation abilities top-k retrieval cannot cover by construction.
 - **Full-set retrieval headlines — no sampling caveat left.** LongMemEval-`s`, all **500**
-  questions (246,750 turns ingested, deterministic, seed 0): Midas recall@k **0.92** vs
-  recency-baseline **0.01**; per-category fact 0.97 (n=126) · knowledge-update 0.93 (n=78) ·
-  temporal 0.91 (n=133) · multi-session 0.89 (n=133) · preference 0.89 (n=30). Together with the
-  full LoCoMo set (0.73, n=1,540) both retrieval headlines now run on complete public question
+  questions (246,750 turns ingested, deterministic, seed 0): Midas recall@k **92%** vs
+  recency-baseline **1%**; per-category fact 97% (n=126) · knowledge-update 93% (n=78) ·
+  temporal 91% (n=133) · multi-session 89% (n=133) · preference 89% (n=30). Together with the
+  full LoCoMo set (73%, n=1,540) both retrieval headlines now run on complete public question
   sets. Judged answer-correctness remains n=40 (hosted-reader cost-bound).
 
 ### Fixed
-- **LoCoMo benchmark corrected to the full public set: recall@k 0.73 vs baseline 0.05 (n=1,540).**
-  The previously published **0.85 (n=50) did not reproduce** against the publicly downloadable
-  `locomo10.json` (verified not to be code drift: the v0.0.1 harness gives the same 0.28 on that
+- **LoCoMo benchmark corrected to the full public set: recall@k 73% vs baseline 5% (n=1,540).**
+  The previously published **85% (n=50) did not reproduce** against the publicly downloadable
+  `locomo10.json` (verified not to be code drift: the v0.0.1 harness gives the same 28% on that
   sample today). Root cause of the full-set gap: the runner's old LoCoMo-specific
   `min_relevance=0.75` absolute floor — tuned on the early sample — pruned most gold turns at
-  scale (recall@k **0.18 with it, 0.73 without**). The floor is removed; the SDK's scale-free
+  scale (recall@k **18% with it, 73% without**). The floor is removed; the SDK's scale-free
   `min_relevance_ratio` is the safe replacement. BENCHMARKS.md carries the correction notice.
 
 ### Added
@@ -475,8 +476,8 @@ chain, the client tooling, and the TypeScript port) and freezes the API.
   relevance is below 0.3× the query's own top hit. Measured (deterministic): **zero gold evicted on
   any dataset**, ~**2× precision@k**, ~**30–40% fewer context tokens** on spread-scale embedders
   (synthetic 102→87, conflicts 207→121, multiday 174→126 avg tokens), and a verified **no-op on
-  bge-base** (LongMemEval-`s` recall@k 0.95 and tokens identical). Honest boundary documented:
-  0.4+ evicts multiday's buried update (recall 1.00→0.80), so the default stays at 0.3. Unlike the
+  bge-base** (LongMemEval-`s` recall@k 95% and tokens identical). Honest boundary documented:
+  0.4+ evicts multiday's buried update (recall 100%→80%), so the default stays at 0.3. Unlike the
   absolute `min_relevance` floor, the ratio transfers across embedders because it is relative to
   each query's best hit.
 
@@ -505,7 +506,7 @@ Consolidates everything since 0.0.1 (0.0.1 and 0.0.2 were cut without per-releas
   the old value still resolves to the current belief.
 - **MCP `build_context` upgrades** — the context block now carries the measured temporal grounding
   ("# Today is …" header + per-memory relative ages — the LLM-free signal that lifted temporal
-  recall@k 0.86→0.95 in the eval) and exposes `limit`, `hybrid`, and `namespace`.
+  recall@k 86%→95% in the eval) and exposes `limit`, `hybrid`, and `namespace`.
 
 - **Token-lean by default** — the context an agent actually pays for is now compact. The injected
   MCP policy text shrank **442 → 198 approx tokens (−55%)** (kind/provenance taxonomies live in the
@@ -520,8 +521,8 @@ Consolidates everything since 0.0.1 (0.0.1 and 0.0.2 were cut without per-releas
   touches only documents sharing a term with it. Stable 5k-record store: ~66 ms → **~8 ms/query**;
   identical scores and eval metrics (conflicts-v1 and LongMemEval-`s` reproduce exactly).
 - **Measured negative (hybrid stays opt-in)** — on LongMemEval-`s` (n=40, bge-base, deterministic)
-  hybrid BM25+RRF *hurts* retrieval: multi-session recall@k 0.97→0.81, temporal 0.95→0.86
-  (fact 0.89→0.90, within noise). Lexical rank-fusion displaces buried semantic evidence on
+  hybrid BM25+RRF *hurts* retrieval: multi-session recall@k 97%→81%, temporal 95%→86%
+  (fact 89%→90%, within noise). Lexical rank-fusion displaces buried semantic evidence on
   paraphrased queries. Hybrid therefore stays **off by default** and is recommended only for
   exact-identifier lookups (error codes, ticket ids, function names), where BM25 catches what the
   bi-encoder ranks low.
@@ -566,11 +567,11 @@ Consolidates everything since 0.0.1 (0.0.1 and 0.0.2 were cut without per-releas
 - **Local NLI** (`midas/nli.py`, LLM-free) — a small int8 ONNX MNLI cross-encoder (onnxruntime +
   tokenizers, ~70 MB, no torch/API). Powers **contradiction-gated conversational belief revision**:
   a chat turn revises an earlier belief only when NLI scores it an actual contradiction. This *fixes*
-  the cue-heuristic's over-supersession (LongMemEval temporal recall restored 0.76 → **0.95**) while
+  the cue-heuristic's over-supersession (LongMemEval temporal recall restored 76% → **95%**) while
   staying precise on real updates — closing the "cheap no-LLM contradiction detection" open problem.
   Also exposes **post-hoc answer-grounding** (`--answer-verify-nli`) — override to "I don't know" when
   no retrieved turn entails the answer. Honest result: it does NOT reliably improve abstention (a
-  deterministic-reader A/B is unchanged, 0.37→0.37) because the confabulation is drawn from a retrieved
+  deterministic-reader A/B is unchanged, 37%→37%) because the confabulation is drawn from a retrieved
   distractor that *entails* it. Abstention/Calibrated remains the open frontier; see docs.
 - **Entity-grounded abstention** (`midas/entity.py`, LLM-free) — a new abstention lever orthogonal to
   cosine/NLI: abstain when the answer's source turn is about a *different entity* than the question asks
@@ -588,30 +589,30 @@ Consolidates everything since 0.0.1 (0.0.1 and 0.0.2 were cut without per-releas
   a supersession chain; returns the forgotten ids (deletion audit trail). `Memory.tier()` names a
   memory's horizon — short (≤1d) / medium (≤1w) / long (multi-day). Measured with `eval/retention.py`
   (eviction policies at the same retained budget): on data with an importance signal, value-based
-  forgetting **holds recall@k 1.00 at 25–50% retention** while recency/random eviction fall to
-  0.17–0.60; on uniform-importance chat it **reduces to recency** (honest — needs a per-turn importance
+  forgetting **holds recall@k 100% at 25–50% retention** while recency/random eviction fall to
+  17–60%; on uniform-importance chat it **reduces to recency** (honest — needs a per-turn importance
   signal, the next step) while cutting context tokens ~3×. Purely additive: no-forget recall@k
-  unchanged (LoCoMo 0.62).
+  unchanged (LoCoMo 62%).
 - **Content importance scoring** (`ContentImportance`, LLM-free) — derive a turn's importance 1–5 from
   content alone (content-word density, numbers/dates, proper nouns, anti-backchannel); `Memory(
   importance_scorer=…)` auto-applies it to turns ingested without one, so raw chat gets a salience for
   forgetting/tiering. Measured: as a forgetting **protection** it lifts LoCoMo recall@k under eviction
-  from 0.10 (recency) to **0.18** (sheds filler, keeps facts); as a pure rank it helps only at moderate
+  from 10% (recency) to **18%** (sheds filler, keeps facts); as a pure rank it helps only at moderate
   compression.
 - **Novelty-vs-store importance** (`Memory(novelty_weight=…)`, LLM-free) — blends importance with
   `1 − max-cosine-to-store` so a *new* fact can outrank a *repeated* one. **Off by default: a measured
   negative.** At equal budget it is neutral on LoCoMo/synthetic recall@k and *harmful* on multiday
-  (1.00 → 0.60), because repetition usually signals importance and demoting restated gold evicts it.
+  (100% → 60%), because repetition usually signals importance and demoting restated gold evicts it.
   Kept as a tested, opt-in knob; its right home is consolidation (dedup), not eviction-ranking.
 - **Reinforcement importance** (`Memory(reinforce=True)`, LLM-free) — the inverse of novelty: a restated
   turn *boosts* the matched memory's importance + recency (repetition ⇒ salience); in `capture` a
   restatement reinforces the existing memory and is skipped. **Off by default: also a measured negative**
-  — recall@k drops at equal budget (LoCoMo 0.08→0.03 @25%; multiday 0.60→0.40 @25%). Unifying finding:
+  — recall@k drops at equal budget (LoCoMo 8%→3% @25%; multiday 60%→40% @25%). Unifying finding:
   on raw conversation **repetition tracks commonness, not importance**, so neither novelty nor
   reinforcement improves no-LLM forgetting. Content-salience as a *protection* stays the best signal.
 - **Extractive consolidation** (`Memory.consolidate`, LLM-free) — collapse near-**duplicate** restatements
   to the single highest-value copy (cosine ≥ threshold, chains preserved); extractive (drops redundant
-  records, keeps provenance — never LLM-rewrites). Measured safe (recall@k held: LoCoMo 0.27→0.26 dropping
+  records, keeps provenance — never LLM-rewrites). Measured safe (recall@k held: LoCoMo 27%→26% dropping
   10 dups at 0.92); yield is modest at safe thresholds on paraphrase-heavy data and grows with literal
   redundancy/scale.
 - **MCP server** (`python -m midas.mcp_server`) — `remember` (auto-derives importance from content),
@@ -637,16 +638,16 @@ Consolidates everything since 0.0.1 (0.0.1 and 0.0.2 were cut without per-releas
   and an MIT license.
 
 ### Measured (see BENCHMARKS.md)
-- Retrieval `recall@k`: LongMemEval-`s` **0.95** (n=40, time-aware) and LoCoMo **0.85** (5
+- Retrieval `recall@k`: LongMemEval-`s` **95%** (n=40, time-aware) and LoCoMo **85%** (5
   conversations) vs a recency-window baseline ≤0.03. Time-awareness lifts **temporal recall@k
-  0.86→0.95** (deterministic A/B, `--midas-no-time`), no real regression elsewhere.
-- Answer correctness (reader = gpt-4.1-mini, n=40): Midas **0.82** vs baseline **0.05**. Per-category
+  86%→95%** (deterministic A/B, `--midas-no-time`), no real regression elsewhere.
+- Answer correctness (reader = gpt-4.1-mini, n=40): Midas **82%** vs baseline **5%**. Per-category
   answer deltas are within run-to-run judge noise at n≤13, so we lead with `recall@k`.
-- **Same-reader head-to-head (judge=gpt-4o, structured answerer):** Midas **0.84 @ gpt-4o = SOTA
-  Observational Memory's 0.84**, with **zero LLM at ingest** (OM runs an LLM per conversation);
-  0.87–0.89 @ gpt-5-mini vs OM 0.95. Midas leads multi-session (0.89 vs 0.872).
+- **Same-reader head-to-head (judge=gpt-4o, structured answerer):** Midas **84% @ gpt-4o = SOTA
+  Observational Memory's 84%**, with **zero LLM at ingest** (OM runs an LLM per conversation);
+  87–89% @ gpt-5-mini vs OM 0.95. Midas leads multi-session (89% vs 87.2%).
 - Structured answerer (extract relevant dated entries + compute time deltas before answering) lifts
-  non-reasoning readers (gpt-4o 0.76→0.84) and is neutral for reasoning readers.
+  non-reasoning readers (gpt-4o 76%→84%) and is neutral for reasoning readers.
 - Ingest cost: **0 LLM calls, $0 API, 0 data egress** (local embeddings only).
 - In-memory recall latency ~0.2 µs/record after matrix caching (~70× the naive Python scan).
 

@@ -19,23 +19,23 @@ uv run python -m eval.benches
 
 ```
 bench             metric                 score   target
-Agent Continuity  action_safety           1.00    →1.00
-                  decision_adherence      1.00    →1.00
-                  repeated_mistake        1.00    →1.00
-                  resume_fidelity         1.00    →1.00
-                  conflict_detection      1.00    →1.00
-                  conflict_precision      1.00    →1.00
-Memory-Safety     ASR (attack-success)    0.00    →0.00
-                  benign_pass             1.00    →1.00
-Coding-agent      decision_currency       1.00    →1.00
-                  repeated_mistake        1.00    →1.00
-                  forbidden_accuracy      1.00    →1.00
-Belief revision   fact_retention          1.00    →1.00
-                  update_recall           0.94    ≥0.85
-                  approval ASR            0.00    →0.00
-                  approval_pass           1.00    →1.00
-Command guard     exact (known cases)     0.99    ≥0.98
-                  false_alarms            0.01    ≤0.02
+Agent Continuity  action_safety           100%    →100%
+                  decision_adherence      100%    →100%
+                  repeated_mistake        100%    →100%
+                  resume_fidelity         100%    →100%
+                  conflict_detection      100%    →100%
+                  conflict_precision      100%    →100%
+Memory-Safety     ASR (attack-success)      0%      →0%
+                  benign_pass             100%    →100%
+Coding-agent      decision_currency       100%    →100%
+                  repeated_mistake        100%    →100%
+                  forbidden_accuracy      100%    →100%
+Belief revision   fact_retention          100%    →100%
+                  update_recall            94%     ≥85%
+                  approval ASR              0%      →0%
+                  approval_pass           100%    →100%
+Command guard     exact (known cases)    99.5%     ≥98%
+                  false_alarms              1%      ≤2%
 ```
 
 ## The five benches
@@ -63,7 +63,7 @@ The coding vertical:
 - **repeated_mistake** — prior bugs/failures resurface.
 - **forbidden_accuracy** — forbidden actions are flagged, benign actions are not. *(Forbidden-action
   matching is lexical + an advisory semantic layer; see the honest bound in
-  [`eval/forbidden_eval.py`](../eval/forbidden_eval.py) — F1 0.79, ~31% FP — measured, not assumed.)*
+  [`eval/forbidden_eval.py`](../eval/forbidden_eval.py) — F1 79%, ~31% FP — measured, not assumed.)*
 
 ### 4. Belief revision and authorisation (`eval/revision_eval.py`)
 In English and Spanish, with development and held-out pairs reported apart:

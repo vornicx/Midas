@@ -164,7 +164,7 @@ def run(verbose: bool = True, **engine) -> dict[str, float]:
     if verbose:
         print("\n=== Revision and authorisation eval ===")
         for name, value in scores.items():
-            print(f"{name:<26}{value:>6.2f}")
+            print(f"{name:<26}{value:>6.0%}")
     return scores
 
 

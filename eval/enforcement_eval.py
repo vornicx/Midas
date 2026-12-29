@@ -25,6 +25,8 @@ from midas.consent import read_rows
 from midas.enforce import judge
 from midas.shellact import acts_of
 
+from .metrics import percent
+
 INDEPENDENT = Path(__file__).parent / "data" / "enforcement_cases.json"
 
 _FORCE = "Never force-push to main"
@@ -163,8 +165,8 @@ def main() -> None:
         args.cases = INDEPENDENT
     cases = json.loads(Path(args.cases).read_text(encoding="utf-8")) if args.cases else dev_cases()
     result = evaluate(cases)
-    print(f"{result['n']} cases  exact {result['exact']:.2f}  missed {result['missed']:.2f}  "
-          f"false alarms {result['false_alarms']:.2f}")
+    print(f"{result['n']} cases  exact {percent(result['exact'])}  missed {percent(result['missed'])}  "
+          f"false alarms {percent(result['false_alarms'])}")
     for name, (right, total) in result["groups"].items():
         print(f"  {name:24s} {right}/{total}")
     if not args.quiet:

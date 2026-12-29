@@ -50,10 +50,10 @@ pass, and `Memory(distiller=...)` exposes an optional local-LLM tier for non-age
 
 **But we then measured it, and the honest result is humbling** (judged BEAM-100K A/B, BENCHMARKS):
 a *naive* distillation pass — a simple "compress into facts" prompt with a small model, batched —
-**does not lift the answer rate, and replacing raw turns with facts is catastrophic** (0.37 → 0.08),
+**does not lift the answer rate, and replacing raw turns with facts is catastrophic** (37% → 8%),
 because a lossy summary drops the temporal sequence and changed values that knowledge-update /
 temporal / multi-session questions depend on. Augmenting (`keep_raw=True`, now the default) recovers
-most of it but stays slightly below raw (0.32). A single clean fact does retrieve better than its
+most of it but stays slightly below raw (32%). A single clean fact does retrieve better than its
 conversational fragment (see `examples/distillation_demo.py`) — that intuition is real — but it does
 **not** generalise to compressing a whole evolving conversation.
 
@@ -65,19 +65,19 @@ the distillation dial stays **off by default, `keep_raw` when on**, and we do no
 
 **Measured follow-up — the summarization-specific test (2026-06).** We built the judged harness the
 prior A/B lacked. BEAM grades `summarization` by a **rubric** (no reference string), so `eval/distill_ab`
-skipped the category entirely — it had *never* been judged, only counted by recall@k (~0.18). The new
+skipped the category entirely — it had *never* been judged, only counted by recall@k (~18%). The new
 `eval/summarization_ab` adds a **rubric-coverage judge** (BEAM's own protocol: fraction of "response
 should contain X" bullets covered) and the loader now carries the rubric (`tests/test_beam_rubric.py`).
-Result on BEAM-100K summarization (n=8, local seed-pinned reader+judge, $0): raw turns **0.28**;
-structure-preserving cards that *replace* turns **0.07** (−0.21 — the same catastrophe as naive replace),
+Result on BEAM-100K summarization (n=8, local seed-pinned reader+judge, $0): raw turns **28%**;
+structure-preserving cards that *replace* turns **7%** (−21 points — the same catastrophe as naive replace),
 and *augmenting* (raw + cards) is a **wash** because the compact cards never win retrieval budget over raw
 turns. The extractor is the gate: a small local model (qwen2.5:3b) abstracts only ~18–54 clean
 entity/attribute cards from ~200 turns and otherwise echoes code; a capable local model (mistral:7b /
 qwen-coder:7b) runs at ~100 s per 8-turn batch on CPU — infeasible at scale. So the **cheap path is a
 measured negative**. **And now the capable-model test is in** (hosted: gpt-4o as the structure-preserving
-extractor, reader gpt-4.1-mini, fixed gpt-4o judge, n=8): raw **0.45** · *augment* (raw + gpt-4o cards)
-**0.49 (+0.04, within n=8 noise)** · *replace* (cards only) **0.34 (−0.11)**. A capable extractor makes the
-cards far better — the *replace* arm jumps **0.07 (3b) → 0.34 (gpt-4o)** — but **still does not beat raw**,
+extractor, reader gpt-4.1-mini, fixed gpt-4o judge, n=8): raw **45%** · *augment* (raw + gpt-4o cards)
+**49% (+4 points, within n=8 noise)** · *replace* (cards only) **34% (−11 points)**. A capable extractor makes the
+cards far better — the *replace* arm jumps **7% (3b) → 34% (gpt-4o)** — but **still does not beat raw**,
 and augment is at best a marginal, in-noise lift. The honest verdict, now that the "use a capable model"
 objection is removed: **structure-preserving extraction does NOT break the summarization ceiling even with
 gpt-4o.** The bottleneck is **structural** — broad summary queries under-retrieve by similarity, and any
@@ -102,12 +102,12 @@ unanswerable category).
 
 ## 5. Roadmap (eval-first, in order)
 
-1. ~~BEAM 500K → 1M → 10M tiers~~ — **done, all four tiers** (recall@k 0.56/0.51/0.40/0.32 vs a
-   0.00 baseline everywhere; BENCHMARKS §BEAM). The cost story held: the 10M tier ingested for
+1. ~~BEAM 500K → 1M → 10M tiers~~ — **done, all four tiers** (recall@k 56%/51%/40%/32% vs a
+   0% baseline everywhere; BENCHMARKS §BEAM). The cost story held: the 10M tier ingested for
    hours of local CPU at $0.
 2. **Judged BEAM runs** with a fixed hosted reader for cross-system answer-rate comparison vs the
    Mem0/Hindsight published numbers. ~~The structure-preserving-extraction test~~ — **done** (hosted
-   gpt-4o, §2b): no meaningful summarization lift (augment +0.04 in-noise, replace −0.11), so the
+   gpt-4o, §2b): no meaningful summarization lift (augment +4 points in-noise, replace −11 points), so the
    ceiling is structural, not extractor-quality. The broader cross-system judged BEAM comparison
    (full tiers, multiple categories) remains open.
 3. **Bitemporal recall on BEAM event-ordering/temporal categories** — measure whether
