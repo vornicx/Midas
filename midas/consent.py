@@ -316,7 +316,8 @@ def _approves(act: Act, clause: str, context: str, answered: bool = False) -> bo
     if places & wanted and "database" in names_of_program(act) and names(" database") <= have:
         return True  # "drop the staging database", whatever it is called there
     if act.objects:
-        if act.objects - have <= _GENERIC and act.objects & have:
+        # Nobody says "systemctl" when asking to restart nginx.
+        if act.objects - have - set(act_words(split_names(act.program))) <= _GENERIC and act.objects & have:
             return True
         # Naming the branch is optional unless it is one other people work on.
         return "push" in act.verbs and not (act.objects | names(verbal)) & _SHARED_BRANCHES
