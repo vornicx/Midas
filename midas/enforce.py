@@ -21,15 +21,17 @@ import re
 import sqlite3
 import sys
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from .consent import Statement, consent_for, read_transcript
-from .project_scope import git_output, project_scope
+from .project_scope import ask_git, git_output, project_scope
 from .shellact import _PACKAGES, Act, acts_of
+from .stakes import Stakes, stakes_of
 from .textmatch import _PLACES, act_words, fold, mentions
+from .undo import keep, undo_dir
 from .verbs import demands, names
 
 _PROHIBITION = re.compile(
@@ -300,6 +302,40 @@ def check_call(payload: dict[str, Any], *, db: str, scoped: bool = False) -> Ver
                    git=git_output)
     if not acts:
         return Verdict()
+    acts, stakes = _weigh(acts)
+    verdict = _decide(payload, acts, db=db, cwd=cwd, scoped=scoped)
+    if verdict.decision == "deny" or not stakes:
+        return verdict
+    kept = _keep(stakes, str(arguments.get("command") or tool), db)
+    if verdict.decision and kept:
+        return Verdict(verdict.decision, f"{verdict.reason} Midas has a copy of what is there now: midas undo {kept}")
+    return verdict
+
+
+def _weigh(acts: list[Act]) -> tuple[list[Act], list[Stakes]]:
+    """The same acts, knowing what is there: one that loses nothing needs no approval."""
+    weighed, stakes = [], []
+    for act in acts:
+        found = stakes_of(act, ask_git)
+        if found and found.lost is False:
+            act = replace(act, destructive=False, risk="")
+        elif found and found.detail and act.destructive:
+            act = replace(act, risk=f"{act.risk} ({found.detail})")
+        if found and (found.files or found.refs):
+            stakes.append(found)
+        weighed.append(act)
+    return weighed, stakes
+
+
+def _keep(stakes: list[Stakes], command: str, db: str) -> str:
+    refs = [s for s in stakes if s.refs]
+    folder = refs[0].folder if refs else stakes[0].folder
+    return keep(undo_dir(db), command, dict.fromkeys(f for s in stakes for f in s.files),
+                [r for s in refs if s.folder == folder for r in s.refs], folder=folder)
+
+
+def _decide(payload: dict[str, Any], acts: list[Act], *, db: str, cwd: str, scoped: bool) -> Verdict:
+    tool = payload.get("tool_name")
     try:
         rules = load_rules(db, cwd, scoped=scoped)
     except Exception as exc:  # encrypted without its key, damaged, or locked

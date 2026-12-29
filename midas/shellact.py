@@ -41,6 +41,7 @@ class Act:
     script: str = ""  # the script it was found in: "npm run reset"
     via: Act | None = None  # the act of running that script, which the user may have asked for
     certain: bool = True  # False when the script may not get to it
+    after: bool = False  # something earlier in the line may have changed what is there by then
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,7 @@ class Site:
     temporary: tuple[str, ...] = ()
     git: Callable[..., str] | None = None
     depth: int = 0
+    changed: bool = False  # by an earlier command
 
 
 _SHELLS = frozenset("bash sh zsh dash ksh fish pwsh powershell cmd".split())
@@ -181,14 +183,43 @@ def _tokens(command: str) -> list[str]:
         return re.findall(r"&&|\|\||[;|&\n()]|[^\s;|&()]+", command)
 
 
-def _simple_commands(command: str) -> list[list[str]]:
-    out: list[list[str]] = [[]]
+def _grouped_commands(command: str) -> list[tuple[tuple[int, ...], list[str]]]:
+    """Each simple command with the parentheses it is in: a `cd` in there does not last."""
+    out: list[tuple[tuple[int, ...], list[str]]] = [((), [])]
+    group, opened = (), 0
     for token in _tokens(command.replace("\\\n", " ")):
         if token in _SEPARATORS or token and not token.strip("();|&\n"):
-            out.append([])
+            for char in token:
+                if char == "(":
+                    opened += 1
+                    group = (*group, opened)
+                elif char == ")":
+                    group = group[:-1]
+            out.append((group, []))
         else:
-            out[-1].append(token)
-    return [c for c in out if c]
+            out[-1][1].append(token)
+    return [c for c in out if c[1]]
+
+
+def _simple_commands(command: str) -> list[list[str]]:
+    return [argv for _, argv in _grouped_commands(command)]
+
+
+_LOOKS = _READS - {"find", "du"} | frozenset(
+    "cd pushd popd pwd : true false test [ [[ set export sleep date which type sort uniq cut tr rm rmdir unlink if then else fi do done "
+    "for while".split())
+_GIT_LOOKS = frozenset("status log diff show fetch rev-parse rev-list ls-files ls-remote blame describe remote clean".split())
+
+
+def _only_looks(argv: list[str]) -> bool:
+    """Whether what git and the disk held before `argv` is still what they hold after it."""
+    if any(re.match(r"\d*>", a) and not re.match(r"\d*>+(?:&\d|/dev/)", a) and argv[i + 1: i + 2] != ["/dev/null"]
+           for i, a in enumerate(argv)):
+        return False
+    if argv[0] == "git":
+        words = [a for a in argv[1:] if not a.startswith("-")]
+        return bool(words) and (words[0] in _GIT_LOOKS or words[0] == "reset" and "--hard" in argv)
+    return argv[0] in _LOOKS
 
 
 def _substitutions(command: str) -> list[str]:
@@ -599,28 +630,42 @@ def _acts(command: str, site: Site) -> list[Act]:
                 acts += _code(program, m.group(4))
     command = _inline_variables(command)
     flat = _HEREDOC.sub(lambda m: m.group(3) + "\n", command)
-    commands = _simple_commands(flat)
-    for i, raw in enumerate(commands):
+    grouped = _grouped_commands(flat)
+    commands = [argv for _, argv in grouped]
+    folders = {(): site.folder}
+    for i, (group, raw) in enumerate(grouped):
         argv = _unwrap(raw)
         if argv:
+            for n in range(1, len(group) + 1):
+                folders.setdefault(group[:n], folders[group[:n - 1]])
+            site = replace(site, folder=folders[group])
             outer = [a for a in raw[: len(raw) - len(argv)] if not a.startswith("-")]
             before = frozenset(act_words(split_names(" ".join(outer)))) | {f"!{os.path.basename(w)}" for w in outer}
-            if argv[0] == "cd" and len(argv) > 1:
-                site = replace(site, folder=argv[1] if argv[1].startswith(("~", "$")) else os.path.join(site.folder, argv[1]))
+            if "xargs" in outer and argv[0] == "rm" and not _operands(argv[1:]):
+                listed = commands[i - 1] if i else []
+                argv = [*argv, *([b for a, b in zip(listed, listed[1:]) if a in ("-name", "-iname")] or ["$"])]
+            if argv[0] in ("cd", "pushd", "popd"):
+                goes = "$" if argv[0] == "popd" or "-" in argv[1:] else next(iter(_operands(argv[1:])), "~")
+                folders[group] = goes if goes.startswith(("~", "$")) else os.path.join(site.folder, goes)
             if argv[0] in ("rm", "rmdir", "find") and (paths := _operands(argv[1:])[: 1 if argv[0] == "find" else None]) \
                     and all(_in_temp(p, site.folder, site.temporary) for p in paths):
                 acts.append(_act("clean temporary", "", argv[0]))
                 continue
             inner = _carried(argv)
             found = _acts(shlex.join(inner), replace(site, git=None)) if inner else []
+            # Another machine's files, or git told to look elsewhere: not what is in this folder.
+            where = "$" if inner or any(a.startswith("GIT_") for a in outer) else site.folder
             here = [replace(a, words=a.words | before | (set(act_words(split_names(" ".join(argv[:3])))) if inner else set()),
-                            command=a.command or shlex.join(argv), folder=a.folder or site.folder)
+                            command=a.command or shlex.join(argv), folder="$" if inner else a.folder or where,
+                            after=a.after or site.changed or "xargs" in outer)
                     for a in found or _program_acts(argv, site)]
-            inside = [replace(a, words=a.words | before)
+            inside = [replace(a, words=a.words | before, after=a.after or site.changed)
                       for a in _scripted(argv, site, here[0] if here else _act(shlex.join(argv), "", argv[0]))]
             if any(a.destructive for a in inside):  # better than guessing from the script's name
                 here = [replace(a, destructive=False, risk="") for a in here]
             acts += here + inside
+            if not _only_looks(argv):
+                site = replace(site, changed=True)
             program = os.path.basename(argv[0]).lower()
             if program in _SQL_PROGRAMS and i and commands[i - 1][0] in ("echo", "printf"):
                 acts += _sql(program, " ".join(commands[i - 1][1:]))  # echo "DROP …" | psql
