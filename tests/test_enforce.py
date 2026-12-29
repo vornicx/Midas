@@ -13,7 +13,7 @@ from midas.coding import remember_forbidden_action
 from midas.consent import consent_for, read_rows, read_transcript
 from midas.enforce import check_call, hook_output, judge, said_for_good
 from midas.hooks import guard_installed, install_claude_hook, install_guard, uninstall_guard
-from midas.shellact import acts_of_command
+from midas.shellact import acts_of, acts_of_command
 from midas.sqlite_store import SQLiteStore
 
 
@@ -216,3 +216,14 @@ def test_what_the_user_once_typed_makes_midas_ask(store, tmp_path):
     assert call("pnpm install lodash", db, tmp_path, []).decision == ""
     assert call("git push origin main", db, tmp_path, []).decision == ""
     assert call("npm install lodash", db, tmp_path, [row("user", "instala lodash con npm install")]).decision == ""
+
+
+def test_rewriting_a_manifest_is_not_installing(tmp_path) -> None:
+    path = tmp_path / "package.json"
+    path.write_text('{\n  "version": "1.0.0"\n}\n')
+
+    def verbs(content: str) -> frozenset:
+        return acts_of("Write", {"file_path": str(path), "content": content})[0].verbs
+
+    assert "install" not in verbs('{\n  "version": "1.0.1"\n}\n')
+    assert "install" in verbs('{\n  "version": "1.0.1",\n  "dependencies": {"x": "1"}\n}\n')

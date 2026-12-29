@@ -51,7 +51,7 @@ bet, and that bet is what makes it cheap, private, and trustworthy:
   so there's no extraction step that can silently hallucinate a "fact" you never said.
 - **It stays current on its own.** Typed belief revision supersedes the old value instead of piling up
   duplicates; selective forgetting keeps it bounded — all with no LLM.
-- **It can stop the agent, not just advise it.** With `midas init --guard`, Claude Code, Codex, Gemini CLI and Copilot CLI ask
+- **It can stop the agent, not just advise it.** With `midas init --guard`, Claude Code, Codex, Cursor, Gemini CLI and Copilot CLI ask
   Midas before each command: one that breaks a rule you saved is **blocked**, one that would lose something you did
   not ask to lose **waits for your OK**, and what it deletes can be brought back with `midas undo`. A *superseded*
   memory can't authorize an action at all.
@@ -179,7 +179,7 @@ per-client paths to keep in sync. An existing `midas` entry keeps the settings y
 Switch **Protection** on in the app, or:
 
 ```bash
-midas init --guard                  # Claude Code, and Codex, Gemini CLI and Copilot CLI if you have them
+midas init --guard                  # Claude Code, and Codex, Cursor, Gemini CLI and Copilot CLI if you have them
 midas init --guard --claude-hook    # also remember what you type in Claude Code
 ```
 
@@ -268,7 +268,7 @@ a machine-readable preview. Both Codex memory directories work. Imported records
 file and line, use observation provenance, and deduplicate within the target repository. Imports use
 the model your clients are configured with; `MIDAS_MCP_EMBEDDER` overrides it.
 
-For automatic capture while sessions are open, run **`midas init --claude-hook --codex-hook`**.
+For automatic capture while sessions are open, run **`midas init --claude-hook --codex-hook --cursor-hook`**.
 Each flag enables the respective client. The hooks offer new user prompts to the local shared
 worker, where the existing capture policy decides what to keep. With the Claude Code hook, Midas also checks
 confirmations: when the agent stores something as confirmed by you, it looks for the message in which you

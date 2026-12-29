@@ -179,7 +179,7 @@ def _capture_prompt() -> None:
     import base64
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--capture-prompt", choices=("claude-code", "codex"), required=True)
+    parser.add_argument("--capture-prompt", choices=("claude-code", "codex", "cursor"), required=True)
     parser.add_argument("--db-encoded")
     parser.add_argument("--project-scoped", action="store_true")
     args = parser.parse_args()
@@ -188,6 +188,12 @@ def _capture_prompt() -> None:
     try:
         db = base64.urlsafe_b64decode(args.db_encoded).decode() if args.db_encoded else None
         payload = json.loads(sys.stdin.buffer.read(MAX_MESSAGE_BYTES))
+        if "cursor_version" in payload:
+            sys.stdout.write("{}")  # it takes silence as a failure
+            if args.capture_prompt != "cursor" or payload.get("agent_id"):
+                return  # Cursor also runs Claude Code's hooks; it has its own
+            payload = {"prompt": payload["prompt"], "session_id": payload.get("conversation_id") or payload["session_id"],
+                       "cwd": (payload.get("workspace_roots") or [os.getcwd()])[0]}
         event = {field: payload[field] for field in ("prompt", "session_id", "cwd")}
         if isinstance(payload.get("transcript_path"), str):
             event["transcript_path"] = payload["transcript_path"]
@@ -208,7 +214,7 @@ def _guard() -> None:
     import base64
 
     parser = argparse.ArgumentParser()
-    from midas.guard_clients import CLIENTS
+    from midas.guard_clients import CLIENTS, note_said
 
     parser.add_argument("--guard", choices=CLIENTS, required=True)
     parser.add_argument("--db-encoded")
@@ -218,6 +224,9 @@ def _guard() -> None:
 
     db = base64.urlsafe_b64decode(args.db_encoded).decode() if args.db_encoded else None
     payload = json.loads(sys.stdin.buffer.read())
+    if "cursor_version" in payload and (args.guard != "cursor" or note_said(payload)):
+        sys.stdout.write("{}")  # Cursor also runs Claude Code's hooks; it has its own
+        return
     output = hook_output(check_call(payload, db=memory_db(db), scoped=args.project_scoped, client=args.guard), args.guard)
     if output:
         sys.stdout.buffer.write(output.encode())

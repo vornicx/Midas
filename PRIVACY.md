@@ -13,12 +13,16 @@ embedding, an importance score, timestamps, a `kind` label, and a session id).
 
 If you turn on the client hooks (`midas init --guard` or `--claude-hook`), Midas also reads, on your machine, the
 record of the current session, to see what you asked for, and the scripts and git state of the project a command runs in. The
-guard stores none of the conversation. Next to the memory store it keeps, readable only by you:
+guard stores none of the conversation, except in Cursor (below). Next to the memory store it keeps, readable only by you:
 
 - `undo/`: copies of files a command was about to delete or overwrite, **which may include secrets such as `.env`**, and the
   command itself. They are removed after 7 days. `MIDAS_GUARD_UNDO_DAYS` changes that; `0` keeps no copies.
 - `guard.log`: when it objected, why, and in which folder. No command lines.
 - `guard.json`: the exceptions you made.
+
+In Cursor the guard keeps what you type and the end of each answer in `~/.midas/run/said/`, readable only by you, to know what you
+agreed to. One left idle for 7 days is removed when the next conversation starts, and all of them when you turn the
+guard off.
 
 The app (`midas`) is a small web server that listens only on your own computer and only answers to the window it opened.
 Its key is in `~/.midas/run/`, readable only by you. It sends nothing anywhere.

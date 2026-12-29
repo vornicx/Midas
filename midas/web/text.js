@@ -26,8 +26,8 @@ const TEXT = {
     see_agents: 'Ver agentes',
 
     guard_switch: 'Protección', guard_switch_text: 'Midas revisa cada comando antes de que se ejecute. Bloquea lo que prohíben tus reglas y pregunta si algo se puede perder.',
-    capture_switch: 'Recordar lo que escribo', capture_switch_text: 'Guarda lo importante de tus mensajes. Funciona en Claude Code y Codex.',
-    capture_none: 'Conecta Claude Code o Codex para usarlo.', guard_none: 'Conecta Claude Code, Codex o Gemini CLI, o instala Copilot CLI, para usarla.',
+    capture_switch: 'Recordar lo que escribo', capture_switch_text: 'Guarda lo importante de tus mensajes. Funciona en Claude Code, Codex y Cursor.',
+    capture_none: 'Conecta Claude Code, Codex o Cursor para usarlo.', guard_none: 'Conecta Claude Code, Codex, Cursor o Gemini CLI, o instala Copilot CLI, para usarla.',
     agents: 'Agentes', agents_text: 'Los conectados comparten tu memoria.', connect_x: 'Conectar {x}', only_guard: 'Solo protección', only_memory: 'Conectado. Solo memoria: Midas aún no puede revisar sus comandos.', understood: 'Entendido',
     protected: 'Protegido', not_protected: 'Sin protección', not_connected: 'Sin conectar', more_agents: 'Otros agentes compatibles', connected: 'Conectado',
     last_alerts: 'Últimos avisos', no_alerts: 'Midas aún no ha tenido que parar nada.', see_all: 'Ver todos',
@@ -115,8 +115,8 @@ const TEXT = {
     see_agents: 'See agents',
 
     guard_switch: 'Protection', guard_switch_text: 'Midas checks each command before it runs. It blocks what your rules forbid and asks when something could be lost.',
-    capture_switch: 'Remember what I type', capture_switch_text: 'Keeps the important parts of your messages. Works in Claude Code and Codex.',
-    capture_none: 'Connect Claude Code or Codex to use it.', guard_none: 'Connect Claude Code, Codex or Gemini CLI, or install Copilot CLI, to use it.',
+    capture_switch: 'Remember what I type', capture_switch_text: 'Keeps the important parts of your messages. Works in Claude Code, Codex and Cursor.',
+    capture_none: 'Connect Claude Code, Codex or Cursor to use it.', guard_none: 'Connect Claude Code, Codex, Cursor or Gemini CLI, or install Copilot CLI, to use it.',
     agents: 'Agents', agents_text: 'Connected agents share your memory.', connect_x: 'Connect {x}', only_guard: 'Protection only', only_memory: 'Connected. Memory only: Midas cannot check its commands yet.', understood: 'Got it',
     protected: 'Protected', not_protected: 'Not protected', not_connected: 'Not connected', more_agents: 'Other supported agents', connected: 'Connected',
     last_alerts: 'Latest alerts', no_alerts: 'Midas has not had to stop anything yet.', see_all: 'See all',

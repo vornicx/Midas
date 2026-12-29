@@ -140,13 +140,14 @@ def test_setting_it_up_and_taking_it_away(ask, home) -> None:
     assert not agent(before, "codex")["installed"]
     assert {p["code"] for p in before["problems"]} == {"no_agents"}
 
-    for name in ("claude-code", "cursor"):
+    for name in ("claude-code", "cursor", "windsurf"):
         status, now = ask("connect", {"agent": name, "on": True})
         assert status == 200 and agent(now, name)["connected"]
-    assert agent(now, "cursor")["guard"] is None  # and the page says so
+    assert agent(now, "windsurf")["guard"] is None  # and the page says so
     now = ask("guard", {"mode": "standard"})[1]
     now = ask("capture", {"on": True})[1]
-    assert now["guard"]["mode"] == "standard" and now["capture"] and agent(now, "claude-code")["guard"] and not now["problems"]
+    assert now["guard"]["mode"] == "standard" and now["capture"] and not now["problems"]
+    assert all(agent(now, name)["guard"] and agent(now, name)["capture"] for name in ("claude-code", "cursor"))
     settings = home / ".claude/settings.json"
     assert "midas-mcp --guard claude-code" in settings.read_text() and "midas-mcp --capture-prompt" in settings.read_text()
 
@@ -154,8 +155,10 @@ def test_setting_it_up_and_taking_it_away(ask, home) -> None:
     assert ask("guard", {"mode": "standard"})[1]["guard"]["mode"] == "standard"
 
     now = ask("connect", {"agent": "claude-code", "on": False})[1]
-    assert now["guard"]["mode"] == "off" and not now["capture"] and "midas" not in settings.read_text()
-    assert "midas" in json.loads((home / ".cursor/mcp.json").read_text())["mcpServers"]
+    assert "midas" not in settings.read_text() and agent(now, "cursor")["guard"]
+    now = ask("connect", {"agent": "cursor", "on": False})[1]
+    assert now["guard"]["mode"] == "off" and not now["capture"] and "midas" not in (home / ".cursor/hooks.json").read_text()
+    assert agent(now, "windsurf")["connected"]
 
 
 def test_an_agent_connected_later_is_guarded_like_the_rest(ask, home) -> None:

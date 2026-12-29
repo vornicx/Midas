@@ -28,7 +28,9 @@ if TYPE_CHECKING:
 
 PAGE = 40
 WEEK = 7 * 86_400
-_CAPTURED = {"claude-code": hooks.install_claude_hook, "codex": hooks.install_codex_hook}
+_CAPTURED = {"claude-code": hooks.install_claude_hook, "codex": hooks.install_codex_hook, "cursor": hooks.install_cursor_hook}
+_NOT_CAPTURED = {"claude-code": lambda: hooks.uninstall_claude_hook(_hook_path("claude-code")), "codex": hooks.uninstall_codex_hook,
+                 "cursor": hooks.uninstall_cursor_hook}
 
 
 class Refused(ValueError):
@@ -43,7 +45,7 @@ def _custom(db: str) -> str | None:
 
 
 def _hook_path(client: str) -> Path:
-    return hooks.codex_hook_path() if client == "codex" else hooks.guard_path("claude-code")
+    return hooks.guard_path(client if client in _CAPTURED else "claude-code")
 
 
 def _specs() -> list[dict[str, Any]]:
@@ -188,7 +190,7 @@ def _capture(db: str, client: str, on: bool) -> None:
         path = (_hook_path(client),) if client == "claude-code" else ()
         _done(_CAPTURED[client](*path, db=_custom(db), scoped=per_project()))
     else:
-        _done(hooks.uninstall_codex_hook() if client == "codex" else hooks.uninstall_claude_hook(_hook_path(client)))
+        _done(_NOT_CAPTURED[client]())
 
 
 def set_capture(db: str, on: bool) -> None:

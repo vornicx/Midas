@@ -349,6 +349,11 @@ def cmd_init(args: argparse.Namespace) -> int:
 
         results.append(("Codex hook", install_codex_hook(dry=dry, db=custom_db, scoped=scoped)))
 
+    if getattr(args, "cursor_hook", False):
+        from midas.hooks import install_cursor_hook
+
+        results.append(("Cursor hook", install_cursor_hook(dry=dry, db=custom_db, scoped=scoped)))
+
     # Clients configured by a JSON file (only the ones already present, unless --all):
     for name, client_id, path, key, shape in _json_clients():
         if not (path.exists() or args.all):
@@ -1133,7 +1138,8 @@ def cmd_import(args: argparse.Namespace) -> int:
 # ---- uninstall --------------------------------------------------------------------------------
 
 def cmd_uninstall(args: argparse.Namespace) -> int:
-    from midas.hooks import GUARDED, guard_path, uninstall_claude_hook, uninstall_codex_hook, uninstall_guard
+    from midas.hooks import (GUARDED, guard_path, uninstall_claude_hook, uninstall_codex_hook, uninstall_cursor_hook,
+                             uninstall_guard)
 
     results: list[tuple[str, str]] = []
     for spec in _cli_clients():
@@ -1141,7 +1147,7 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
             results.append((spec[0], outcome))
     for name, outcome in (("Claude Code hook", uninstall_claude_hook(_claude_settings_path())),
                           *((f"{name} guard", uninstall_guard(guard_path(client), client)) for client, name in GUARDED.items()),
-                          ("Codex hook", uninstall_codex_hook())):
+                          ("Codex hook", uninstall_codex_hook()), ("Cursor hook", uninstall_cursor_hook())):
         if outcome != "not installed":
             results.append((name, outcome))
     for name, _cid, path, key, _shape in _json_clients():
@@ -1415,10 +1421,12 @@ def main() -> None:
     pi.add_argument("--claude-hook", action="store_true",
                     help="capture Claude Code user prompts while the session is active")
     pi.add_argument("--guard", nargs="?", const="standard", choices=("standard", "strict"),
-                    help="have Claude Code check your saved rules and approvals before it runs a command "
+                    help="have your agents check your saved rules and approvals before they run a command "
                          "(`strict` also blocks when the check itself cannot run)")
     pi.add_argument("--codex-hook", action="store_true",
                     help="capture Codex user prompts while the session is active")
+    pi.add_argument("--cursor-hook", action="store_true",
+                    help="capture Cursor user prompts while the session is active")
     pi.set_defaults(func=cmd_init)
 
     ps = sub.add_parser("serve", help="run the MCP server (stdio, or --http for an MCP URL)")
