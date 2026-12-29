@@ -16,7 +16,6 @@
   <a href="https://www.npmjs.com/package/midas-memory-mcp"><img src="https://img.shields.io/npm/v/midas-memory-mcp?label=npm" alt="npm"></a>
   <img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11+">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License: MIT"></a>
-  <a href="https://github.com/sponsors/vornicx"><img src="https://img.shields.io/badge/sponsor-%E2%99%A5-ffb822" alt="Sponsor Midas"></a>
 </p>
 
 <p align="center"><img src="https://raw.githubusercontent.com/vornicx/Midas/main/docs/brand/three.png" alt="Remember what matters, word for word. Protect: stop before something is lost. Recover what a command deleted." width="100%"></p>
@@ -501,11 +500,7 @@ MCP server, the app, the CLI, the inspector, the TypeScript port, and the entire
 No paid tiers, no feature gates, no telemetry, no account. Use it, fork it, embed it in commercial
 products — the license permits all of it.
 
-If you want to help it go on, you can [**sponsor its development**](https://github.com/sponsors/vornicx), once or every
-month. Sponsoring unlocks nothing: everyone gets the same Midas. The first goal is to sign the installers, so that Windows
-and macOS stop showing a warning.
-
-There are more ways to give back: a ⭐, a
+If Midas is useful to you, the best ways to give back are a ⭐, a
 [reproduced benchmark number](BENCHMARKS.md), a bug report, or a
 [measured contribution](CONTRIBUTING.md) — see the [roadmap](ROADMAP.md) for where help matters most.
 

@@ -32,7 +32,6 @@ dev = ["pytest>=8", "tiktoken"]
 [project.urls]
 Homepage = "https://github.com/vornicx/Midas"
 Repository = "https://github.com/vornicx/Midas"
-Funding = "https://github.com/sponsors/vornicx"
 
 [project.scripts]
 midas = "midas.cli:main"
