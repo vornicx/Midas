@@ -1,5 +1,7 @@
 """TurboVec-backed VectorIndex — compressed (2/4-bit) ANN with an in-kernel allowlist.
 
+Experimental: may change or be removed in a minor version (see ROADMAP).
+
 Wraps TurboVec's `IdMapIndex` (TurboQuant quantization + SIMD search) behind Midas' `VectorIndex`
 contract. TurboVec keys on uint64 ids; Midas records are string-id'd, so this adapter owns the
 stable `str ↔ uint64` map. Vectors are L2-normalized float32 (Midas embeddings already are); `search`
@@ -46,10 +48,13 @@ class TurboVecIndex:
         import numpy as np
 
         ids = list(ids)
+        known = [s for s in dict.fromkeys(ids) if s in self._to_uint]
         uids = np.array([self._uint_for(s) for s in ids], dtype=np.uint64)
         vecs = np.ascontiguousarray(vectors, dtype=np.float32)
         if vecs.ndim != 2 or vecs.shape[1] != self.dim or vecs.shape[0] != len(ids):
             raise ValueError(f"expected ({len(ids)}, {self.dim}) vectors, got {vecs.shape}")
+        for sid in known:  # the index refuses an id it already has; a re-put replaces its vector
+            self._idx.remove(self._to_uint[sid])
         self._idx.add_with_ids(vecs, uids)
         self._needs_prepare = True
 
@@ -77,6 +82,8 @@ class TurboVecIndex:
             allow = np.array(
                 [self._to_uint[s] for s in allowlist if s in self._to_uint], dtype=np.uint64
             )
+            if not allow.size:  # nothing in scope; the kernel raises on an empty allowlist
+                return [], []
             scores, uids = self._idx.search(q, k, allowlist=allow)
         else:
             scores, uids = self._idx.search(q, k)

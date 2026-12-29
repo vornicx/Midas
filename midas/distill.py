@@ -1,5 +1,7 @@
 """Optional distillation — the explicitly-fenced "crosses the no-LLM line" tier.
 
+Experimental: may change or be removed in a minor version (see ROADMAP).
+
 Midas's default tier (raw turns) and agent-driven tier (the agent's own LLM distills via `capture`)
 never call an LLM inside Midas. This module is the THIRD tier, for **non-agentic ingest**: raw logs
 or turns with no smart agent in the loop, where you still want compact, high-signal facts but have
@@ -15,7 +17,10 @@ index layer on top, not a replacement.
 """
 from __future__ import annotations
 
+import re
 from typing import Protocol, runtime_checkable
+
+_LIST_MARKER = re.compile(r"^\s*(?:[-•*]\s+|\d{1,3}[.)]\s+)*")
 
 
 @runtime_checkable
@@ -125,8 +130,6 @@ class HTTPDistiller:
 
 
 def _parse_facts(out: str) -> list[str]:
-    return [
-        line.strip(" -•\t0123456789.")
-        for line in out.splitlines()
-        if line.strip() and not line.strip().lower().startswith(("facts:", "here are", "based on"))
-    ]
+    # Only the list marker goes. The value at the end of a fact ("… on March 14") has to stay.
+    facts = (_LIST_MARKER.sub("", line).strip() for line in out.splitlines())
+    return [f for f in facts if f and not f.lower().startswith(("facts:", "here are", "based on"))]

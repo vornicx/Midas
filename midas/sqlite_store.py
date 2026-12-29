@@ -258,7 +258,53 @@ class SQLiteStore(InMemoryStore):
         """Insert a deterministic import ID once, even across concurrent imports."""
         return self._put(record, replace=False)
 
+    def put_many(self, records: list[MemoryRecord]) -> None:
+        """Write a batch in one transaction: all of it lands, or none."""
+        with self._lock:
+            self._refresh_if_stale()
+            with self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                for record in records:
+                    self._write(record, replace=True)
+            if self._ann_threshold is not None:
+                for record in records:
+                    super().put(record)
+            else:
+                self.version += 1
+
+    def set_embeddings(self, vectors: list[tuple[str, str, list[float]]]) -> int:
+        """Replace the vectors of `(id, content, vector)` items, leaving content, dates and links alone.
+        A record whose content changed since it was read is skipped: the vector no longer fits it."""
+        with self._lock:
+            with self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                changed = sum(self._conn.execute(
+                    "UPDATE memories SET embedding = ? WHERE id = ? AND content = ?",
+                    (struct.pack(f"<{len(vector)}f", *vector), record_id, content),
+                ).rowcount for record_id, content, vector in vectors)
+                if changed and self._audit_enabled:
+                    self._audit("reindex", "*", _AUDIT_GENESIS)
+            if self._ann_threshold is not None:
+                super().clear()
+                self._load()
+            else:
+                self.version += 1
+            return changed
+
     def _put(self, record: MemoryRecord, *, replace: bool) -> bool:
+        with self._lock:
+            self._refresh_if_stale()
+            with self._conn:
+                changed = self._write(record, replace=replace)
+            if changed:
+                if self._ann_threshold is not None:
+                    super().put(record)
+                else:
+                    self.version += 1
+            return changed
+
+    def _write(self, record: MemoryRecord, *, replace: bool) -> bool:
+        """Insert or update one row and its audit entry (caller holds the lock and the transaction)."""
         emb_blob = (struct.pack(f"<{len(record.embedding)}f", *record.embedding)
                     if record.embedding is not None else None)
         conflict = (
@@ -270,25 +316,17 @@ class SQLiteStore(InMemoryStore):
                 embedding=excluded.embedding"""
             if replace else "DO NOTHING"
         )
-        with self._lock:
-            self._refresh_if_stale()
-            with self._conn:
-                cursor = self._conn.execute(
-                    f"INSERT INTO memories ({_COLUMNS}, embedding) "
-                    f"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) {conflict}",
-                    (record.id, record.content, record.kind, record.importance, record.source,
-                     record.provenance, record.actor, json.dumps(record.metadata or {}),
-                     record.created_at, record.updated_at, record.superseded_by, emb_blob),
-                )
-                changed = cursor.rowcount > 0
-                if changed and self._audit_enabled:
-                    self._audit("put", record.id, _content_sha(record))
-            if changed:
-                if self._ann_threshold is not None:
-                    super().put(record)
-                else:
-                    self.version += 1
-            return changed
+        cursor = self._conn.execute(
+            f"INSERT INTO memories ({_COLUMNS}, embedding) "
+            f"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) {conflict}",
+            (record.id, record.content, record.kind, record.importance, record.source,
+             record.provenance, record.actor, json.dumps(record.metadata or {}),
+             record.created_at, record.updated_at, record.superseded_by, emb_blob),
+        )
+        changed = cursor.rowcount > 0
+        if changed and self._audit_enabled:
+            self._audit("put", record.id, _content_sha(record))
+        return changed
 
     def get(self, record_id: str) -> MemoryRecord | None:
         with self._lock:
@@ -384,11 +422,15 @@ class SQLiteStore(InMemoryStore):
     def _scored_records(self, embedding, predicate, allowed_ids, namespace):
         allowed = set(allowed_ids) if allowed_ids is not None else None
         fields = _COLUMNS if predicate is not None else "id"
-        sql = f"SELECT {fields}, embedding FROM memories WHERE embedding IS NOT NULL"
-        params = []
+        # Vectors of another width came from a different model and cannot be compared with this query.
+        sql = (f"SELECT {fields}, embedding FROM memories "
+               "WHERE embedding IS NOT NULL AND length(embedding) = ?")
+        params: list = [4 * len(embedding)]
         if namespace is not None:
             sql += f" AND {_NAMESPACE_SQL} = ?"
             params.append(namespace)
+        if not len(embedding):
+            return
         if allowed is not None and len(allowed) <= _SQL_VARIABLE_LIMIT:
             sql += " AND id IN (" + ",".join("?" for _ in allowed) + ")"
             params.extend(allowed)
@@ -410,19 +452,16 @@ class SQLiteStore(InMemoryStore):
                             candidates.append((record, row[-1]))
                 if not candidates:
                     continue
-                dimension = len(query)
-                if np is not None and dimension and all(len(blob) == 4 * dimension for _, blob in candidates):
+                if np is not None:
                     matrix = np.frombuffer(b"".join(blob for _, blob in candidates), dtype="<f4")
-                    matrix = matrix.reshape(-1, dimension)
+                    matrix = matrix.reshape(-1, len(query))
                     scores = np.clip(np.einsum("ij,j->i", matrix, query), -1.0, 1.0)
                     yield from ((float(score), target) for score, (target, _) in zip(scores, candidates))
                 else:
-                    # Older databases can contain mixed dimensions from different embedders.
                     for target, blob in candidates:
                         yield cosine(embedding, struct.unpack(f"<{len(blob) // 4}f", blob)), target
         finally:
             cursor.close()
-
 
     def delete(self, record_id: str) -> bool:
         with self._lock:
@@ -508,6 +547,12 @@ class SQLiteStore(InMemoryStore):
                 else:
                     self.version += 1
             return moved
+
+    def __enter__(self) -> "SQLiteStore":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
 
     def close(self) -> None:
         if getattr(self, "_conn", None) is not None:

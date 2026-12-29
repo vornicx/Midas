@@ -1,7 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
@@ -13,15 +11,16 @@ import {
   rememberCommitment,
   resume,
 } from "../dist/index.js";
+import { tempDir } from "./helpers.mjs";
 
 test("memoryConflicts finds the value swap, numeric drift, and negation flip", async () => {
   const mem = new Memory();
-  await mem.remember("The primary database is PostgreSQL.", { kind: "constraint", actor: "claude-code" });
-  await mem.remember("The primary database is MySQL.", { kind: "constraint", actor: "cursor" });
+  await mem.remember("The primary database is PostgreSQL.", { kind: "constraint", actor: "agent-a" });
+  await mem.remember("The primary database is MySQL.", { kind: "constraint", actor: "agent-b" });
   const value = memoryConflicts(mem);
   assert.equal(value.length, 1);
   assert.equal(value[0].signal, "value");
-  assert.deepEqual(new Set([value[0].a.actor, value[0].b.actor]), new Set(["claude-code", "cursor"]));
+  assert.deepEqual(new Set([value[0].a.actor, value[0].b.actor]), new Set(["agent-a", "agent-b"]));
 
   const mem2 = new Memory();
   await mem2.remember("The API rate limit is 100 requests per minute.", { kind: "fact" });
@@ -88,10 +87,10 @@ test("resume bundles pinned/state/changes/loops/conflicts under a token budget",
   assert.equal(resume(mem, { tokenBudget: 80 }).truncated, true);
 });
 
-test("SQLite audit chain: chained entries, verification, tamper detection", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "midas-ts-audit-"));
-  const db = join(dir, "m.db");
+test("SQLite audit chain: chained entries, verification, tamper detection", async (t) => {
+  const db = join(tempDir(t), "m.db");
   const store = new SQLiteStore(db);
+  t.after(() => store.close());
   const mem = new Memory({ store });
   const a = await mem.remember("The primary database is PostgreSQL.", { kind: "constraint" });
   await mem.remember("The launch date is September 14.", { kind: "fact" });
@@ -108,14 +107,14 @@ test("SQLite audit chain: chained entries, verification, tamper detection", asyn
   const raw = new DatabaseSync(db);
   raw.exec("UPDATE audit_log SET op = 'delete' WHERE seq = 2");
   raw.close();
-  const tampered = new SQLiteStore(db).verifyAuditLog();
+  const tampered = store.verifyAuditLog();
   assert.equal(tampered.ok, false);
   assert.equal(tampered.first_invalid_seq, 2);
 });
 
-test("audit can be disabled for perf-sensitive paths", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "midas-ts-audit-"));
-  const store = new SQLiteStore(join(dir, "m.db"), { audit: false });
+test("audit can be disabled for perf-sensitive paths", async (t) => {
+  const store = new SQLiteStore(join(tempDir(t), "m.db"), { audit: false });
+  t.after(() => store.close());
   await new Memory({ store }).remember("perf-path write", { kind: "note" });
   assert.deepEqual(store.auditLog(), []);
 });

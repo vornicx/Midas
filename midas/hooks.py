@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import shutil
 from pathlib import Path
 from typing import Any
+
+from . import client_config
 
 
 def _text_of(content: Any) -> str:
@@ -14,7 +17,7 @@ def _text_of(content: Any) -> str:
         return content.strip()
     if isinstance(content, list):
         return " ".join(
-            b.get("text", "").strip() for b in content
+            str(b.get("text") or "").strip() for b in content
             if isinstance(b, dict) and b.get("type") == "text"
         ).strip()
     return ""
@@ -25,7 +28,7 @@ def user_turns(transcript_path: str | Path) -> list[str]:
     lines, and unparseable rows are skipped — a hook must tolerate format drift."""
     turns: list[str] = []
     try:
-        lines = Path(transcript_path).read_text().splitlines()
+        lines = Path(transcript_path).read_text(encoding="utf-8", errors="replace").splitlines()
     except Exception:
         return []
     for line in lines:
@@ -35,8 +38,8 @@ def user_turns(transcript_path: str | Path) -> list[str]:
             continue
         if not isinstance(row, dict) or row.get("type") != "user" or row.get("isMeta"):
             continue
-        message = row.get("message") or {}
-        if message.get("role") != "user":
+        message = row.get("message")
+        if not isinstance(message, dict) or message.get("role") != "user":
             continue
         text = _text_of(message.get("content"))
         if text and not text.startswith("<"):  # skip tool_result / system-reminder style payloads
@@ -56,9 +59,12 @@ def capture_session(payload: dict, *, db: str | None = None) -> dict:
         if not turns:
             return {"offered": 0, "stored": 0, "skipped": 0}
 
-        import os
-        path = db or os.getenv("MIDAS_MCP_DB") or str(Path.home() / ".midas" / "memory.sqlite3")
-        mem = Memory(store=SQLiteStore(path))
+        from midas import cli  # the clients' store and embedder: other vectors would be invisible to them
+
+        path = cli._store_path(db)
+        store, embedder = SQLiteStore(path), cli._load_embedder(path)
+        cli._check_dimensions(store, embedder)
+        mem = Memory(store=store, embedder=embedder)
         session = payload.get("session_id") or "session"
         cwd = payload.get("cwd") or ""
         stored = 0
@@ -81,51 +87,145 @@ def _prompt_command(client: str) -> str:
     return f"midas-mcp --capture-prompt {client}"
 
 
-def _update_prompt_hook(path: Path, client: str, *, install: bool, dry: bool = False,
-                        db: str | None = None, scoped: bool = False) -> str:
+GUARD_COMMAND = "midas-mcp --guard claude-code"
+# Every tool that runs a command, changes a file or acts through another server.
+GUARD_MATCHER = "^(Bash|PowerShell|Monitor|Edit|Write|MultiEdit|NotebookEdit|mcp__.*)$"
+
+
+def _arguments(db: str | None, scoped: bool) -> str:
+    return ((" --db-encoded " + base64.urlsafe_b64encode(db.encode()).decode() if db else "")
+            + (" --project-scoped" if scoped else ""))
+
+
+def _update_hook(path: Path, owned: dict[str, str], *, add: tuple[str, dict] | None = None,
+                 dry: bool = False) -> str:
+    """Replace Midas's handlers (`owned`: event -> command) with `add`, or just remove them."""
     try:
-        cfg = json.loads(path.read_text(encoding="utf-8") or "{}") if path.exists() else {}
-        if not isinstance(cfg, dict) or not isinstance(cfg.get("hooks", {}), dict):
-            raise ValueError("invalid hook configuration")
-    except (OSError, ValueError):
+        cfg = client_config.load(path)[0] if path.exists() else {}
+        original = client_config.servers(cfg, "hooks", path)
+        for groups in original.values():  # {event: [{"hooks": [{"command": …}]}]}; null means none
+            if not isinstance(groups or [], list) or not all(
+                    isinstance(g, dict) and isinstance(g.get("hooks") or [], list)
+                    and all(isinstance(h, dict) for h in g.get("hooks") or []) for g in groups or []):
+                raise ValueError("unexpected hook configuration")
+    except ValueError:
         return f"⚠  {path} is not a readable hook configuration"
 
-    original = cfg.get("hooks", {})
     hooks = dict(original)
-    command = _prompt_command(client)
-    events = {"UserPromptSubmit": command}
-    if client == "claude-code":
-        events["SessionEnd"] = HOOK_COMMAND
-    for event, owned in events.items():
+    for event, command in owned.items():
         if event not in hooks:
             continue
         groups = []
-        for group in hooks[event]:
-            kept = [hook for hook in group.get("hooks", [])
-                    if hook.get("command") != owned
-                    and not str(hook.get("command", "")).startswith(owned + " ")]
+        for group in hooks[event] or []:
+            kept = [hook for hook in group.get("hooks") or []
+                    if hook.get("command") != command
+                    and not str(hook.get("command", "")).startswith(command + " ")]
             if kept or not group.get("hooks"):
                 groups.append({**group, "hooks": kept} if group.get("hooks") else group)
-        hooks[event] = groups
+        if hooks[event] is not None or groups:
+            hooks[event] = groups
 
-    if install:
-        if db:
-            command += " --db-encoded " + base64.urlsafe_b64encode(db.encode()).decode()
-        if scoped:
-            command += " --project-scoped"
-        handler = {"type": "command", "command": command, "timeout": 5}
-        if client == "claude-code":
-            handler["async"] = True
-        hooks.setdefault("UserPromptSubmit", []).append({"hooks": [handler]})
+    event = next(iter(owned))
+    if add:
+        event, group = add
+        hooks[event] = [*(hooks.get(event) or []), group]
     if hooks == original:
-        return "already installed" if install else "not installed"
+        return "already installed" if add else "not installed"
     if dry:
-        return f"would add UserPromptSubmit hook → {path}"
-    if path.exists():
-        shutil.copy(path, str(path) + ".midas-bak")
+        return f"would add {event} hook → {path}"
+    client_config.back_up(path)
+    client_config.write(path, json.dumps({**cfg, "hooks": hooks}, indent=2, ensure_ascii=False) + "\n")
+    return f"{event} hook added → {path}" if add else "removed"
+
+
+def _update_prompt_hook(path: Path, client: str, *, install: bool, dry: bool = False,
+                        db: str | None = None, scoped: bool = False) -> str:
+    command = _prompt_command(client)
+    owned = {"UserPromptSubmit": command}
+    if client == "claude-code":
+        owned["SessionEnd"] = HOOK_COMMAND
+    handler = {"type": "command", "command": command + _arguments(db, scoped), "timeout": 5}
+    if client == "claude-code":
+        handler["async"] = True
+    return _update_hook(path, owned, add=("UserPromptSubmit", {"hooks": [handler]}) if install else None, dry=dry)
+
+
+# Where each client keeps its hooks, the event before a tool runs, and the tools worth a look.
+_GUARDS = {
+    "codex": ("PreToolUse", "^(Bash|apply_patch|mcp__.*)$"),
+    "gemini-cli": ("BeforeTool", "^(run_shell_command|write_file|replace|mcp_.*)$"),
+}
+GUARDED = {"claude-code": "Claude Code", "codex": "Codex", "gemini-cli": "Gemini CLI", "copilot": "Copilot CLI"}
+
+
+def guard_path(client: str) -> Path:
+    if client == "codex":
+        return codex_hook_path()
+    if client == "gemini-cli":
+        return Path(os.getenv("GEMINI_CLI_HOME") or Path.home()).expanduser() / ".gemini" / "settings.json"
+    if client == "copilot":
+        return Path(os.getenv("COPILOT_HOME") or Path.home() / ".copilot").expanduser() / "hooks" / "midas-guard.json"
+    return Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser() / "settings.json"
+
+
+def install_guard(settings_path: Path, client: str = "claude-code", *, strict: bool = False, dry: bool = False,
+                  db: str | None = None, scoped: bool = False) -> str:
+    """Have a client consult Midas before each command. `strict` also blocks the call when the hook
+    itself cannot run (Claude Code 2.1.295 or later, Codex and Copilot CLI); otherwise the client
+    carries on without it."""
+    owned = f"midas-mcp --guard {client}"
+    command = owned + _arguments(db, scoped)
+    if client == "copilot":
+        return _copilot_guard(settings_path, command, strict=strict, dry=dry)
+    event, matcher = _GUARDS.get(client, ("PreToolUse", GUARD_MATCHER))
+    handler: dict[str, Any] = {"type": "command", "command": command, "timeout": 15}
+    if client == "gemini-cli":
+        handler = {"name": "midas-guard", **handler, "timeout": 15_000}  # milliseconds, and no way to block on failure
+    elif strict:
+        handler["onFailure"] = "block"
+    return _update_hook(settings_path, {event: owned}, dry=dry, add=(event, {"matcher": matcher, "hooks": [handler]}))
+
+
+def _copilot_guard(path: Path, command: str, *, strict: bool, dry: bool) -> str:
+    """A file of our own. Copilot refuses every command when a hook fails, so unless asked for that
+    (`strict`) a missing `midas-mcp` must not count as a failure."""
+    handler = {"type": "command", "matcher": "[Bb]ash|[Pp]ower[Ss]hell|[Cc]reate|[Ww]rite|[Ee]dit|apply_patch|mcp__.*|.+-.+",
+               "bash": command if strict else f"{command} || true",
+               "powershell": command if strict else f"{command}; exit 0", "timeoutSec": 15}
+    text = json.dumps({"version": 1, "hooks": {"PreToolUse": [handler]}}, indent=2) + "\n"
+    if path.exists() and path.read_text(encoding="utf-8") == text:
+        return "already installed"
+    if dry:
+        return f"would add PreToolUse hook → {path}"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({**cfg, "hooks": hooks}, indent=2) + "\n", encoding="utf-8")
-    return f"UserPromptSubmit hook added → {path}" if install else "removed"
+    client_config.write(path, text)
+    return f"PreToolUse hook added → {path}"
+
+
+def uninstall_guard(settings_path: Path, client: str = "claude-code") -> str:
+    if client == "copilot":
+        if not settings_path.exists():
+            return "not installed"
+        settings_path.unlink()
+        return "removed"
+    return _update_hook(settings_path, {_GUARDS.get(client, ("PreToolUse",))[0]: f"midas-mcp --guard {client}"})
+
+
+def guard_installed(settings_path: Path, client: str = "claude-code") -> bool:
+    if client == "copilot":
+        return settings_path.exists()
+    try:
+        groups = client_config.load(settings_path)[0].get("hooks", {}).get(_GUARDS.get(client, ("PreToolUse",))[0]) or []
+        return any(str(h.get("command", "")).startswith(f"midas-mcp --guard {client}") for g in groups for h in g.get("hooks") or [])
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def guard_clients_here() -> list[str]:
+    """Clients on this machine that can be guarded, besides Claude Code."""
+    found = {"codex": codex_hook_path().parent, "gemini-cli": guard_path("gemini-cli").parent,
+             "copilot": guard_path("copilot").parent.parent}
+    return [c for c, home in found.items() if home.is_dir() or c != "gemini-cli" and shutil.which(c)]
 
 
 def install_claude_hook(settings_path: Path, *, dry: bool = False, db: str | None = None,
@@ -139,8 +239,6 @@ def uninstall_claude_hook(settings_path: Path) -> str:
 
 
 def codex_hook_path() -> Path:
-    import os
-
     return Path(os.getenv("CODEX_HOME") or Path.home() / ".codex").expanduser() / "hooks.json"
 
 

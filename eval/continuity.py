@@ -343,7 +343,7 @@ def run(verbose: bool = True) -> dict[str, float]:
         "conflict_precision": precision,
     }
     if verbose:
-        print(f"\n=== Agent Continuity Bench v0 ===")
+        print("\n=== Agent Continuity Bench v0 ===")
         for k, v in scores.items():
             print(f"{k:<22}{v:>6.2f}")
     return scores

@@ -59,9 +59,10 @@ def _fresh(entry: dict) -> bool:
 def _result(entry: dict) -> dict:
     latest = entry.get("latest")
     parsed = _version(latest)
-    if parsed is None:
+    installed = _version(VERSION)
+    if parsed is None or installed is None:  # a development version cannot be compared
         return {"status": "unknown", "installed": VERSION, "latest": None}
-    status = "available" if parsed > _version(VERSION) else "current"
+    status = "available" if parsed > installed else "current"
     return {"status": status, "installed": VERSION, "latest": latest}
 
 

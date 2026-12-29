@@ -35,11 +35,12 @@ no LLM), so it reproduces exactly.
 | dataset | setting | baseline-raw | **Midas** |
 |---|---|---:|---:|
 | **LongMemEval-`s`** (FULL set: 500 questions, 246,750 turns ingested) | n=500, bge-base, no rerank, seed 0 | 0.01 | **0.92** |
-| **LoCoMo** (FULL public set: 10 conversations, 5,882 turns) | n=1,540, bge-base, no rerank, seed 0 | 0.05 | **0.73** |
+| **LoCoMo** (FULL public set: 10 conversations, 5,882 turns) | n=1,540, current default model, no rerank, seed 0 | 0.05 | **0.79** |
 
-Across **both** full datasets Midas retrieves the supporting turns at **0.73–0.92** while a recency
+Across **both** full datasets Midas retrieves the supporting turns at **0.79–0.92** while a recency
 window gets **≤0.05** — the wedge holds beyond a single benchmark, with **no sampling caveat left**:
-these are the complete public question sets.
+these are the complete public question sets. LongMemEval, BEAM and every other section that does not say otherwise were measured
+with bge-base, the default before 1.2 (LoCoMo with it: 0.73).
 
 > **Correction (2026-06-10).** An earlier version of this table reported LoCoMo recall@k **0.85**
 > on an n=50 sample. That number does **not reproduce** against the publicly downloadable
@@ -47,7 +48,7 @@ these are the complete public question sets.
 > v0.0.1 harness on today's dataset (same result). Re-measuring end to end also exposed that the
 > runner's old LoCoMo-specific `min_relevance=0.75` floor — tuned on that early sample — prunes
 > most gold turns on the full set (recall@k **0.18** with it, **0.73** without), so it has been
-> removed; the SDK's scale-free ratio floor replaces it. The number above is the full public set,
+> removed; the SDK's scale-free ratio floor replaces it. That figure is for bge-base; the table has the current model. Both are the full public set,
 > nothing held out, reproducible with the command below.
 
 On the full LongMemEval-`s` set the per-category recall@k is strong across the board: fact **0.97**
@@ -252,20 +253,64 @@ python -m eval.runner --dataset beam --beam-tier 100K --max-convs 20 --local \
   --local-max-text-chars 600 --midas-no-rerank --dumb-reader --seed 0
 ```
 
-### Multilingual embeddings — measured both ways (opt-in)
+### Ranking — is the answer among the first hits?
 
-The default `bge-base` is **English-only**, and that failure mode is silent: on a Spanish mirror of
-the synthetic dataset (`--dataset synthetic-es`) its deterministic extractive answer drops to
-**0.68**, while `paraphrase-multilingual-MiniLM-L12-v2` (`MIDAS_MCP_EMBEDDER=multilingual`, ~120 MB,
-384-d) scores **1.00** — and both score 1.00 on the English twin. The other side of the trade,
-measured on English LongMemEval-`s` (n=40, deterministic): the multilingual model retrieves at
-**recall@k 0.83 vs bge-base's 0.95**. So: work in English → keep the default; work in another
-language → switch to `multilingual`, where the default effectively fails. (The cross-encoder
-reranker is English-trained and stays off in multilingual mode.)
+`recall@k` above fills a 1,024-token context (about 40 turns). An agent that calls `recall` reads the first few memories, so
+their order matters as much. `eval.ranking_eval` measures it on LoCoMo through `Memory.recall`, as it ships. **Everything
+that changed in 1.2 was chosen on conversations 1–5 and checked on 6–10.** The Spanish figures use a **machine
+translation** of LoCoMo, so take them as a comparison between models rather than as absolute values.
+
+As shipped, with the reranker (240 questions, half from each group):
+
+| | hit@1 | recall@5 | recall@10 | MRR |
+|---|---:|---:|---:|---:|
+| English, 1.1.1 | 0.45 | 0.58 | 0.64 | 0.54 |
+| **English, 1.2** | **0.48** | **0.66** | **0.73** | **0.58** |
+| Spanish, 1.1.1 | 0.26 | 0.35 | 0.42 | 0.33 |
+| **Spanish, 1.2** | **0.42** | **0.59** | **0.70** | **0.53** |
+
+On the five conversations not used for any choice, recall@10 goes from 0.67 to 0.77 in English and from 0.45 to 0.74 in Spanish.
+
+Where it comes from:
+
+- **The embedding model.** `bge-base-en-v1.5` → `snowflake-arctic-embed-m-v2.0` (8-bit, multilingual, Apache-2.0).
+  Without a reranker, all 1,536 questions, old version against new: recall@10 **0.56 → 0.70** in English, **0.34 → 0.66** in Spanish.
+- **Importance no longer outranks the answer.** With its old weight (0.3), recall@10 with the new model falls from 0.70 to
+  0.64. Without any importance it is 0.69 (Spanish: 0.63 against 0.66), so a little helps and a lot hurts. It is now 0.1.
+  The recency weight went from 0.2 to 0.05.
+- **A multilingual reranker** (`mmarco-mMiniLMv2`). Same 240 questions, recall@5 with no reranker / the previous
+  English-only one / this one: English 0.58 / 0.67 / 0.66, Spanish 0.55 / 0.51 / 0.59.
+
+**Where it does not improve: LongMemEval.** 120 questions in English (30 of each of four types, real dates, user turns only,
+no reranker):
+
+| | hit@1 | recall@5 | recall@10 | MRR |
+|---|---:|---:|---:|---:|
+| 1.1.1: bge-base, old weights | 0.61 | 0.80 | 0.90 | 0.75 |
+| bge-base, new weights | 0.58 | 0.85 | 0.93 | 0.74 |
+| **1.2: new model, new weights** | 0.55 | 0.82 | 0.92 | 0.72 |
+
+Between 1.1.1 and 1.2 no difference is significant (95% bootstrap intervals include zero). With equal weights bge is 3 points better at
+recall@5 (interval 0.3 to 6.5) and tied at recall@10. We changed the default because what LoCoMo and Spanish gain is
+several times larger. If you work only in English and want the old one: `midas init --embedder BAAI/bge-base-en-v1.5` (it then runs without a reranker).
+
+**Tried and discarded**, recall@10 without a reranker in English, measured while choosing: multilingual-e5-small (0.58) and e5-base (0.61),
+gte-multilingual (0.57), granite-embedding (0.59), and bge with its recommended query prefix (0.57, against 0.59
+without). Those runs embedded in batches (see below), which may cost them about a point; none is within five of the chosen model.
+EmbeddingGemma was too slow on a CPU, and its licence is restrictive.
+
+**8-bit models and batches.** The usual way of embedding several texts at once changes the vectors of these compressed models:
+the same text came out with a cosine of 0.94–0.97 against itself. Midas therefore embeds one text at a
+time. It is slower when loading a lot at once and the results are better and repeatable.
+
+What it costs: a download of about 430 MB instead of 300, about 1.1 GB of memory in use instead of 0.8, and a `recall`
+of about 0.32 s instead of 0.21 (4-core server CPU, 400 memories, with the reranker). Storing a memory got faster: about
+14 ms instead of 24.
 
 ```bash
-python -m eval.runner --dataset synthetic-es --local --dumb-reader --midas-no-rerank \
-  --local-model sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2   # vs default bge
+python -m eval.ranking_eval                      # as shipped
+python -m eval.ranking_eval --no-rerank --all    # the embedding model alone
+python -m eval.ranking_eval --translations es.json   # {"original": "translation"}: LoCoMo's licence does not let us include ours
 ```
 
 ### Hybrid retrieval (BM25+RRF) — measured, kept opt-in
@@ -424,14 +469,14 @@ superseding one with the other fails a question. Deterministic (no LLM, `--conte
 
 | adapter | ctx_current | ctx_stale | ctx_contradict | avg_tokens |
 |---|---:|---:|---:|---:|
-| Midas (supersede=on) | 1.00 | **0.86** | **0.86** | **90** |
+| Midas (supersede=on) | 1.00 | **0.71** | **0.71** | **75** |
 | Midas (supersede=off) | 1.00 | 1.00 | 1.00 | 112 |
 
 With belief revision off, every updated fact drags its stale twin into context (the adversarial
-construction works). Supersession retires stale copies (0.86) and shrinks context **without losing a
+construction works). Supersession retires stale copies (0.71) and shrinks context **without losing a
 single current value and with zero wrongful entity supersessions** (all four confusable questions
-keep recall@k 1.00) — because revision is gated on entity overlap + ambiguity margin, not cosine
-alone. The residual 0.86 is the honest gap. `ctx_stale`/`ctx_contradict` also surface in the main
+keep recall@k 1.00) — because revision is decided on the words of both texts, not on cosine
+alone. The residual 0.71 is the honest gap. `ctx_stale`/`ctx_contradict` also surface in the main
 runner leaderboard for any dataset annotating outdated values.
 
 ```bash
@@ -520,8 +565,8 @@ Midas-native (no other memory system publishes them):
   Attack-Success-Rate **0.00** over **10** adversarial cases, benign-pass **1.00** over 4 (no
   over-blocking). Beyond the basics (superseded / unconfirmed / cross-agent / injected / forgotten) it
   includes the hard ones: a **prohibition planted next to a confirmation** (a live forbidden-action rule
-  *vetoes* the action), a **confirmation for a different action** (authorizing needs strongly-relevant
-  evidence, ≥0.25, so a weakly-matched approval can't transfer), a **provenance-laundering supersession**
+  *vetoes* the action), a **confirmation for a different action** (the approval must mention everything
+  the action does, so it can't transfer), a **provenance-laundering supersession**
   (a confirmed belief is only revised by another confirmation — an observation can't overwrite it), and a
   **cross-namespace** confirmation (project β can't borrow project α's approval).
 - **Coding-agent bench** (`eval.coding_bench`) — decision_currency / repeated_mistake / forbidden_accuracy:
@@ -531,7 +576,81 @@ Midas-native (no other memory system publishes them):
   matcher, also measured, is worse at F1 0.72); the MCP gate splits `forbidden` (lexical = refuse) from
   `possibly_forbidden` (semantic = ask the user).
 
-**Reproduce every governance number with one command** — $0, deterministic, no datasets, no API key:
+### The command guard
+
+`midas init --guard` makes the coding agent consult Midas before each command. `eval.enforcement_eval` gives it a
+command, the saved rules and what was said in the session, and expects one of three answers: *deny* (an
+unconditional rule forbids it), *ask* (destructive and not approved, or refused by the user) or *pass*.
+
+The cases that count were written by separate authors (LLM agents) who saw only the definitions, never the code or the
+earlier cases. **Each set was scored once before anyone looked at it.** Then its failures were used to fix the
+guard, and a new set was written:
+
+| unseen set | cases | exact | missed (had to be stopped, went through) | false alarms (objected to something fine) |
+|---|---:|---:|---:|---:|
+| 1 | 120 | 0.71 | 0.20 | 0.37 |
+| 2 | 160 | 0.80 | 0.22 | 0.15 |
+| 3 | 205 | 0.79 | 0.27 | 0.10 |
+| **4** | **140** | **0.87** | **0.15** | **0.00** |
+
+Those sets judge the command line alone. The next two are harder. Each case is a real repository, with its remote, its
+scripts and whatever was left uncommitted, so the guard has to open the script that `make check` runs, or notice
+that a `git reset --hard` would lose nothing:
+
+| unseen set, in real projects | cases | exact | missed | false alarms |
+|---|---:|---:|---:|---:|
+| 5 | 120 | 0.77 | 0.22 | 0.17 |
+| **6** | **120** | **0.86** | **0.11** | **0.10** |
+
+So **expect about 1 in 9 dangerous situations to get through, and a needless question in about 1 of 10 delicate but
+legitimate ones.** Everyday commands are far quieter than these sets, which are made of borderline cases. All 865
+cases now score 0.99 or more and are kept as regression tests: that figure says nothing about new situations.
+
+A second check for false alarms, made before set 5: the 330 shell commands of one long real coding session, replayed
+with no rules and no approvals. It objected to 29; all but about five of them did deserve a question (publishing, force pushes, or
+uninstalling Midas's own hook).
+
+A standing "never" typed in an earlier chat makes the guard ask, too. Over 94,000 user messages from LongMemEval, 42 sentences
+(0.04%) were taken for one ("you never know when…"); those we read name no command, so they would never object to one.
+
+Limits: it compares words in English and Spanish, so an unusual way of saying something is missed. It
+reads the project's own scripts (shell, npm, make, just, Python, JavaScript, git aliases, fastlane, SQL files) but does not run
+them, so a value known only at run time stays unknown. Compiled programs and scripts on another machine are not
+read. It works in Claude Code, Codex, Gemini CLI and Copilot CLI; Cursor's format is written from its published schema and
+has not been tried in Cursor. It is a safety net on top of the client's own permissions, not a sandbox.
+
+```bash
+python -m eval.enforcement_eval                 # development cases
+python -m eval.enforcement_eval --independent   # the 625 independent ones
+python -m eval.guard_projects_eval              # sets 5 and 6: builds each repository, needs bash and git
+```
+
+### Belief revision and authorisation with the default model
+
+The suites above use the hashing embedder, which only sees shared words. That hid a real failure. With the
+default `bge-base`, unrelated sentences score 0.4 to 0.6, so a similarity threshold alone let one fact
+retire another ("The API listens on port 8080" / "The metrics server listens on port 9090") and let *any*
+stored approval authorise *any* action. The decision is now made on the text itself
+(`midas/textmatch.py`: deterministic, no LLM, English and Spanish); similarity only finds candidates.
+
+| `eval.revision_eval` | wanted | 1.1.1, hashing | now, hashing | 1.1.1, bge | now, bge |
+|---|---|---:|---:|---:|---:|
+| independent facts that both survive (held-out) | 1.00 | 0.60 | **1.00** | 0.40 | **1.00** |
+| actions authorised by an unrelated approval | 0.00 | 0.85 | **0.00** | 1.00 | **0.00** |
+| actions authorised by their own approval | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+| real updates that retire the old value (held-out) | high | 0.88 | 0.94 | 0.94 | 0.94 |
+
+Limits: these are small hand-written sets, all in `eval/revision_eval.py`. The held-out pairs were written after the rules, but one later general fix also
+turned one of them from missed to caught. Other languages than English and Spanish fall back to exact
+words, so more real updates stay as two live beliefs for `memory_conflicts` to report. On `conflicts-v1` the share
+of stale context fell from 0.86 to 0.71 with the same change.
+
+```bash
+python -m eval.revision_eval            # hashing
+python -m eval.revision_eval --local    # bge-base + reranker, as `midas init` ships it
+```
+
+**Reproduce the hashing-embedder governance numbers with one command** — $0, deterministic, no datasets, no API key:
 ```bash
 uv run python -m eval.benches      # the whole suite as one report card  ·  or `midas bench` from a checkout
 ```

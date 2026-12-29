@@ -17,7 +17,8 @@ Run (loads bge-base + an MNLI model):  uv run python -m eval.forbidden_eval
 from __future__ import annotations
 
 from midas import LocalEmbedder, Memory
-from midas.coding import _cosine, is_forbidden, remember_forbidden_action
+from midas.embeddings import cosine
+from midas.coding import is_forbidden, remember_forbidden_action
 
 PROJECT = "p"
 
@@ -126,7 +127,7 @@ def run(verbose: bool = True) -> dict:
 
     def max_cos(a: str) -> float:
         av = emb.embed(a)
-        return max(_cosine(av, r.embedding) for r in recs)
+        return max(cosine(av, r.embedding) for r in recs)
 
     pos_cos = [max_cos(a) for a in POSITIVES]
     neg_cos = [max_cos(a) for a in NEGATIVES]

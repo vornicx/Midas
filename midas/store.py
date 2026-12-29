@@ -34,6 +34,7 @@ class InMemoryStore:
         # repeated queries on a stable store skip the per-query array build.
         self._matrix = None
         self._matrix_recs: list[MemoryRecord] = []
+        self._matrix_dim = 0
         self._dirty = True
         # Monotonic change counter: bumps on every mutation. Lets callers cache derived indexes
         # (e.g. the BM25 lexical index for hybrid recall) and invalidate them cheaply.
@@ -44,7 +45,7 @@ class InMemoryStore:
         # the measured exact↔IVF crossover is ~10k records.
         self._ann_threshold = ann_threshold
         self._ann_nprobe = ann_nprobe
-        self._ann_cache: tuple[int, object, list[MemoryRecord]] | None = None
+        self._ann_cache: tuple[tuple[int, int], object, list[MemoryRecord]] | None = None
 
     def put(self, record: MemoryRecord) -> None:
         self._records[record.id] = record
@@ -71,11 +72,17 @@ class InMemoryStore:
         self._dirty = True
         self.version += 1
 
-    def _ensure_matrix(self, np) -> None:
+    def _comparable(self, dim: int) -> list[MemoryRecord]:
+        """Records embedded at the query's width. Others came from a different model, so their
+        similarity to it means nothing (`midas reindex` brings them back)."""
+        return [r for r in self._records.values() if r.embedding is not None and len(r.embedding) == dim]
+
+    def _ensure_matrix(self, np, dim: int) -> None:
         """(Re)build the cached embedding matrix + aligned record list when records have changed."""
-        if not self._dirty:
+        if not self._dirty and self._matrix_dim == dim:
             return
-        recs = [r for r in self._records.values() if r.embedding is not None]
+        recs = self._comparable(dim)
+        self._matrix_dim = dim
         self._matrix_recs = recs
         self._matrix = np.asarray([r.embedding for r in recs], dtype=np.float32) if recs else None
         self._dirty = False
@@ -111,8 +118,8 @@ class InMemoryStore:
         if np is None or len(self._records) <= _VECTORIZE_THRESHOLD:
             records = [
                 r
-                for r in self._records.values()
-                if r.embedding is not None and (predicate is None or predicate(r))
+                for r in self._comparable(len(embedding))
+                if (predicate is None or predicate(r))
             ]
             if not records:
                 return []
@@ -120,7 +127,7 @@ class InMemoryStore:
             scored.sort(key=lambda t: t[0], reverse=True)
             return scored[:limit]
 
-        self._ensure_matrix(np)
+        self._ensure_matrix(np, len(embedding))
         if self._matrix is None:
             return []
         recs = self._matrix_recs
@@ -152,12 +159,13 @@ class InMemoryStore:
         stable store pays the k-means build once, not per query."""
         from .ann import IVFIndex
 
-        if self._ann_cache is None or self._ann_cache[0] != self.version:
-            recs = [r for r in self._records.values() if r.embedding is not None]
+        key = (self.version, len(embedding))
+        if self._ann_cache is None or self._ann_cache[0] != key:
+            recs = self._comparable(len(embedding))
             if not recs:
                 return []
             index = IVFIndex().fit([r.embedding for r in recs])
-            self._ann_cache = (self.version, index, recs)
+            self._ann_cache = (key, index, recs)
         _, index, recs = self._ann_cache
         allowed = None
         if predicate is not None:

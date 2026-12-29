@@ -3,6 +3,7 @@ and status. We never touch real client configs here — only temp files and read
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import json
 
 from midas import cli
@@ -14,7 +15,11 @@ def test_merge_mcp_json_adds_then_updates(tmp_path) -> None:
     assert "add" in msg1 and p.exists()
     assert json.loads(p.read_text())["mcpServers"]["midas"]["command"] == "midas-mcp"
 
-    msg2 = cli._merge_mcp_json(p, cli._STDIO_BLOCK, dry=False)
+    assert "already configured" in cli._merge_mcp_json(p, cli._STDIO_BLOCK, dry=False)
+    assert not (tmp_path / "mcp.json.midas-bak").exists()  # nothing changed, nothing to back up
+
+    block = {**cli._STDIO_BLOCK, "env": {"MIDAS_MCP_EMBEDDER": "hashing"}}
+    msg2 = cli._merge_mcp_json(p, block, dry=False, explicit=("MIDAS_MCP_EMBEDDER",))
     assert "update" in msg2
     assert (tmp_path / "mcp.json.midas-bak").exists()  # backed up before the second (existing) write
     assert list(json.loads(p.read_text())["mcpServers"]) == ["midas"]  # no duplicate entry
@@ -195,7 +200,7 @@ def test_init_wires_grok_build_via_native_cli(tmp_path, capsys, monkeypatch) -> 
     monkeypatch.setattr(cli.shutil, "which", lambda exe: "/fake/grok" if exe == "grok" else None)
 
     def fake_run(cmd, **kwargs):
-        calls.append(cmd)
+        calls.append([Path(cmd[0]).name, *cmd[1:]])  # Windows runs the resolved path
         return argparse.Namespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
@@ -220,7 +225,7 @@ def test_uninstall_removes_grok_build_via_native_cli(tmp_path, capsys, monkeypat
     monkeypatch.setattr(cli.shutil, "which", lambda exe: "/fake/grok" if exe == "grok" else None)
 
     def fake_run(cmd, **kwargs):
-        calls.append(cmd)
+        calls.append([Path(cmd[0]).name, *cmd[1:]])  # Windows runs the resolved path
         return argparse.Namespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(cli.subprocess, "run", fake_run)

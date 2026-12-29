@@ -6,7 +6,7 @@ from midas import HashingEmbedder, LocalReranker, Memory, embeddings
 def test_optional_reranker_load_failure_keeps_semantic_embedder(monkeypatch):
     semantic_embedder = object()
 
-    def unavailable(**kwargs):
+    def unavailable(*args, **kwargs):
         raise RuntimeError("cross-encoder unavailable")
 
     monkeypatch.setenv("MIDAS_MCP_EMBEDDER", "local")

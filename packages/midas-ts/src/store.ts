@@ -1,9 +1,12 @@
-/** Stores — `InMemoryStore` (exact cosine scan) and `SQLiteStore` (node:sqlite persistence).
+/** Stores: `InMemoryStore` (exact cosine scan) and `SQLiteStore` (node:sqlite persistence).
  *
- * SQLiteStore uses the SAME table schema and float32-blob encoding as the Python
- * `midas/sqlite_store.py`, and the same `PRAGMA data_version` staleness probe — so a TypeScript
- * MCP server and a Python one can share a single memory file, live, in both directions. */
+ * SQLiteStore uses the SAME table schema, float32-blob encoding and hash-chained audit log as the Python
+ * `midas/sqlite_store.py`, and the same `PRAGMA data_version` staleness probe, so a TypeScript MCP server
+ * and a Python one can share a single memory file, live, in both directions. */
 import { createHash } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import type { MemoryRecord } from "./types.js";
@@ -13,7 +16,7 @@ export type Predicate = (record: MemoryRecord) => boolean;
 
 export class InMemoryStore {
   protected records = new Map<string, MemoryRecord>();
-  /** Monotonic change counter — lets Memory cache derived indexes (BM25) cheaply. */
+  /** Monotonic change counter: lets Memory cache derived indexes (BM25) cheaply. */
   version = 0;
 
   put(record: MemoryRecord): void {
@@ -31,6 +34,7 @@ export class InMemoryStore {
     return existed;
   }
 
+  /** Every record, in insertion order. */
   all(): MemoryRecord[] {
     return [...this.records.values()];
   }
@@ -40,13 +44,29 @@ export class InMemoryStore {
     this.version += 1;
   }
 
+  /** Delete every record of one namespace; returns how many. */
+  clearNamespace(namespace: string): number {
+    const ids = this.all().filter((r) => r.metadata.namespace === namespace).map((r) => r.id);
+    return ids.filter((id) => this.delete(id)).length;
+  }
+
+  /** The distinct vector widths stored. More than one means more than one embedding model wrote here. */
+  embeddingDimensions(): Set<number> {
+    const dims = new Set<number>();
+    for (const r of this.all()) if (r.embedding) dims.add(r.embedding.length);
+    return dims;
+  }
+
+  /** The records nearest to `embedding`, best first. Vectors of another width came from a different model,
+   * so they are skipped rather than compared. */
   search(
     embedding: Float32Array,
     opts: { limit: number; predicate?: Predicate },
   ): Array<[number, MemoryRecord]> {
+    if (opts.limit <= 0) return [];
     const scored: Array<[number, MemoryRecord]> = [];
     for (const r of this.records.values()) {
-      if (r.embedding === null) continue;
+      if (r.embedding === null || r.embedding.length !== embedding.length) continue;
       if (opts.predicate && !opts.predicate(r)) continue;
       scored.push([cosine(embedding, r.embedding), r]);
     }
@@ -70,11 +90,15 @@ interface Row {
   embedding: Uint8Array | null;
 }
 
+export const SCHEMA_VERSION = 1; // the Python store's SCHEMA_VERSION
+const BUSY_TIMEOUT_MS = 5000; // how long to wait for another process's write, Python's default
 const AUDIT_GENESIS = "0".repeat(64);
+const COLUMNS =
+  "id, content, kind, importance, source, provenance, actor, metadata_json, created_at, updated_at, superseded_by";
 
 function auditHash(seq: number, at: number, op: string, recordId: string, contentSha: string, prevHash: string): string {
-  // `at` is canonicalised to integer microseconds (floor) — identical to the Python formula, so
-  // either runtime verifies chains written by the other.
+  // `at` is canonicalised to integer microseconds (floor), identical to the Python formula, so either
+  // runtime verifies chains written by the other.
   return createHash("sha256")
     .update(`${seq}|${Math.floor(at * 1_000_000)}|${op}|${recordId}|${contentSha}|${prevHash}`, "utf8")
     .digest("hex");
@@ -96,16 +120,59 @@ export interface AuditEntry {
   hash: string;
 }
 
+/** `~` and `~/…` as the shell would expand them; MCP clients pass the path through unexpanded. */
+export function expandUser(path: string): string {
+  return path === "~" || /^~[\\/]/.test(path) ? join(homedir(), path.slice(1)) : path;
+}
+
 export class SQLiteStore extends InMemoryStore {
+  readonly path: string;
   private db: DatabaseSync;
-  private dataVersion: number;
+  private dataVersion = 0;
   private auditEnabled: boolean;
 
   constructor(path: string, opts: { audit?: boolean } = {}) {
     super();
     this.auditEnabled = opts.audit ?? true;
-    this.db = new DatabaseSync(path);
-    this.db.exec("PRAGMA journal_mode=WAL");
+    this.path = path === ":memory:" ? path : expandUser(path);
+    if (this.path !== ":memory:") mkdirSync(dirname(this.path), { recursive: true });
+    this.db = new DatabaseSync(this.path);
+    try {
+      this.db.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}`);
+      this.enableWal();
+      this.transaction(() => this.migrate(), false);
+      this.reload();
+    } catch (err) {
+      this.db.close();
+      throw err;
+    }
+  }
+
+  /** Switching a new file to WAL needs an exclusive lock that SQLite does not always wait for, so
+   * several servers starting at once have to retry here. */
+  private enableWal(): void {
+    const deadline = Date.now() + BUSY_TIMEOUT_MS;
+    for (;;) {
+      try {
+        const row = this.db.prepare("PRAGMA journal_mode").get() as { journal_mode: string };
+        if (row.journal_mode !== "wal") this.db.exec("PRAGMA journal_mode=WAL");
+        return;
+      } catch (err) {
+        if (!/locked|busy/i.test((err as Error).message) || Date.now() > deadline) throw err;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+      }
+    }
+  }
+
+  /** Create or upgrade the schema, and refuse a store written by a NEWER Midas so it is not misread. */
+  private migrate(): void {
+    const current = Number((this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
+    if (current > SCHEMA_VERSION) {
+      throw new Error(
+        `this memory store uses schema v${current}, newer than this version supports (v${SCHEMA_VERSION}); ` +
+          "upgrade midas-memory-mcp first",
+      );
+    }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS memories (
         id TEXT PRIMARY KEY,
@@ -122,7 +189,7 @@ export class SQLiteStore extends InMemoryStore {
         embedding BLOB
       )
     `);
-    // Tamper-evident mutation log — same additive table and hash chain as the Python store.
+    // Tamper-evident mutation log: the same additive table and hash chain as the Python store.
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS audit_log (
         seq INTEGER PRIMARY KEY,
@@ -134,11 +201,37 @@ export class SQLiteStore extends InMemoryStore {
         hash TEXT NOT NULL
       )
     `);
-    this.load();
-    this.dataVersion = this.currentDataVersion();
+    const columns = new Set(
+      (this.db.prepare("PRAGMA table_info(memories)").all() as unknown as Array<{ name: string }>).map((c) => c.name),
+    );
+    if (!columns.has("provenance")) {
+      this.db.exec("ALTER TABLE memories ADD COLUMN provenance TEXT NOT NULL DEFAULT 'observation'");
+    }
+    if (!columns.has("actor")) this.db.exec("ALTER TABLE memories ADD COLUMN actor TEXT");
+    if (current !== SCHEMA_VERSION) this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  }
+
+  /** Run a mutation and its audit entry as one unit. BEGIN IMMEDIATE takes the write lock before reading
+   * the tail of the audit chain, so two processes cannot both append after the same entry. */
+  private transaction<T>(work: () => T, refresh = true): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (refresh) this.refreshIfStale(); // nobody else can write from here to COMMIT
+      const result = work();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        /* SQLite already rolled back; report the original error */
+      }
+      throw err;
+    }
   }
 
   private audit(op: string, recordId: string, sha: string): void {
+    if (!this.auditEnabled) return;
     const row = this.db.prepare("SELECT seq, hash FROM audit_log ORDER BY seq DESC LIMIT 1").get() as
       | { seq: number; hash: string }
       | undefined;
@@ -161,7 +254,7 @@ export class SQLiteStore extends InMemoryStore {
     return opts.limit ? entries.slice(-opts.limit) : entries;
   }
 
-  /** Walk the whole chain recomputing every hash — any edit/removal/reorder breaks it. */
+  /** Walk the whole chain recomputing every hash; any edit, removal or reorder breaks it. */
   verifyAuditLog(): { ok: boolean; entries: number; first_invalid_seq: number | null } {
     const entries = this.auditLog();
     let prevHash = AUDIT_GENESIS;
@@ -185,59 +278,51 @@ export class SQLiteStore extends InMemoryStore {
 
   /** Reload the mirror when ANOTHER connection (e.g. the Python server) wrote the file. */
   private refreshIfStale(): void {
-    const v = this.currentDataVersion();
-    if (v === this.dataVersion) return;
-    this.dataVersion = v;
-    this.records.clear();
-    this.version += 1;
-    this.load();
+    if (this.currentDataVersion() !== this.dataVersion) this.reload();
   }
 
-  private load(): void {
-    const rows = this.db
-      .prepare(
-        "SELECT id, content, kind, importance, source, provenance, actor, metadata_json, " +
-          "created_at, updated_at, superseded_by, embedding FROM memories",
-      )
-      .all() as unknown as Row[];
-    for (const row of rows) {
-      super.put(rowToRecord(row));
-    }
+  private reload(): void {
+    // The version is read first: a write landing between the two reads then causes one extra reload
+    // instead of going unnoticed.
+    this.dataVersion = this.currentDataVersion();
+    const rows = this.db.prepare(`SELECT ${COLUMNS}, embedding FROM memories ORDER BY rowid`).all() as unknown as Row[];
+    this.records = new Map(rows.map((row) => [row.id, rowToRecord(row)]));
+    this.version += 1;
   }
+
+  // Each mutation commits to disk first and only then updates the mirror, so a failed write leaves both as
+  // they were.
 
   override put(record: MemoryRecord): void {
-    this.refreshIfStale();
+    const e = record.embedding;
+    this.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO memories (${COLUMNS}, embedding) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             content=excluded.content, kind=excluded.kind, importance=excluded.importance,
+             source=excluded.source, provenance=excluded.provenance, actor=excluded.actor,
+             metadata_json=excluded.metadata_json,
+             created_at=excluded.created_at, updated_at=excluded.updated_at,
+             superseded_by=excluded.superseded_by, embedding=excluded.embedding`,
+        )
+        .run(
+          record.id,
+          record.content,
+          record.kind,
+          record.importance,
+          record.source,
+          record.provenance,
+          record.actor,
+          JSON.stringify(record.metadata ?? {}),
+          record.createdAt,
+          record.updatedAt,
+          record.supersededBy,
+          e ? new Uint8Array(e.buffer, e.byteOffset, e.byteLength) : null,
+        );
+      this.audit("put", record.id, contentSha(record));
+    });
     super.put(record);
-    const blob = record.embedding
-      ? new Uint8Array(record.embedding.buffer.slice(0), record.embedding.byteOffset, record.embedding.byteLength)
-      : null;
-    this.db
-      .prepare(
-        `INSERT INTO memories (id, content, kind, importance, source, provenance, actor,
-                               metadata_json, created_at, updated_at, superseded_by, embedding)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           content=excluded.content, kind=excluded.kind, importance=excluded.importance,
-           source=excluded.source, provenance=excluded.provenance, actor=excluded.actor,
-           metadata_json=excluded.metadata_json,
-           created_at=excluded.created_at, updated_at=excluded.updated_at,
-           superseded_by=excluded.superseded_by, embedding=excluded.embedding`,
-      )
-      .run(
-        record.id,
-        record.content,
-        record.kind,
-        record.importance,
-        record.source,
-        record.provenance,
-        record.actor,
-        JSON.stringify(record.metadata ?? {}),
-        record.createdAt,
-        record.updatedAt,
-        record.supersededBy,
-        blob,
-      );
-    if (this.auditEnabled) this.audit("put", record.id, contentSha(record));
   }
 
   override get(recordId: string): MemoryRecord | null {
@@ -259,24 +344,60 @@ export class SQLiteStore extends InMemoryStore {
   }
 
   override delete(recordId: string): boolean {
-    this.refreshIfStale();
-    const target = super.get(recordId);
-    const existed = super.delete(recordId);
-    if (existed) {
-      this.db.prepare("DELETE FROM memories WHERE id = ?").run(recordId);
-      if (this.auditEnabled) this.audit("delete", recordId, target ? contentSha(target) : AUDIT_GENESIS);
-    }
+    const existed = this.transaction(() => this.deleteRow(recordId));
+    if (existed) super.delete(recordId);
     return existed;
   }
 
+  private deleteRow(recordId: string): boolean {
+    const row = this.db.prepare(`SELECT ${COLUMNS}, NULL AS embedding FROM memories WHERE id = ?`).get(recordId) as unknown as
+      | Row
+      | undefined;
+    if (!row) return false;
+    this.db.prepare("DELETE FROM memories WHERE id = ?").run(recordId);
+    this.audit("delete", recordId, contentSha(rowToRecord(row)));
+    return true;
+  }
+
   override clear(): void {
+    this.transaction(() => {
+      this.db.exec("DELETE FROM memories");
+      this.audit("clear", "*", AUDIT_GENESIS);
+    });
     super.clear();
-    this.db.exec("DELETE FROM memories");
-    if (this.auditEnabled) this.audit("clear", "*", AUDIT_GENESIS);
+  }
+
+  override clearNamespace(namespace: string): number {
+    const ids = this.transaction(() =>
+      [...this.records.values()]
+        .filter((r) => r.metadata.namespace === namespace && this.deleteRow(r.id))
+        .map((r) => r.id),
+    );
+    for (const id of ids) super.delete(id);
+    return ids.length;
   }
 
   close(): void {
     this.db.close();
+  }
+}
+
+/** Python's json writes NaN and Infinity, which are not JSON. Read them as null: one odd number must not
+ * keep the whole store from opening. */
+function parseMetadata(text: string): Record<string, unknown> {
+  if (!text) return {};
+  const parse = (s: string): Record<string, unknown> => {
+    const value: unknown = JSON.parse(s);
+    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  };
+  try {
+    return parse(text);
+  } catch {
+    try {
+      return parse(text.replace(/"(?:[^"\\]|\\.)*"|-?\b(?:NaN|Infinity)\b/g, (m) => (m[0] === '"' ? m : "null")));
+    } catch {
+      return {};
+    }
   }
 }
 
@@ -294,11 +415,10 @@ function rowToRecord(row: Row): MemoryRecord {
     source: row.source,
     provenance: (row.provenance || "observation") as MemoryRecord["provenance"],
     actor: row.actor,
-    metadata: row.metadata_json ? JSON.parse(row.metadata_json) : {},
+    metadata: parseMetadata(row.metadata_json),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     supersededBy: row.superseded_by,
     embedding,
   };
 }
-

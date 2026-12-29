@@ -33,8 +33,13 @@ _STOP = {
     "oh", "well", "really", "very", "too", "also", "then", "than", "as", "if", "not", "what", "when",
     "how", "why", "who", "about", "from", "up", "out", "get", "got", "like", "good", "nice", "cool",
     "thanks", "thank", "please", "sure", "okay",
+    # Spanish
+    "para", "pero", "como", "esto", "esta", "este", "estos", "estas", "está", "están", "desde", "hasta",
+    "sobre", "entre", "cuando", "donde", "dónde", "porque", "también", "tambien", "vale", "bueno", "bien",
+    "gracias", "favor", "jaja", "jajaja", "hola", "claro", "genial", "perfecto", "todo", "nada", "algo",
+    "muy", "más", "ella", "ellos", "nosotros", "tiene", "hace", "hacer", "puede", "puedes", "sería",
 }
-_WORD = re.compile(r"[A-Za-z][A-Za-z'-]*")
+_WORD = re.compile(r"[^\W\d_](?:[^\W\d_]|['-])*")  # any alphabet: "producción" is a word too
 _HAS_DIGIT = re.compile(r"\d")
 _SENT_END = re.compile(r"[.!?]$")
 
@@ -109,25 +114,31 @@ class StructuralImportance(ContentImportance):
 
     _FIRST_PERSON = re.compile(
         r"\b(i'?m|i\s+am|my|mine|i\s+have|i'?ve|i\s+(?:prefer|like|love|hate|need|use|own|drive|speak|"
-        r"work|live)|i\s+was\s+born)\b",
+        r"work|live)|i\s+was\s+born|"
+        r"soy|tengo|prefiero|me\s+(?:gusta|llamo|encanta|molesta)|necesito|vivo|trabajo\s+(?:en|de|con)|"
+        r"mis?\s+\w{3,}|nac[ií]\s+en)\b",
         re.I,
     )
     _DURABLE = re.compile(
         r"\b(prefer|allergic|favou?rite|deadline|due|born|named|called|decided|always|never|must|"
-        r"require|policy|rule)\b",
+        r"require|policy|rule|"
+        r"al[eé]rgic[oa]|favorit[oa]|fecha\s+l[ií]mite|plazo|decidido|decidimos|decisi[oó]n|siempre|nunca|"
+        r"jam[aá]s|obligatorio|pol[ií]tica|regla|norma|prohibido)\b",
         re.I,
     )
-    _COPULA = re.compile(r"\b(is|are|was|were|named|called)\b", re.I)
+    _COPULA = re.compile(
+        r"\b(is|are|was|were|named|called|es|son|era|eran|fue|est[aá]|est[aá]n|se\s+llaman?)\b", re.I)
     _META = re.compile(
         r"\b(let'?s|let\s+me|can\s+you|could\s+you|should\s+we|shall\s+we|please|thanks|thank\s+you|"
-        r"sounds?\s+good|got\s+it|no\s+problem)\b",
+        r"sounds?\s+good|got\s+it|no\s+problem|por\s+favor|gracias|vamos\s+a|puedes|podr[ií]as|"
+        r"de\s+acuerdo|sin\s+problema)\b",
         re.I,
     )
 
     def score(self, text: str) -> int:
         text = (text or "").strip()
         base = super().score(text)
-        is_question = text.endswith("?")
+        is_question = text.endswith("?") or text.startswith("¿")
         boost = 0
         if self._FIRST_PERSON.search(text):
             boost += 1  # a fact about the user — the durable stuff an assistant must keep
@@ -156,7 +167,14 @@ _STANDING_RE = re.compile(
     r"every time you|whenever you|make sure (?:to|you)|remember to|don'?t forget to|"
     r"always (?:use|format|include|write|respond|reply|show|add|keep|put|start|end|answer|call)|"
     r"never (?:use|include|show|add|put|write|mention)|"
-    r"i (?:want|need|expect) you to (?:always|never|use|include)|you (?:should|must) always)\b",
+    r"i (?:want|need|expect) you to (?:always|never|use|include)|you (?:should|must) always|"
+    # Spanish: the same cues. A bare "siempre"/"nunca" describes habits, so it needs an instruction verb.
+    r"(?:a partir de|de|desde) ahora(?: en adelante)?|en (?:el futuro|adelante)|por defecto|"
+    r"cada vez que|recuerda (?:que|usar|poner|incluir)|no (?:te )?olvides|aseg[uú]rate de|"
+    r"siempre (?:usa|responde|contesta|escribe|incluye|pon|a[ñn]ade|muestra|empieza|termina|formatea)|"
+    r"(?:usa|responde|contesta|escribe|incluye|pon|a[ñn]ade) siempre|"
+    r"nunca (?:uses|respondas|incluyas|pongas|a[ñn]adas|escribas|muestres|menciones)|"
+    r"(?:quiero|necesito) que siempre)\b",
     re.I,
 )
 
@@ -166,7 +184,7 @@ def is_standing_instruction(text: str) -> bool:
     standing instructions, and assistant-voiced turns (role-prefixed chat records) are advice,
     not user directives — pinning those displaced real evidence in the BEAM A/B."""
     text = (text or "").strip()
-    if not text or text.endswith("?"):
+    if not text or text.endswith("?") or text.startswith("¿"):
         return False
     if text.lower().startswith(("assistant:", "system:")):
         return False

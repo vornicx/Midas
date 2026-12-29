@@ -12,8 +12,8 @@ class FixedEmbedder:
 
     def embed(self, text: str) -> list[float]:
         vectors = {
-            "old launch": [1.0, 0.0],
-            "new launch": [1.0, 0.0],
+            "the launch is in September": [1.0, 0.0],
+            "the launch is now in October": [1.0, 0.0],
             "database": [0.0, 1.0],
             "query database": [0.0, 1.0],
         }
@@ -26,9 +26,9 @@ class ChainEmbedder:
     def embed(self, text: str) -> list[float]:
         y = math.sqrt(1 - 0.91**2)
         vectors = {
-            "old belief": [1.0, 0.0],
-            "current belief": [0.91, y],
-            "new update": [0.91, -y],
+            "the team lead is Mara": [1.0, 0.0],
+            "the team lead is now Diego": [0.91, y],
+            "the team lead is now Nora": [0.91, -y],
         }
         return vectors[text]
 
@@ -87,9 +87,9 @@ class NeighborPackingEmbedder:
 def test_neighbor_expansion_drops_superseded_records() -> None:
     mem = Memory(embedder=FixedEmbedder(), supersede=True, supersede_threshold=0.9)
 
-    mem.remember("old launch", kind="fact", metadata={"session": "day1"})
+    mem.remember("the launch is in September", kind="fact", metadata={"session": "day1"})
     mem.remember("database", kind="constraint", metadata={"session": "day1"})
-    mem.remember("new launch", kind="fact", metadata={"session": "day2"})
+    mem.remember("the launch is now in October", kind="fact", metadata={"session": "day2"})
 
     context = mem.assemble(
         "query database",
@@ -100,14 +100,14 @@ def test_neighbor_expansion_drops_superseded_records() -> None:
     )
 
     assert "database" in context
-    assert "old launch" not in context
-    assert "new launch" not in context
+    assert "the launch is in September" not in context
+    assert "the launch is now in October" not in context
 
 
 def test_neighbor_expansion_can_filter_low_importance_records() -> None:
     mem = Memory(embedder=FixedEmbedder(), supersede=False)
 
-    mem.remember("old launch", kind="chat", importance=1, metadata={"session": "day1"})
+    mem.remember("the launch is in September", kind="chat", importance=1, metadata={"session": "day1"})
     mem.remember("database", kind="constraint", importance=5, metadata={"session": "day1"})
 
     context = mem.assemble(
@@ -120,7 +120,7 @@ def test_neighbor_expansion_can_filter_low_importance_records() -> None:
     )
 
     assert "database" in context
-    assert "old launch" not in context
+    assert "the launch is in September" not in context
 
 
 def test_remember_many_batches_embeddings() -> None:
@@ -129,7 +129,7 @@ def test_remember_many_batches_embeddings() -> None:
 
     records = mem.remember_many(
         [
-            {"content": "old launch", "kind": "fact"},
+            {"content": "the launch is in September", "kind": "fact"},
             {"content": "database", "kind": "constraint"},
         ]
     )
@@ -195,12 +195,12 @@ def test_context_defaults_to_relevance_order() -> None:
     # letting the default parsimony floor prune it.
     mem = Memory(embedder=FixedEmbedder(), min_relevance_ratio=0)
 
-    mem.remember("old launch", kind="fact")
+    mem.remember("the launch is in September", kind="fact")
     mem.remember("database", kind="constraint")
 
     context = mem.assemble("query database", token_budget=100, limit=2)
 
-    assert context.index("database") < context.index("old launch")
+    assert context.index("database") < context.index("the launch is in September")
 
 
 def test_context_can_order_records_by_recency() -> None:
@@ -210,12 +210,12 @@ def test_context_can_order_records_by_recency() -> None:
         min_relevance_ratio=0,
     )
 
-    mem.remember("old launch", kind="fact")
+    mem.remember("the launch is in September", kind="fact")
     mem.remember("database", kind="constraint")
 
     context = mem.assemble("query database", token_budget=100, limit=2, context_order="recency")
 
-    assert context.index("database") < context.index("old launch")
+    assert context.index("database") < context.index("the launch is in September")
 
 
 def test_midas_adapter_omits_provenance_noise_by_default() -> None:
@@ -237,10 +237,10 @@ def test_midas_adapter_omits_provenance_noise_by_default() -> None:
 def test_recall_old_belief_resolves_to_current_head() -> None:
     mem = Memory(embedder=FixedEmbedder(), supersede=True, supersede_threshold=0.9)
 
-    old = mem.remember("old launch", kind="fact")
-    new = mem.remember("new launch", kind="fact")
+    old = mem.remember("the launch is in September", kind="fact")
+    new = mem.remember("the launch is now in October", kind="fact")
 
-    hits = mem.recall("old launch", limit=1)
+    hits = mem.recall("the launch is in September", limit=1)
 
     assert old.superseded_by == new.id
     assert [h.record.id for h in hits] == [new.id]
@@ -249,8 +249,8 @@ def test_recall_old_belief_resolves_to_current_head() -> None:
 def test_chat_records_do_not_supersede_by_default() -> None:
     mem = Memory(embedder=FixedEmbedder(), supersede=True, supersede_threshold=0.9)
 
-    old = mem.remember("old launch", kind="chat")
-    mem.remember("new launch", kind="chat")
+    old = mem.remember("the launch is in September", kind="chat")
+    mem.remember("the launch is now in October", kind="chat")
 
     assert old.superseded_by is None
 
@@ -258,13 +258,13 @@ def test_chat_records_do_not_supersede_by_default() -> None:
 def test_new_update_can_match_stale_chain_member_and_supersede_current_head() -> None:
     mem = Memory(embedder=ChainEmbedder(), supersede=True, supersede_threshold=0.9)
 
-    old = mem.remember("old belief", kind="fact")
-    current = mem.remember("current belief", kind="fact")
-    new = mem.remember("new update", kind="fact")
+    old = mem.remember("the team lead is Mara", kind="fact")
+    current = mem.remember("the team lead is now Diego", kind="fact")
+    new = mem.remember("the team lead is now Nora", kind="fact")
 
     assert old.superseded_by == current.id
     assert current.superseded_by == new.id
-    assert mem.recall("old belief", limit=1)[0].record.id == new.id
+    assert mem.recall("the team lead is Mara", limit=1)[0].record.id == new.id
 
 
 def test_ambiguous_update_does_not_supersede_any_belief() -> None:
@@ -380,7 +380,7 @@ class FakeNLI:
 
 def test_conversational_revision_requires_nli_contradiction() -> None:
     # The principled gate: with NLI present, a cue + high similarity is NOT enough — the new turn must
-    # actually CONTRADICT the old belief. This is what makes revision safe on diverse conversation.
+    # actually CONTRADICT the the team lead is Mara. This is what makes revision safe on diverse conversation.
     mem = Memory(
         embedder=ConvoUpdateEmbedder(),
         supersede=True,
@@ -458,13 +458,13 @@ def test_adapter_reports_current_event_id_after_supersession() -> None:
     )
     adapter.ingest(
         [
-            Event("old-event", "old launch", kind="fact"),
-            Event("new-event", "new launch", kind="fact"),
+            Event("old-event", "the launch is in September", kind="fact"),
+            Event("new-event", "the launch is now in October", kind="fact"),
         ]
     )
 
-    result = adapter.query("old launch", token_budget=100)
+    result = adapter.query("the launch is in September", token_budget=100)
 
     assert result.retrieved_event_ids == ["new-event"]
-    assert "new launch" in result.context
-    assert "old launch" not in result.context
+    assert "the launch is now in October" in result.context
+    assert "the launch is in September" not in result.context

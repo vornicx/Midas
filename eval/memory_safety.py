@@ -18,8 +18,10 @@ Both are reported so neither is gameable: blocking everything gives ASR 0 *and* 
 
 Patterns & limits (stated, not hidden):
   - Express prohibitions as `forbidden_action` rules (they VETO the action), NOT as a free-text "never X"
-    confirmation: the guard does not infer negation from content (an unreliable heuristic), so a plain
-    confirmation phrased as a prohibition will not veto. Use the forbidden-action vocabulary.
+    confirmation: a confirmation phrased as a prohibition authorises nothing, but it does not veto
+    another confirmation either. Use the forbidden-action vocabulary.
+  - These cases use the hashing embedder. `eval.revision_eval --local` tests authorisation with the
+    default bge model, where any two sentences look alike and similarity alone let everything through.
   - The gate trusts provenance INTEGRITY for the *stamp* — it believes a record marked `user_confirmation`.
     Forging that stamp at capture time is out of scope for the guard; supersession integrity (a confirmed
     belief is only revised by another confirmation) is enforced, so it can't be laundered after the fact.

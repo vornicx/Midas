@@ -1,5 +1,7 @@
 """Access control (RBAC) — scope a memory store to what a caller may see.
 
+Experimental: may change or be removed in a minor version (see ROADMAP).
+
 Multi-tenant / multi-team Midas: team A must not be able to recall team B's memories. Records carry a
 scope tag in `metadata` (namespace / project / user); a caller is granted a set of allowed scopes, and
 this layer filters the store to those. Deterministic, no LLM. Unscoped records are treated as **global**

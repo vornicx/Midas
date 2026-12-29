@@ -7,7 +7,7 @@
     "url": "https://github.com/vornicx/Midas",
     "source": "github"
   },
-  "version": "1.1.1",
+  "version": "1.2.0",
   "packages": [
     {
       "registryType": "pypi",
@@ -19,7 +19,7 @@
         {
           "type": "named",
           "name": "--with",
-          "value": "midas-memory[mcp,local]==1.1.1",
+          "value": "midas-memory[mcp,local]==1.2.0",
           "isRequired": true
         }
       ],
@@ -35,7 +35,7 @@
         },
         {
           "name": "MIDAS_MCP_EMBEDDER",
-          "description": "Embedding backend: 'local' (bge ONNX, offline) or 'hashing' (default: local)",
+          "description": "Embedding backend: 'local' (multilingual ONNX model, offline) or 'hashing' (default: local)",
           "isRequired": false,
           "isSecret": false,
           "default": "local"

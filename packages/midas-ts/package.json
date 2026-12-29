@@ -1,11 +1,11 @@
 {
   "name": "midas-memory-mcp",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Midas — local-first, source-traceable agent memory over MCP (TypeScript port, experimental). No LLM at ingest or query.",
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=22.5"
+    "node": ">=22.13"
   },
   "bin": {
     "midas-mcp": "dist/bin/midas-mcp.js"
@@ -33,11 +33,11 @@
     "llm"
   ],
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.0.0",
-    "zod": "^3.23.0"
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "typescript": "^5.5.0",
-    "@types/node": "^22.0.0"
+    "typescript": "~5.9.3",
+    "@types/node": "^22.19.0"
   }
 }

@@ -12,7 +12,8 @@ while the raw turn gets buried under irrelevant chatter.
 
 Run:  uv run --no-sync python examples/distillation_demo.py
       Install the `local` extra (`pip install -e ".[local]"`) for real semantic embeddings;
-      otherwise it falls back to the offline hashing embedder (the gap is smaller but still visible).
+      it is needed for the effect: the offline hashing embedder only matches shared words, and this
+      query shares none with either version, so both lists come out empty.
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ def build_embedder():
     try:
         from midas import LocalEmbedder
 
-        return LocalEmbedder(), "local semantic (bge-base)"
+        return LocalEmbedder(), "local semantic model"
     except Exception as exc:  # fastembed not installed
         print(f"(local embedder unavailable: {exc}; using offline hashing)\n", file=sys.stderr)
         return HashingEmbedder(), "offline hashing (lexical)"

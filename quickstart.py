@@ -10,7 +10,7 @@ from midas import Memory
 from midas.guard import decide_memory_use
 from midas.state import memory_state
 
-# Zero-setup: in-memory store + offline hashing embedder. supersede=True so revised beliefs replace stale.
+# Zero-setup: in-memory store + the best embedder installed. supersede=True so revised beliefs replace stale.
 mem = Memory(supersede=True)
 
 # 1) Remember turns/facts. `kind` + `importance` (1-5) feed the relevance x importance x recency blend;

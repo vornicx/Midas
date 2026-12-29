@@ -281,7 +281,7 @@ def main() -> None:
 
     trace_rows: list[dict] | None = [] if args.trace else None
     base = _run_policy_multi(make_adapter, samples, budget=budget, policy="none", frac=1.0, seed=args.seed)
-    print(f"| none | 100% | " + " | ".join(_fmt(base[c]) for c in cols) + " |")
+    print("| none | 100% | " + " | ".join(_fmt(base[c]) for c in cols) + " |")
     for frac in fractions:
         for policy in ("value", "fifo", "random"):
             m = _run_policy_multi(make_adapter, samples, budget=budget, policy=policy, frac=frac,

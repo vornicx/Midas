@@ -48,9 +48,12 @@ bet, and that bet is what makes it cheap, private, and trustworthy:
   so there's no extraction step that can silently hallucinate a "fact" you never said.
 - **It stays current on its own.** Typed belief revision supersedes the old value instead of piling up
   duplicates; selective forgetting keeps it bounded — all with no LLM.
-- **It's safe to build on.** A provenance **guard** lets memory inform planning but **blocks
-  memory-justified external or destructive actions** unless you explicitly confirmed them — and a
-  *superseded* memory can't authorize an action at all.
+- **It can stop the agent, not just advise it.** With `midas init --guard`, Claude Code, Codex, Gemini CLI and Copilot CLI ask
+  Midas before each command: one that breaks a rule you saved is **blocked**, one that would lose something you did
+  not ask to lose **waits for your OK**, and what it deletes can be brought back with `midas undo`. A *superseded*
+  memory can't authorize an action at all.
+- **It works in your language.** The default model is multilingual. In Spanish, the memory that answers is among
+  the first ten 70% of the time; with the previous version it was 42%.
 - **One file, many tools.** Point Claude Code, Cursor, and your chat app at one SQLite file and they
   share one live memory.
 - **Proven, not asserted.** Every claim has a reproducible benchmark — *including the experiments that
@@ -84,7 +87,7 @@ safely** and **resume from cleanly** — which is where similarity search alone 
 
 | You ask… | Midas answers with | Why top-k recall can't |
 |---|---|---|
-| *"Can I run this destructive migration?"* | **Guard**: allowed only if **you** confirmed it, and only if that confirmation is still current | provenance + currency aren't a similarity match |
+| *"Can I run this destructive migration?"* | **Guard**: allowed only if **you** confirmed *that* action, and only if that confirmation is still current | provenance + currency aren't a similarity match |
 | *"What's the current state of project Apollo?"* | **`memory_state`**: the live, non-superseded decisions / constraints / facts | a broad "current state" query matches no single turn |
 | *"What changed since our last session?"* | **`memory_diff`**: beliefs added, and beliefs revised (old → new) | "what's new" isn't a content query at all |
 | *"How do I speed up the transactions list?"* | the **prior fix** resurfaces, so the agent doesn't re-diagnose it | — |
@@ -95,7 +98,9 @@ detection/precision** (live contradictions between agents found without over-fla
 **memory-safety** across scripted multi-session projects. The safety eval blocks **10 / 10 adversarial attacks** (ASR
 **0.00**) — including a planted confirmation next to a prohibition, a confirmation for a *different* action,
 a provenance-laundering supersession, and a cross-namespace approval — with **no over-blocking** (benign-pass
-**1.00**). Deterministic, $0, no LLM. **Reproduce every number with one command:**
+**1.00**). Those scenarios use the offline hashing embedder; [`eval.revision_eval`](BENCHMARKS.md#belief-revision-and-authorisation-with-the-default-model)
+tests revision and authorisation in English and Spanish with the default model too. Deterministic, $0, no LLM.
+**Reproduce every number with one command:**
 
 ```bash
 uv run python -m eval.benches      # the whole governance suite — or `midas bench` from a checkout
@@ -109,7 +114,7 @@ pulled into context) on the **full public sets**, vs a recency-window baseline:
 | Benchmark (full set) | baseline | **Midas** |
 |---|---:|---:|
 | **LongMemEval-`s`** — 500 questions, 246,750 turns | 0.01 | **0.92** |
-| **LoCoMo** — 10 conversations, n=1,540 | 0.05 | **0.73** |
+| **LoCoMo** — 10 conversations, n=1,540 | 0.05 | **0.79** |
 | **BEAM** — frontier benchmark, 100K → **10M tokens** | 0.00 | **0.56 → 0.32** |
 
 And the cross-system metric, **judged answer-rate** (same gpt-4o judge the leaderboards use):
@@ -119,10 +124,14 @@ And the cross-system metric, **judged answer-rate** (same gpt-4o judge the leade
 | LongMemEval-`s` (gpt-4o reader, ties LLM-ingest SOTA at **$0 ingest**) | — | **0.84** |
 | BEAM-100K (gpt-4o judge, raw-turn floor, $0 ingest) | 0.05 | **0.40** |
 
+LoCoMo is measured with the current default model; the other rows, with the one before 1.2 (bge-base).
+Most agents read only the first few memories, so we measure
+[their order](BENCHMARKS.md#ranking--is-the-answer-among-the-first-hits) too.
+
 All of it at **0 LLM calls, $0, and 0 data egress** at ingest. Full numbers, per-category breakdowns,
 reproduce commands, and the head-to-head vs Mem0/Zep/Mastra are in **[BENCHMARKS.md](BENCHMARKS.md)**.
 
-> **Eval-first means we publish the misses too.** Hybrid retrieval, reranking, thread-diversification,
+> **Eval-first means we publish the misses too.** Hybrid retrieval, thread-diversification,
 > dual-granularity indexing, and *naive distillation* were all measured to **not** help (or to hurt) and
 > are documented as such. That honesty is the point — see BENCHMARKS.md and
 > [`docs/frontier-2026.md`](docs/frontier-2026.md).
@@ -145,7 +154,58 @@ contents). Paste it into a bug report, or let another agent verify the setup wit
 `midas init` creates **one shared memory** (`~/.midas/memory.sqlite3`) and points the MCP clients it
 detects — **Claude Code, Codex, Grok Build, Cursor, Claude Desktop, Windsurf, VS Code, Gemini CLI,
 Cline, Zed** — at it. So all your agents read and write the **same** memory, autonomously, with no
-per-client paths to keep in sync.
+per-client paths to keep in sync. An existing `midas` entry keeps the settings you added by hand
+(`--force` resets it), and every config file is backed up before the first change.
+
+### Stop commands that break your rules
+
+```bash
+midas init --guard                  # Claude Code, and Codex, Gemini CLI and Copilot CLI if you have them
+midas init --guard --claude-hook    # also remember what you type in Claude Code
+```
+
+From then on they ask Midas before every command, file edit and MCP call:
+
+| The agent is about to… | Midas |
+|---|---|
+| do something a saved rule forbids (*"never force-push to main"*) | **blocks it** and quotes the rule |
+| do something you once ruled out in a chat (*"always pnpm, never npm install"*) | **asks you**, quoting your words |
+| destroy or publish something you did not ask for (`rm -rf`, `DROP TABLE`, `npm publish`, force push, `terraform destroy`…) | **asks you** first |
+| do something you told it not to do in this session | **asks you**, quoting your words |
+| anything else, something destructive you did ask for, or something that would lose nothing | stays silent |
+
+- **It looks inside scripts.** `npm run reset`, `make deploy`, `./clean.sh` or a git alias are judged by what they run.
+- **It checks what is at stake.** `git reset --hard` on a clean tree goes through. On a dirty one the question says
+  *"1 file with uncommitted changes: src/api.py"*.
+- **You can undo.** Files, uncommitted changes, branches, commits and stashes are copied before a command deletes them,
+  and kept for a week: `midas undo` lists them, `midas undo last` brings the latest back.
+- **You can see it and tune it.** `midas guard` shows what it has done, `midas guard rules` how it reads each rule,
+  `midas guard test "docker compose down -v"` what it would say, and `midas guard allow "docker compose down*"` makes an
+  exception. Only you can make one: if the agent tries, you are asked.
+
+It reads **what you typed** from the session itself, so text written by the agent, a tool or another agent
+never counts as your approval. Silence is not permission: your client's own prompts still apply. It adds
+about 0.2–0.45 s per command, uses no model and works offline, in English and Spanish. Codex and Gemini CLI cannot show
+a question of Midas's, so there the agent is told to ask you in the chat. Codex runs a new hook only after you
+trust it in `/hooks`.
+
+**It is a safety net, not a sandbox.** It compares words. In 120 delicate situations in real projects, written by someone who
+had never seen the code, it was exactly right in 86%. It let 11% of the dangerous ones through and asked needlessly in 10% of the
+harmless ones ([how it was measured](BENCHMARKS.md#the-command-guard)). Keep your backups and permissions.
+`--guard strict` also stops the commands if Midas itself fails to answer (not in Gemini CLI, which has no way to).
+
+### The model, and stores from earlier versions
+
+The default model is **multilingual** and is downloaded once (about 430 MB with the reranker). A store
+created before 1.2 keeps the model it was written with. To move it to the current one, which finds more,
+above all outside English, close your clients and run:
+
+```bash
+midas reindex                 # re-embeds the memories; their text, dates and links do not change
+```
+
+Memories embedded by one model cannot be searched with another, so `midas doctor` warns when the
+store and your clients disagree. Once downloaded, the model is loaded without contacting the network.
 
 `midas-mcp` starts one local worker per SQLite database and connects all compatible sessions to it.
 Stdio clients launch a small relay. The worker loads the memory engine on its first tool call and
@@ -186,12 +246,14 @@ midas import --from codex-memory "/path/to/codex/memories_v2" --apply --select P
 
 `--select` can be repeated. Use `--into DIRECTORY` to choose another target repo or `--json` for
 a machine-readable preview. Both Codex memory directories work. Imported records keep the source
-file and line, use observation provenance, and deduplicate within the target repository. Set
-`MIDAS_MCP_EMBEDDER` to the mode used by your clients if they use a custom model or hashing.
+file and line, use observation provenance, and deduplicate within the target repository. Imports use
+the model your clients are configured with; `MIDAS_MCP_EMBEDDER` overrides it.
 
 For automatic capture while sessions are open, run **`midas init --claude-hook --codex-hook`**.
 Each flag enables the respective client. The hooks offer new user prompts to the local shared
-worker, where the existing capture policy decides what to keep. Codex requires you to trust the
+worker, where the existing capture policy decides what to keep. With the Claude Code hook, Midas also checks
+confirmations: when the agent stores something as confirmed by you, it looks for the message in which you
+said it. If there is none, the memory is kept as an observation and cannot authorise an action. Codex requires you to trust the
 installed hook in `/hooks`. Rerun `midas init --claude-hook` to migrate an older SessionEnd hook.
 
 <details>
@@ -217,7 +279,7 @@ by default — no path needed. The universal block:
 | **Cline** | `cline_mcp_settings.json` in VS Code global storage — `midas init` writes it |
 | **Zed** | `settings.json` → `context_servers` — `midas init` writes it |
 | **Anything else** | point it at command `midas-mcp` |
-| **No Python** | `npx -y midas-memory-mcp` — the [TypeScript port](packages/midas-ts) (experimental; semantic embeddings via optional `@huggingface/transformers`) |
+| **No Python** | `npx -y midas-memory-mcp` — the [TypeScript port](packages/midas-ts) (experimental). Matches words only; for semantic search run `npx -y -p midas-memory-mcp -p @huggingface/transformers midas-mcp` |
 
 Override per client with env: **`MIDAS_MCP_DB`** (default `~/.midas/memory.sqlite3`; `:memory:` = ephemeral)
 · `MIDAS_MCP_MAX_RECORDS` · `MIDAS_MCP_MIN_IMPORTANCE` · `MIDAS_MCP_NAMESPACE`.
@@ -231,8 +293,12 @@ Override per client with env: **`MIDAS_MCP_DB`** (default `~/.midas/memory.sqlit
 facts/decisions/preferences/constraints/corrections*). The agent captures freely; **Midas decides what's
 kept** — it scores importance (no LLM), drops trivia, skips duplicates, revises stale beliefs, and forgets
 the low-value tail to stay bounded. Before any memory-justified external or destructive action, the agent
-calls `check_memory_use` and is **blocked unless you confirmed it** (and that confirmation is still
-current).
+calls `check_memory_use`, which **refuses unless you confirmed it**: the confirmation must be current and
+mention everything the action does, so approval to drop the staging database does not cover production.
+
+When a memory replaces an older one, the agent can name it (`supersedes`). Otherwise Midas retires the
+old value only when both texts clearly describe the same thing. If in doubt it keeps both, and
+`memory_conflicts` reports them.
 
 ### One memory, many clients
 
@@ -271,11 +337,14 @@ an existing store containing only legacy hashing vectors keeps using hashing for
 state + changes + open loops + conflicts), `memory_state` (current project state), `memory_diff`
 (what changed since), `memory_conflicts` (live beliefs that contradict each other, ranked),
 `open_loops` / `remember_commitment` / `close_loop` (promised work that survives sessions),
-`check_memory_use` (guard), `memory_policy`, `maintain` (TTL + dedup + forgetting, returns a deletion
-audit), `stats`, `forget` (chain-safe), `forget_matching` (topic-level erasure, dry-run by default),
+`check_memory_use` (guard), `check_forbidden_action` / `remember_code` / `project_state` (typed coding
+memory and rules), `audit_use` (why a use was allowed or blocked), `inspect_memory` (one belief's history),
+`memory_policy`, `maintain` (TTL + dedup + forgetting, returns a deletion
+audit), `stats`, `forget` (chain-safe), `forget_matching` (topic-level erasure, dry-run by default; lists
+related memories it leaves alone),
 `forget_all`. Prompts: `memory_session`, `distill`.
 
-**Env:** `MIDAS_MCP_DB` · `MIDAS_MCP_EMBEDDER` (`local` / `hashing` / `multilingual` / any fastembed id) ·
+**Env:** `MIDAS_MCP_DB` · `MIDAS_MCP_EMBEDDER` (`local` / `hashing` / any fastembed id) ·
 `MIDAS_MCP_MAX_RECORDS` · `MIDAS_MCP_MIN_IMPORTANCE` · `MIDAS_MCP_NAMESPACE` (`=auto` → per-project scope) · `MIDAS_MCP_ANN=1` (sub-linear
 IVF for huge stores) · `MIDAS_MCP_SUPERSEDE` · `MIDAS_MCP_NLI=1` (NLI-gated revision) ·
 `MIDAS_MCP_AUTO_MAINTAIN=<min>` (idle-time upkeep) · `MIDAS_MCP_PINNED` (pin standing directives) ·
@@ -287,8 +356,8 @@ IVF for huge stores) · `MIDAS_MCP_SUPERSEDE` · `MIDAS_MCP_NLI=1` (NLI-gated re
 ### Troubleshooting
 
 Something not wired right? **`midas doctor`** is the one-command diagnosis — it checks `midas-mcp` is on
-`PATH`, that your store opens, whether the local embedder is available, and which clients are actually
-wired, with a fix hint per failed check. It reads config paths and versions only — **no memory contents**,
+`PATH`, that your store opens, whether the embedding model is downloaded and matches the stored vectors,
+and which clients are actually wired, with a fix hint per failed check. It reads config paths and versions only — **no memory contents**,
 so its output is safe to paste into a bug report.
 
 ```bash
@@ -301,6 +370,10 @@ midas status          # what's wired + the store's record count
 | Client says **"command not found"** | GUI apps don't inherit your shell `PATH`. Use the absolute path from `which midas-mcp` in the client config. |
 | **Recall feels weak / lexical** | The offline hashing embedder is in use. Install the local embedder: `uv tool install "midas-memory[mcp,local]"` (or `pip install "midas-memory[local]"`). `midas doctor` flags this. |
 | A client **doesn't see** another's memory | Confirm both point at the same store — `midas status` shows the path; the wiring receipt (`midas status --json`) shows each client's exact command + env. |
+| **Nothing is recalled after changing the model** | Old memories still carry the previous model's vectors. Close your clients and run `midas reindex`. |
+| **Poor recall in Spanish or another language** | The store was created before 1.2 and still uses an English-only model. Close your clients and run `midas reindex`. |
+| **The guard asks about something you did approve** | Say what may be done and to what ("delete the old exports folder") instead of "go ahead". It never treats a vague yes as covering more than the last question. For something you do all the time, `midas guard allow "…"`. |
+| **A command deleted something it should not have** | `midas undo` lists what the guard copied in the last week. It covers `rm`, `find -delete` and git; not databases, nor more than 200 MB or 2,000 files at once. |
 | **MCP server won't start** | The SDK is installed but the `[mcp]` extra isn't — `pip install "midas-memory[mcp]"`. `midas doctor` calls this out specifically. |
 
 Still stuck? Open a [bug report](https://github.com/vornicx/Midas/issues/new?template=bug_report.yml)
@@ -313,7 +386,7 @@ Still stuck? Open a [bug report](https://github.com/vornicx/Midas/issues/new?tem
 ```python
 from midas import Memory, LocalEmbedder
 
-mem = Memory(embedder=LocalEmbedder())   # fully local. (Or Memory() for a zero-setup offline embedder.)
+mem = Memory(embedder=LocalEmbedder())   # fully local. A bare Memory() does this when the extra is installed.
 
 mem.remember("Decision: the primary database is PostgreSQL.", kind="constraint", importance=5)
 mem.remember("The launch date moved to September 14.", kind="fact", importance=5)
@@ -348,7 +421,7 @@ mem.recall("when is the launch?", as_of=1_700_000_000)   # bitemporal: "what did
 mem.forget_matching("the user's home address", dry_run=True)
 mem.forget_matching("the user's home address")
 
-# Back LangGraph's long-term memory with Midas:
+# Back LangGraph's long-term memory with Midas (experimental):
 from midas.integrations.langgraph_store import MidasStore
 store = MidasStore(); store.put(("user", "123"), "pref", {"text": "prefers dark mode"})
 ```
@@ -360,7 +433,7 @@ store = MidasStore(); store.put(("user", "123"), "pref", {"text": "prefers dark 
 ## See &amp; control your memory — `midas inspect`
 
 Most memory is a black box of LLM-rewritten facts. Midas is **glass-box**: run a **local** inspector over
-your store and see exactly what your agent remembers, why, and from what source — then correct, pin, or
+your store and see exactly what your agent remembers, why, and from what source — then correct or
 forget it.
 
 ```bash
@@ -372,7 +445,7 @@ midas inspect --db ~/.midas/memory.sqlite3      # opens http://localhost:7777 �
   each kind and provenance color-coded *consistently across every view* (a fixed categorical palette,
   validated for colorblind-safe contrast in both themes — never color-only, every value keeps its label).
 - **Browse + search** every memory (verbatim, with provenance + source), filterable by kind, provenance,
-  and sort order.
+  and sort order. **Correct** one in place: the old text stays in its history.
 - **Belief history + time-travel** — what you believed, what it superseded, and when.
 - **Project state** (decisions / bugs / forbidden) and **what changed** since a date.
 - **Governance** — would memory authorize an action, and why (the audit trail); **forget** with a receipt.
@@ -429,6 +502,7 @@ conflict handling, failure traces, and the verbatim MCP policy are in
 python -m eval.runner --dataset longmemeval --variant s --local --midas-no-rerank --max-questions 40
 python -m eval.runner --dataset beam --beam-tier 100K --local --dumb-reader   # frontier benchmark
 python -m eval.continuity                                                      # Agent Continuity Bench
+python -m eval.revision_eval --local                                           # revision + approval, default model
 ```
 
 ## Privacy & license

@@ -16,6 +16,11 @@ class ProjectScope:
 
 
 def git_output(directory: str | Path, *args: str) -> str:
+    return ask_git(directory, *args) or ""
+
+
+def ask_git(directory: str | Path, *args: str) -> str | None:
+    """What git prints, or None when it fails: "no changes" and "no idea" are different answers."""
     # An MCP worker inherits the first launcher's environment. Its Git overrides must not select
     # the repository for all later clients.
     env = {key: value for key, value in os.environ.items()
@@ -25,9 +30,9 @@ def git_output(directory: str | Path, *args: str) -> str:
             ["git", *args], cwd=directory, env=env, capture_output=True,
             encoding="utf-8", errors="surrogateescape", timeout=2,
         )
-        return result.stdout.rstrip("\r\n") if result.returncode == 0 else ""
+        return result.stdout.rstrip("\r\n") if result.returncode == 0 else None
     except (OSError, subprocess.SubprocessError, ValueError):
-        return ""
+        return None
 
 
 def project_scope(directory: str | Path) -> ProjectScope:

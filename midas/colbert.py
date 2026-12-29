@@ -1,5 +1,7 @@
 """ColBERT late-interaction reranking via fastembed (ONNX, no torch).
 
+Experimental: may change or be removed in a minor version (see ROADMAP).
+
 A bi-encoder scores a query and a document each as ONE vector; ColBERT keeps a vector per TOKEN and
 scores by MaxSim — for every query token, the best-matching document token, summed. That token-level
 matching is sharper on exact entities (dates, codes, identifiers) than bi-encoder cosine, and

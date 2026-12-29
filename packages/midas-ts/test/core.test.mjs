@@ -1,9 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdtempSync } from "node:fs";
 
 import {
   Memory,
@@ -14,6 +12,7 @@ import {
   structuralImportance,
   decideMemoryUse,
 } from "../dist/index.js";
+import { tempDir } from "./helpers.mjs";
 
 test("hashing embedder is bit-comparable with the Python implementation", () => {
   const fixture = JSON.parse(readFileSync(new URL("./parity_fixture.json", import.meta.url), "utf8"));
@@ -42,7 +41,7 @@ test("min_relevance_ratio prunes hits far below the top hit (default 0.3)", asyn
   await mem.remember("completely unrelated quarterly parking rota", { kind: "note", importance: 3 });
   const hits = await mem.recall("when is the launch date?", { limit: 5 });
   assert.ok(hits.every((h) => h.relevance >= 0.3 * hits[0].relevance));
-  const all = await mem.recall("when is the launch date?", { limit: 5, minRelevanceRatio: 0 });
+  const all = await mem.recall("when is the launch date?", { limit: 5, minRelevanceRatio: 0, minRelevance: 0 });
   assert.equal(all.length, 2);
 });
 
@@ -120,13 +119,17 @@ test("importance scoring separates facts from filler", () => {
   assert.ok(structuralImportance("I prefer all answers in metric units.") >= 3);
 });
 
-test("SQLiteStore persists across reopen and shares writes live across connections", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "midas-ts-"));
-  const db = join(dir, "mem.db");
-  const a = new Memory({ store: new SQLiteStore(db) });
+test("SQLiteStore persists across reopen and shares writes live across connections", async (t) => {
+  const db = join(tempDir(t), "mem.db");
+  const open = (path) => {
+    const store = new SQLiteStore(path);
+    t.after(() => store.close());
+    return store;
+  };
+  const a = new Memory({ store: open(db) });
   await a.remember("decision: queue runs on Redis Streams", { kind: "fact", importance: 5 });
 
-  const b = new Memory({ store: new SQLiteStore(db) });
+  const b = new Memory({ store: open(db) });
   const hits = await b.recall("what does the queue run on?", { limit: 1 });
   assert.match(hits[0].record.content, /Redis Streams/);
 

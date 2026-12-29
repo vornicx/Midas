@@ -17,7 +17,6 @@ Run (needs an OpenRouter key; ~$1 for a few conversations):
 from __future__ import annotations
 
 import argparse
-import os
 
 from midas import HTTPDistiller, LocalEmbedder, Memory, StructuralImportance
 

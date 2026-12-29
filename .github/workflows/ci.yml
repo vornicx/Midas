@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python: ["3.11", "3.12"]
+        python: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,6 +20,40 @@ jobs:
         run: pip install ".[all,dev,encrypted]"
       - name: Run the suite
         run: python -m pytest -q
+      - name: Run the governance benches
+        run: python -m eval.benches
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff
+      - name: Syntax errors, undefined and unused names
+        run: ruff check --select E9,F .
+
+  # The TypeScript port opens the same databases, so its tests also check them against Python.
+  test-ts:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/midas-ts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install ../..
+      - run: npm ci
+      - name: Build and test
+        run: npm test
+        env:
+          MIDAS_TEST_PYTHON: python
 
   # The client-wiring code is full of per-OS paths (Claude Desktop, VS Code, Zed live in three
   # different places) — exercise it where those branches actually run. Core + MCP only: the heavy

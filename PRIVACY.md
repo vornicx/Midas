@@ -1,6 +1,6 @@
 # Midas — Privacy Policy
 
-_Last updated: 2026-11-24_
+_Last updated: 2026-12-28_
 
 Midas is a **local-first** memory connector. It is designed so that your data never leaves your own
 computer. This policy describes exactly what Midas does and does not do with your data.
@@ -10,6 +10,17 @@ computer. This policy describes exactly what Midas does and does not do with you
 Midas stores the text you (or Claude on your behalf) choose to remember — facts, decisions,
 preferences, constraints, and conversation turns — together with derived metadata (a vector
 embedding, an importance score, timestamps, a `kind` label, and a session id).
+
+If you turn on the client hooks (`midas init --guard` or `--claude-hook`), Midas also reads, on your machine, the
+record of the current session, to see what you asked for, and the scripts and git state of the project a command runs in. The
+guard stores none of the conversation. Next to the memory store it keeps, readable only by you:
+
+- `undo/`: copies of files a command was about to delete or overwrite, **which may include secrets such as `.env`**, and the
+  command itself. They are removed after 7 days. `MIDAS_GUARD_UNDO_DAYS` changes that; `0` keeps no copies.
+- `guard.log`: when it objected, why, and in which folder. No command lines.
+- `guard.json`: the exceptions you made.
+
+`midas uninstall --purge` deletes all of it.
 
 ## Where it is stored
 
@@ -27,7 +38,7 @@ prompts, embeddings, or usage. There is no sign-up and no API key.
 - **No memory data is ever transmitted over the network.** Capture, recall, forgetting, and context
   assembly all run entirely offline using local computation.
 - The only outbound network activity is **infrastructure, not your data**:
-  - One-time download of the open-source embedding model (BGE ONNX, from Hugging Face) the first
+  - One-time download of the open-source embedding and reranking models (from Hugging Face) the first
     time the `local` embedding backend is used. Select the `hashing` backend to avoid this entirely.
   - Package installation and user-initiated updates through a package manager.
   - A request to PyPI for public Midas version metadata. Automatic checks are cached for 24 hours

@@ -80,10 +80,25 @@ def _start_worker(db: str, endpoint: Path) -> subprocess.Popen:
     # Detach from the MCP client and its pipes so other sessions survive that client's exit.
     detach = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} \
         if os.name == "nt" else {"start_new_session": True}
-    return subprocess.Popen(
-        [sys.executable, "-P", "-m", "midas_mcp", str(endpoint)], cwd=endpoint.parent, env=env,
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **detach,
-    )
+    # Keep the last run's diagnostics: a detached worker has no terminal to complain to.
+    with _worker_log(endpoint).open("wb") as log:
+        return subprocess.Popen(
+            [sys.executable, "-P", "-m", "midas_mcp", str(endpoint)], cwd=endpoint.parent, env=env,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log, **detach,
+        )
+
+
+def _worker_log(endpoint: Path) -> Path:
+    return endpoint.with_suffix(".log")
+
+
+def _last_error(endpoint: Path) -> str:
+    """The worker's final line, normally the exception that stopped it."""
+    try:
+        lines = _worker_log(endpoint).read_text(encoding="utf-8", errors="replace").strip().splitlines()
+    except OSError:
+        return ""
+    return f" {lines[-1].strip()} (full log: {_worker_log(endpoint)})" if lines else ""
 
 
 def connect(db: str | None = None, *, capture: bool = False) -> socket.socket:
@@ -119,6 +134,8 @@ def connect(db: str | None = None, *, capture: bool = False) -> socket.socket:
             if sock is not None and not ready:
                 sock.close()
 
+        if worker is not None and worker.poll():
+            break  # It exited with an error; starting it again would only repeat it until the deadline.
         if not capture and (worker is None or worker.poll() is not None):
             # Only the current worker publishes an endpoint. The startup lock prevents a wave of
             # simultaneous clients from spawning Python interpreters while that endpoint appears.
@@ -133,7 +150,7 @@ def connect(db: str | None = None, *, capture: bool = False) -> socket.socket:
                                and not endpoint.exists()):
                             time.sleep(0.05)
         time.sleep(0.05)
-    raise RuntimeError("Midas could not start its local worker.")
+    raise RuntimeError("Midas could not start its local worker." + _last_error(endpoint))
 
 
 def _relay(sock: socket.socket) -> None:
@@ -172,6 +189,8 @@ def _capture_prompt() -> None:
         db = base64.urlsafe_b64decode(args.db_encoded).decode() if args.db_encoded else None
         payload = json.loads(sys.stdin.buffer.read(MAX_MESSAGE_BYTES))
         event = {field: payload[field] for field in ("prompt", "session_id", "cwd")}
+        if isinstance(payload.get("transcript_path"), str):
+            event["transcript_path"] = payload["transcript_path"]
         event.update(client=args.capture_prompt, namespace="auto" if args.project_scoped else "")
         message = json.dumps(event, ensure_ascii=False).encode() + b"\n"
         prompt = event["prompt"]
@@ -183,7 +202,31 @@ def _capture_prompt() -> None:
         print(f"[midas-mcp] prompt capture unavailable: {type(exc).__name__}", file=sys.stderr)
 
 
+def _guard() -> None:
+    """The hook before each tool call. Prints a decision only when it objects."""
+    import argparse
+    import base64
+
+    parser = argparse.ArgumentParser()
+    from midas.guard_clients import CLIENTS
+
+    parser.add_argument("--guard", choices=CLIENTS, required=True)
+    parser.add_argument("--db-encoded")
+    parser.add_argument("--project-scoped", action="store_true")
+    args = parser.parse_args()
+    from midas.enforce import check_call, hook_output
+
+    db = base64.urlsafe_b64decode(args.db_encoded).decode() if args.db_encoded else None
+    payload = json.loads(sys.stdin.buffer.read())
+    output = hook_output(check_call(payload, db=memory_db(db), scoped=args.project_scoped, client=args.guard), args.guard)
+    if output:
+        sys.stdout.buffer.write(output.encode())
+
+
 def main() -> None:
+    if "--guard" in sys.argv[1:]:
+        _guard()
+        return
     if "--capture-prompt" in sys.argv[1:]:
         _capture_prompt()
         return

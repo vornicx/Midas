@@ -8,6 +8,85 @@ breaking changes only land in a major. Format loosely follows
 
 ## [Unreleased]
 
+## [1.2.0]
+
+### Added
+- **`midas init --guard`: Midas can stop the agent**, in Claude Code, Codex, Gemini CLI and Copilot CLI. Before each command, edit or MCP call, a hook blocks
+  what a saved rule forbids and asks about anything destructive the user did not request. It reads what the
+  user typed from the session, never what the agent wrote. On 120 unseen situations in real projects:
+  86% exact, 11% of the dangerous ones missed, 10% needless questions. It also asks about what you ruled out for good in an earlier
+  chat ("always pnpm, never npm install"). See BENCHMARKS, "The command guard".
+- **The guard looks inside scripts**: npm, pnpm, yarn and bun scripts, make and just targets, shell, Python and JavaScript
+  files, git aliases, fastlane lanes, SQL files. Nothing is run to find out.
+- **It asks only if something would be lost**, and says what: it checks git and the disk first.
+- **`midas undo`** brings back files, uncommitted changes, branches, commits and stashes that a command deleted in the
+  last week.
+- **`midas guard`**: status, how it reads each rule, `test`, `log`, and `allow` for exceptions. A question you
+  answered yes to in Claude Code is not asked again in that session for the same command and the same loss.
+- **Confirmations are checked.** With `midas init --claude-hook`, a memory stamped `user_confirmation` needs a
+  message from the user behind it (`confirmed_by`). Without one it is stored as an observation.
+- `midas doctor` says when a store could move to a better model.
+
+### Changed
+- **The default model is multilingual** (`snowflake-arctic-embed-m-v2.0`, with a multilingual reranker). It finds
+  more: recall@10 on LoCoMo goes from 0.64 to 0.73 in English and from 0.42 to 0.70 in Spanish. On
+  LongMemEval, in English, it ties with the previous one (BENCHMARKS, "Ranking"). New stores use it.
+  **Existing stores keep their model until you run `midas reindex`.** `MIDAS_MCP_EMBEDDER=multilingual` now means the same as
+  `local`. It takes more memory than before (about 1.1 GB against 0.8 GB while in use).
+- **Importance no longer outranks the answer.** An important memory about something else could come before the
+  one that answered the question. Importance and recency now only settle near-ties (`w_importance` 0.3 → 0.1,
+  `w_recency` 0.2 → 0.05), and the reranker's score no longer saturates. `RecallHit.score` changes scale;
+  `relevance` does not.
+- A model that is already downloaded is loaded without contacting the network.
+
+### Fixed
+- **Storing a fact no longer hides a different one.** With the default model, facts about related things
+  were similar enough to replace each other or be merged as duplicates. Held-out facts that survive: 0.40
+  before, 1.00 now, with real updates caught as often as before (0.94). See `eval.revision_eval`.
+- **An approval only authorises its own action.** With the default model, any stored user confirmation
+  passed the guard for any action. The confirmation must now mention everything the action does. A rule
+  that is only similar no longer blocks an approved action; it is named in the reason.
+- `forget_matching` deletes only memories that mention the topic. With a semantic model, 0.5 relevance
+  matched most of a small store. The rest is listed under `related`.
+- `midas init` keeps settings you added to the entry, edits commented JSON in place, never overwrites a
+  backup, honours `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and continues past a broken client file.
+- `midas status` and `doctor` read the real entry instead of looking for the word "midas" in the file.
+- Imports and capture hooks use the clients' embedding model. Imports validate the whole file before
+  storing anything. Markdown bullets that wrap stay one rule; Mem0 and Zep dates are kept.
+- Inspector: rejects requests from other sites and spoofed hosts, escapes attribute values, filters and
+  pages on the server, and answers bad input with 400.
+- LangGraph `MidasStore`: items survive a restart (keys were kept only in memory, so `get` found nothing and
+  `put` duplicated), searches reach namespaces that rank low, and filter operators, nested `index` paths,
+  `index=False` and namespace patterns work.
+- `TurboVecStore` failed on the first memory when belief revision was on, and when a memory was put again.
+- Distilled facts keep a number at the end ("… on March 14").
+- MCP tools reject unknown kinds and out-of-range values with a clear message.
+- The desktop bundle uses the shared store and lists all 23 tools.
+- `eval.runner`, `eval.multiday` and `eval.retention` without `--local` used the bge model when it was
+  installed, while reporting "hashing (offline)". They now use hashing.
+- `midas bench` exits with an error when any metric fails.
+
+### Also added
+- **`midas reindex`** re-embeds a store after changing models, and **`midas init --embedder`** chooses the model.
+- `supersedes` on `remember`: name the memory being replaced.
+- Correct a memory from the Inspector. `midas --version`. `midas import --into` and `--confirmed` for rules.
+- `eval.revision_eval`, part of `midas bench`. CI also runs the benches, a lint, Python 3.13 and the
+  TypeScript tests.
+
+### TypeScript port (1.2.0)
+- Same 23 tools, revision, approval and forgetting rules as Python, checked against it by tests. It uses
+  `~/.midas/memory.sqlite3` by default and can share that database with Python.
+- Writes and their audit entries are one transaction. Dependencies have no known vulnerabilities.
+- Same default model and ranking weights as Python, with identical vectors. A store written by 1.0.0 with `MIDAS_MCP_EMBEDDER=local` needs
+  `midas reindex`, or `MIDAS_MCP_EMBEDDER=BAAI/bge-small-en-v1.5`.
+- `MIDAS_MCP_KEY` stops the server: encryption is only available in Python.
+
+### Behaviour to know about
+- If two texts do not clearly describe the same thing, both stay live and `memory_conflicts` can report
+  them. Code that relied on similarity alone to replace a memory should pass `supersedes`.
+- Users of the desktop bundle: it kept its own store in `~/.midas/memory.db`. To bring it over:
+  `midas export --db ~/.midas/memory.db -o memories.jsonl`, then `midas import memories.jsonl`.
+
 ## [1.1.1]
 
 ### Fixed

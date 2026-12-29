@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 
-from midas import Embedder, Memory
+from midas import Embedder, HashingEmbedder, Memory
 
 from ..schema import Event
 from .base import RetrievalResult
@@ -142,7 +142,9 @@ class MidasAdapter:
         reranker = self._get_reranker()
         self._mem = Memory(
             detect_standing=self._pinned_limit > 0,
-            embedder=self._embedder,
+            # Explicit: a bare `Memory()` picks the local model when it is installed, and the report
+            # would still say "hashing (offline)".
+            embedder=self._embedder or HashingEmbedder(),
             reranker=reranker if self._rerank else None,  # retrieval rerank only when enabled
             # Calibration reranker scores context for abstention WITHOUT reordering retrieval:
             calibration_reranker=reranker if self._abstention_relevance_floor > 0 else None,
