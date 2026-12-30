@@ -18,6 +18,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .project_scope import find_files
+from .scripts import read_text
 from .shellact import _IN_PLACE, Act, _flags, _operands, _regenerable
 
 Git = Callable[..., "str | None"]  # see `project_scope.ask_git`
@@ -109,6 +110,12 @@ def _unpushed(folder: str, git: Git) -> int | None:
     return int(_said(git(folder, "rev-list", "--count", "HEAD", "--branches", "--not", "--remotes"))) + stashes
 
 
+def _targets(top: str) -> list[str]:
+    """The files this project's Makefile says how to make."""
+    text = next((t for n in ("Makefile", "makefile", "GNUmakefile") if (t := read_text(Path(top, n)))), "")
+    return [t.rstrip("/") for line in re.findall(r"^([\w./ -]+?)\s*:(?![:=])", text, re.MULTILINE) for t in line.split() if "/" in t and not t.startswith((".", "/"))]
+
+
 def _not_in_git(path: Path, git: Git) -> list[str]:
     """Files under `path` whose present content no commit has."""
     where = str(path if path.is_dir() and not path.is_symlink() else path.parent)
@@ -120,12 +127,15 @@ def _not_in_git(path: Path, git: Git) -> list[str]:
     found: list[str] = []
     rules = Path(top, ".gitignore")
     picky = rules.is_file() and any(_regenerable(line.strip().strip("/")) for line in rules.read_text("utf-8", "replace").splitlines() if line.strip())
+    makes = _targets(top)
     for entry in _split(listed):
         if entry[:2].strip() == "D":
             continue  # already gone
         full = Path(top) / entry[3:]
         if not _made(entry[3:], entry[:2] == "!!", picky):
-            found += _walk(full) if full.is_dir() else [str(full)]
+            inside = _walk(full) if full.is_dir() else [str(full)]
+            # `make` builds again what it has a target for.
+            found += [f for f in inside if not any(os.path.relpath(f, top).replace(os.sep, "/") == t for t in makes)] if entry[:2] == "!!" and makes else inside
         if len(found) > MAX_FILES:
             break
     return found
@@ -189,7 +199,7 @@ def _overwriting(program: str, args: list[str], folder: str, git: Git) -> Stakes
 
 def _in_place(program: str, args: list[str], folder: str, git: Git) -> Stakes | None:
     """Files that a tool rewrites where they are: photos shrunk, an archive unpacked on top of them."""
-    names = _operands(args)
+    names = [n for n in _operands(args) if n != "nbconvert"]
     if any("$" in n for n in names):
         return None
     if program in ("unzip", "tar"):
@@ -222,6 +232,8 @@ def _in_place(program: str, args: list[str], folder: str, git: Git) -> Stakes | 
         targets = [Path(m) for n in names for m in glob.glob(str(Path(folder, os.path.expanduser(n))))]
         targets = [f for t in targets for f in (t.rglob("*") if t.is_dir() else [t])]
     else:
+        return None
+    if not targets and any(n.startswith(("~", "/")) for n in names):
         return None
     found = [str(t) for t in targets if t.is_file() and t.stat().st_size]
     if len(found) > 200:
@@ -295,6 +307,12 @@ def _git_loss(args: list[str], folder: str, git: Git, after: bool) -> Stakes | N
             found += [p for p in _split(_said(git(folder, "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", *operands)))
                       if not any(_regenerable(part) for part in p.split("/")[:-1])]
         return _files([os.path.join(folder, p) for p in found if not _regenerable(p)], top, noun="git does not track")
+    if verb in ("merge", "rebase", "cherry-pick", "revert", "am") and "--abort" in flags:  # conflicts somebody already solved
+        pending = _split(_said(git(folder, "diff", "--name-only", "--diff-filter=U", "-z")))
+        told = read_text(Path(folder, git(folder, "rev-parse", "--git-path", "MERGE_MSG") or "MERGE_MSG"))
+        met = [n.strip() for n in re.findall(r"^#?\t(.+)$", told.split("Conflicts:", 1)[1], re.MULTILINE)] if "Conflicts:" in told else []
+        solved = [os.path.join(top, p) for p in dict.fromkeys([*pending, *met]) if (p not in pending or not re.search(r"^<{7} ", read_text(Path(top, p)), re.MULTILINE)) and os.path.lexists(os.path.join(top, p))]
+        return _files(solved, top, noun="whose conflicts are already solved")
     if verb == "branch" and "-D" in flags and not flags & {"-r", "--remotes"}:
         refs, commits = [], 0
         for name in operands:

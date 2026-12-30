@@ -201,6 +201,13 @@ const RISKS_ES = [  // see `risk` in midas/shellact.py
   [/^changes the servers in the inventory$/, 'cambia los servidores del inventario'], [/^changes the cluster \((.+)\)$/, 'cambia el clúster ($1)'],
   [/^uploads to (.+)$/, 'sube archivos a $1'], [/^changes (.+) in the cloud \((.+)\)$/, 'cambia $1 en la nube ($2)'], [/^changes the app on Heroku \((.+)\)$/, 'cambia la aplicación en Heroku ($1)'],
   [/^sends the app to the store$/, 'envía la aplicación a la tienda'], [/^rebuilds the production tables$/, 'rehace las tablas de producción'], [/^erases the connected board$/, 'borra la placa conectada'], [/^writes to the connected board$/, 'graba la placa conectada'],
+  // What a tool says it does (midas/tools.py).
+  [/^changes something with (.+) \((.+)\)$/, 'cambia algo con $1 ($2)'], [/^runs (.+), which publishes or deploys$/, 'ejecuta $1, que publica o despliega'], [/^publishes a release$/, 'publica una versión'],
+  [/^changes a published package$/, 'cambia un paquete publicado'], [/^replaces what the database has$/, 'sustituye lo que hay en la base de datos'], [/^uploads to the server$/, 'sube archivos al servidor'],
+  [/^sends your commits to the server$/, 'envía tus commits al servidor'], [/^turns off or restarts this computer$/, 'apaga o reinicia este ordenador'], [/^stops or restarts (.+) on this computer$/, 'para o reinicia $1 en este ordenador'],
+  [/^erases a disk$/, 'borra un disco'], [/^changes who can use (.+), outside this project$/, 'cambia quién puede usar $1, que está fuera de este proyecto'],
+  [/^deletes an app or its data from the connected device$/, 'borra una aplicación o sus datos del dispositivo conectado'], [/^erases simulators and their apps$/, 'borra simuladores y sus aplicaciones'],
+  [/^tells another application to (.+)$/, 'pide a otra aplicación una acción ($1)'], [/^writes (.+), outside this project$/, 'escribe $1, que está fuera de este proyecto'], [/^forgets (.+) in the (.+) state$/, 'olvida $1 en el estado de $2'], [/^deletes data kept with (.+)$/, 'borra datos guardados con $1'],
   [/^deploys it$/, 'lo despliega'], [/^deploys to production$/, 'lo despliega en producción'], [/^changes what is running \((.+)\)$/, 'cambia lo que está en marcha ($1)'], [/^replaces what is published at (.+)$/, 'sustituye lo publicado en $1'],
   [/^empties the database at (.+) before the tests \((.+)\)$/, 'vacía la base de datos de $1 antes de las pruebas ($2)'], [/^changes the hosted database$/, 'cambia la base de datos del servidor'],
   [/^undoes or empties the production database$/, 'deshace o vacía la base de datos de producción'], [/^undoes or empties the database at (.+)$/, 'deshace o vacía la base de datos de $1'],
@@ -214,6 +221,11 @@ const RISKS_ES = [  // see `risk` in midas/shellact.py
   [/^deletes whatever (.+) has that the source does not$/, 'borra lo que hay en $1 y no está en el origen'], [/^overwrites a disk$/, 'sobrescribe un disco'],
   [/^publishes a release$/, 'publica una versión'], [/^publishes the site$/, 'publica la web'], [/^destroys infrastructure$/, 'destruye infraestructura'], [/^changes live infrastructure$/, 'cambia infraestructura en uso'],
   [/^deletes container data$/, 'borra los datos de los contenedores'], [/^sends DELETE to (.+)$/, 'pide borrar $1'], [/^resets the database$/, 'vacía la base de datos'], [/^touches Midas's rules.*$/, 'toca las reglas o la protección de Midas'], [/^sends email$/, 'envía correos'],
+  // What a program does through a service (`services_in` in midas/shellact.py).
+  [/^sends a message (?:on|with) (.+)$/, 'envía un mensaje por $1'], [/^posts on (.+)$/, 'publica en $1'], [/^calls (.+) in the cloud$/, 'llama a $1 en la nube'],
+  [/^deletes everything under \/ if \$(\w+) is empty, and nothing in the script sets it$/, 'borra todo el disco si $$$1 está vacía, y nada en el script le da valor'], [/^discards (\d+) files? whose conflicts are already solved: (.+)$/, 'descarta conflictos ya resueltos ($1 en total): $2'],
+  [/^moves money or changes subscriptions in Stripe$/, 'mueve dinero o cambia suscripciones en Stripe'], [/^overwrites (\d+ files? git cannot give back: .+)$/, 'sobrescribe $1'],
+  [/^deletes rows in the database at (.+)$/, 'borra filas de la base de datos de $1'], [/^deletes the local cluster (.*)$/, 'borra el clúster local $1'],
  [/^deletes data from a script$/, 'borra datos desde un script'], [/^deletes (.+) from a script$/, 'borra $1 desde un script'], [/^deletes cloud resources$/, 'borra recursos en la nube'], [/^deletes (?:the )?(.+)$/, 'borra $1'],
 ];
 const risk = s => { const hit = RISKS_ES.find(([re]) => re.test(s)); return hit ? found(s.replace(...hit)) : `puede ser peligroso (${s})`; };

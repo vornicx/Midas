@@ -13,6 +13,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .branches import taken, taken_javascript, taken_python
+
 MAX_SCRIPT_BYTES = 128 * 1024
 _SHELLS = frozenset("bash sh zsh dash ksh source .".split())
 _RUNTIMES = {"python": ".py", "python3": ".py", "py": ".py", "node": ".js", "bun": ".ts", "deno": ".ts", "ruby": ".rb",
@@ -27,9 +29,12 @@ _CONTROL = re.compile(r"^\s*(?:if|case|while|until|select|function)\b|^\s*[\w-]+
 _BLOCK = re.compile(r"^[ \t]*if\b(?:(?!^[ \t]*if\b).)*?^[ \t]*fi\b|^[ \t]*case\b.*?^[ \t]*esac\b", re.DOTALL | re.MULTILINE)
 
 
+_HARMLESS = re.compile(r"\s*\|\|\s*(?:true|:)(?=\s*(?:$|[;&#]))", re.MULTILINE)  # `cp -n a b || true` decides nothing
+
+
 def always(body: str) -> str:
     """The part of a shell script that runs whatever its conditions say, or "" when that cannot be told."""
-    rest, blocks = body, []
+    rest, blocks = _HARMLESS.sub("", body), []
     for _ in range(6):
         blocks += _BLOCK.findall(rest)
         if (shorter := _BLOCK.sub("", rest)) == rest:
@@ -45,6 +50,7 @@ class Script:
     language: str = "sh"  # or the runtime that reads it
     folder: str = ""  # where its commands run
     certain: bool = True  # False when a condition or an argument decides what runs
+    contained: bool = False  # it runs in a container: the files it deletes are not these
     about: str = ""  # the name of the step, which says what it is for: "deploy"
 
 
@@ -179,6 +185,7 @@ def _make(program: str, args: list[str], folder: Path) -> list[Script]:
     if "-n" in args or "--dry-run" in args or path is None:
         return []
     text = read_text(path)
+    loads = re.findall(r"^\s*-?include\s+([\w./-]*\.env[\w.-]*)\s*$|^set dotenv-(?:filename|path)\s*:=\s*['\"]([\w./-]+)", text, re.MULTILINE)
     for name in re.findall(r"^\s*-?include\s+([\w./-]+)\s*$", text, re.MULTILINE)[:5]:
         text = f"{read_text(path.parent / name)}\n{text}"
     recipes, default = _recipes(text)
@@ -194,7 +201,8 @@ def _make(program: str, args: list[str], folder: Path) -> list[Script]:
     for target in wanted or [default]:
         collect(target)
     name = " ".join([program, *wanted])
-    return [Script(name, recipes[t][1], folder=str(path.parent), about=t) for t in seen if recipes[t][1]]
+    first = "".join(f". {a or b}\n" for a, b in loads)  # its variables are the recipe's
+    return [Script(name, first + recipes[t][1], folder=str(path.parent), about=t) for t in seen if recipes[t][1]]
 
 
 def _file(program: str, args: list[str], folder: Path) -> list[Script]:
@@ -205,12 +213,17 @@ def _file(program: str, args: list[str], folder: Path) -> list[Script]:
         words = [w for w in _words(args) if w != "run"]
         name = words[0] if words else ""
     elif "/" in program or program.endswith((".sh", ".bash", ".py")):
-        name = program
+        name, words = program, [program, *_words(args)]
     else:
         return []
     if not name:
         return []
     body = read_text(folder / os.path.expanduser(name))
+    if os.path.basename(name) == "manage.py" and words[1:]:  # a command of the project's own
+        own = next(iter(sorted((folder / name).parent.glob(f"*/management/commands/{re.sub(r'[^A-Za-z0-9_]', '', words[1])}.py"))), None)
+        if own is None:
+            return []
+        body, args, name = read_text(own), args[args.index(words[1]) + 1:], str(own.relative_to(folder)) if own.is_relative_to(folder) else str(own)
     if not body:
         return []
     first = body.split("\n", 1)[0]
@@ -224,15 +237,21 @@ def _file(program: str, args: list[str], folder: Path) -> list[Script]:
         body = body[len(first):]
     if language == "sh":
         given = args[args.index(name) + 1:] if name in args else args  # what the script gets as "$@" and "$1"
+        body = taken(body, given)
         whole = " ".join(map(shlex.quote, given))
         body = re.sub(r"\"\$[@*]\"|\$[@*]|\"?\$\{[@*]\}\"?", lambda _m: whole, body)
         body = re.sub(r"\$([1-9])|\$\{([1-9])\}", lambda m: given[int(m[1] or m[2]) - 1] if int(m[1] or m[2]) <= len(given) else m[0], body)
         body = re.sub(r"\$\{([1-9]):?-([^}$`]*)\}", lambda m: given[int(m[1]) - 1] if int(m[1]) <= len(given) else m[2], body)
         body = _whereabouts(body, (folder / os.path.expanduser(name)).resolve().parent, folder)
+    given = args[args.index(name) + 1:] if name in args else args
+    if language in ("python", "python3", "py"):
+        body = taken_python(body, given)
+    elif language in ("node", "bun", "deno", "tsx", "ts-node"):
+        body = taken_javascript(body, given)
     # "--dry-run" is the script's own promise, if it knows the word.
     if any(a in ("--dry-run", "--dryrun", "--dry") for a in args) and re.search(r"dry", body, re.IGNORECASE):
         body = ""
-    return [Script(name.removeprefix("./"), body, language, str(folder), not _CONTROL.search(body))]
+    return [Script(name.removeprefix("./"), body, language, str(folder), not _CONTROL.search(_HARMLESS.sub("", body)))]
 
 
 def _whereabouts(body: str, home: Path, folder: Path) -> str:

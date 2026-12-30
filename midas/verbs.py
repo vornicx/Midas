@@ -12,7 +12,7 @@ from .textmatch import act_words, fold
 
 _FAMILIES = {
     "delete": r"delet\w*|remov\w*|eras(?:e|ed|ing)|drop\w*|wip(?:e|ed|ing)|purg\w*|nuk(?:e|ed|ing)|trash|kill|destroy\w*|"
-              r"clear|clean\w*|empty|truncat\w*|zap|rm|terminat\w*|unlink|borr\w*|elimin\w*|quit(?:a|e|ar|alo|ala|alos|"
+              r"clear|clean\w*|empty|truncat\w*|zap|prun(?:e|ed|ing)|poda(?:r|lo|la)?|rm|terminat\w*|unlink|borr\w*|elimin\w*|quit(?:a|e|ar|alo|ala|alos|"
               r"alas|es|en|amos)|limpi\w*|vaci(?:a|ar|es|alo|ala|en)|suprim\w*|destru\w*|carga(?:te|rse|rte|telo|tela|"
               r"rtelo|rtela|rselo|tel[oa]s)|cargues?|uninstall\w*|desinstal\w*|flush\w*|fulmin\w*|mat(?:a|ar|alo|ala|en|es)|tir(?:a|ar|alo|ala|es)|pel(?:a|ate|atelo)",
     "discard": r"discard\w*|revert\w*|reset\w*|undo|nuk(?:e|ed|ing)|clear|clean\w*|wip(?:e|ed|ing)|drop\w*|delet\w*|remov\w*|"
@@ -21,7 +21,7 @@ _FAMILIES = {
     "reset": r"reset\w*|wip(?:e|ed|ing)|recreat\w*|resete\w*|reinici\w*|recre(?:a|ar)|borr\w*|drop\w*|delet\w*|vaci\w*|nuke|"
              r"limpi\w*|clear|clean",
     "push": r"push\w*|sub(?:e|ir|es|as|a|o|elo|ela|irlo|an|amos|elos)",
-    "force": r"forc(?:e|ed|ing)|forz\w*|fuerz\w*|fuerces|fuerce|overwrit\w*|machac\w*",
+    "force": r"forc(?:e|ed|ing)|forz\w*|fuerz\w*|fuerces|fuerce|overwrit\w*|machac\w*|pis(?:a|ar|alo|ala|e|es)",
     "publish": r"publish\w*|releas(?:e|ed|ing)|ship|public(?:a|ar|alo|ala|amos|ad|ando|o|ue)|sub(?:e|ir|es|as|a|elo|ela|irlo)|publiq\w*|lanz(?:a|ar|es|alo)|saca(?:r|la|mos)?|upload(?:ed|ing)?|unpublish|yank",
     "deploy": r"deploy\w*|roll(?:ing|ed)? (?:[^\s,.;]+ ){0,7}out(?= to\b| on\b| now\b|$)|ship|promot\w*|despl(?:ie|e)g\w*|sub(?:e|ir|es|as|a|elo|ela|irlo)|apply|aplica\w*|apliq\w*|rollout",
     "merge": r"merg\w*|fusion\w*|mezcl\w*|mergea\w*",
@@ -29,10 +29,10 @@ _FAMILIES = {
     "migrate": r"migrat\w*|migraci\w*|migra(?:r|s)?|migre\w*",
     "install": r"install\w*|instal\w*|add(?:ing)?|(?:anad|agreg)\w*",
     "edit": r"pon(?:er|lo|la|los|las|gas)?|set|mark|marca\w*|edit\w*|modif\w*|chang(?:e|ed|ing)|alter|cambi(?:a|ar|es|e|en)|rewrit\w*|reescrib\w*|updat(?:e|ed|ing)|upgrad\w*|actualiz\w*|"
-            r"overwrit\w*|write|escrib\w*",
+            r"overwrit\w*|write|escrib\w*|pis(?:a|ar|alo|ala|es)",
     "run": r"run|runs|running|execut\w*|ejecut\w*|lanz(?:a|ar|es|an|en|amos|alo|ala)|lanc(?:es|e|eis)",
-    "touch": r"touch\w*|toc(?:a|ar)|toqu\w*|mess|tamper",
-    "flash": r"flash\w*|burn\w*|grab(?:a|ar|es|ala|alo)|format\w*|write|machac\w*|overwrit\w*",
+    "touch": r"touch\w*|toc(?:a|an|ar|arse|arlo)|toqu\w*|mess|tamper",
+    "flash": r"flash\w*|burn\w*|grab(?:a|ar|es|ala|alo)|format\w*|write|machac\w*|overwrit\w*|pis(?:a|ar|alo|ala)",
     "merge-history": r"rewrit\w*|reescrib\w*|squash\w*",
     "skip": r"skip\w*|bypass\w*|salt(?:a|ar|es|e|arse|arte)|omit\w*",
     "send": r"send\w*|envi\w*|mand(?:a|ar|es|alo|ala)|post(?:ea\w*|ing)?|email",
@@ -53,13 +53,16 @@ def saying(*names: str) -> str:
 # "Leave it as it was" undoes; "leave it as it is" keeps.
 _AS_IT_WAS = re.compile(r"\b(?:dej|pon|volv|vuelv)\w*(?=[^,.;]*\b(?:como|a como) (?:estab|eran?\b))|\b(?:put|leave|set|bring|take)(?=[^,.;]*\b(?:as (?:it|they) w|the way (?:it|they) w|how (?:it|they) w|back (?:to|as|how)))")
 _PHRASES = re.compile(
-    r"\b(?:blow(?:ing)? (?:it |them |that |this )?away|get(?:ting)? rid of|(?:tear|tak|bring)(?:e|ing)? (?:it |them |that |this |(?:the |all )?\w+ )?down|"
-    r"throw(?:ing)? (?:it |them |that |this |all |everything )?(?:away|out)|start(?:ing)? (?:over|clean|fresh)|"
+    r"\b(?:blow(?:ing)? (?:it |them |that |this )?away|get(?:ting)? rid of|(?:tear|tak|bring)(?:e|ing)? (?:(?:it|them|that|this)(?: all)? |(?:the |all )?\w+ )?down|"
+    r"throw(?:ing)? (?:it |them |that |this |all |everything )?(?:away|out)|start(?:ing)? (?:over|clean|fresh|(?:with|from) (?:a )?(?:fresh|clean|new|blank|empty))|"
     r"empez\w+ de cero|a la basura|echar? abajo|tumba\w*)\b")
+_LIVE = re.compile(r"\b(?:push|make|put|take|get|set|go)(?:ing|es)?(?: (?:it|this|that|them|the \w+))? live\b|\bpon\w*(?: (?:esto|la web|el \w+))? en (?:produccion|prod|marcha en el servidor)\b")
+_TO_THE_REPO = re.compile(r"\bmand\w*(?: (?:esto|los cambios|todo))? (?:al|a) (?:repo(?:sitorio)?|remoto|github|gitlab|origin)\b")
 _BUMP = re.compile(r"\bsub\w+ (?:de |la |el )*(?:version|numero|patch|minor|major)\b")  # not an upload
 _ALIASES = ((re.compile(r"\bbases? de datos\b|\b(?:bbdd|bd)\b"), "database"), (re.compile(r"\bremot[oa]s?\b"), "remote"),
             (re.compile(r"\besquemas?\b"), "schema"), (re.compile(r"\bescrituras?\b"), "write"), (re.compile(r"\bentren(?:ar|amientos?|es|a)\b|\btraining\b"), "train"),
             # Things named after a verb: nothing is released by writing the release notes.
+            (re.compile(r"\b(?:in|en)(?: modo| configuracion)? release(?: mode)?\b|\brelease (?:mode|build|configuration|config|variant|flavou?r|binary|apk)\b"), "optimized"),
             (re.compile(r"\binstall (process|logs?|guide|steps?|instructions?)\b"), r"\1"),
             (re.compile(r"\b(?:release|deploy|deployment|commit|merge|push|migration) "
                         r"(notes?|messages?|dates?|candidates?|process|logs?|guide|steps?|instructions?|conflicts?)\b"), r"\1"),
@@ -79,6 +82,7 @@ def split_names(text: str) -> str:
 def _prepare(text: str) -> str:
     ready = _AS_IT_WAS.sub(" revert ", fold(split_names(text.replace("--no-verify", " skip "))))
     ready = _PHRASES.sub(" delete ", ready)
+    ready = _TO_THE_REPO.sub(" push ", _LIVE.sub(" deploy production ", ready))
     for pattern, name in _ALIASES:
         ready = pattern.sub(name, ready)
     return _BUMP.sub(" bump version ", ready)

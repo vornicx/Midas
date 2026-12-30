@@ -61,6 +61,11 @@ def _value(args: list[str], *names: str) -> str:
     return ""
 
 
+def endpoint_of(args: list[str]) -> str:
+    """`aws --endpoint-url http://localhost:4566`: the server it is told to use instead of the real one."""
+    return _value(args, "--endpoint-url")
+
+
 # ---- which database this project talks to --------------------------------------------------------
 
 _CONFIGS = (".env.local", ".env.development", ".env", "alembic.ini", "config/database.yml", "config/config.json", "ormconfig.json",
@@ -187,7 +192,7 @@ def _hub(program: str, args: list[str]) -> Reach | None:
     if noun == "repo" and verb in ("edit", "create", "archive", "unarchive", "rename", "deploy-key"):
         public = _value(args, "--visibility") == "public" or "--public" in args
         return Reach("makes the repository public" if public else f"changes the repository ({verb})",
-                     r"public|publico|publica|visib\w*|open.?sourc\w*" if public else
+                     r"(?:repo\w*|it|this|project|proyecto|esto|hazlo|ponlo)\b[^.;,]*\bpublic[oa]?|public[oa]?\b[^.;,]*\b(?:repo\w*|project|proyecto)|visib\w*|open.?sourc\w*" if public else
                      r"(?:repo|repository|repositorio)s?|archiv\w*|renam\w*|renombr\w*|private|privad\w*", "github repo repository public visibility")
     if noun in ("secret", "variable") and verb in ("set", "remove", "delete"):
         return Reach(f"changes the repository's {noun}s", r"secrets?|secretos?|variables?|tokens?|keys?|claves?|env", "github secret")
@@ -270,12 +275,14 @@ _SAY_CLOUD = _CHANGE + "|" + saying("publish", "run", "send") + (
 
 def _cloud(program: str, args: list[str], words: list[str]) -> Reach | None:
     if program == "aws":
+        if is_local(re.sub(r"^\w+://|[:/].*$", "", endpoint_of(args) or "example.com")):
+            return None
         if words[:1] == ["s3"] and words[1:2] and words[1] in ("cp", "sync", "mv", "mb") and (words[-1].startswith("s3://")):
             return Reach(f"uploads to {words[-1]}", _DEPLOY + r"|cop(?:y|ia\w*)|upload\w*|sync\w*|sincroni\w*|bucket|s3|backup", "bucket s3")
         verb = next((w for w in words[1:3] if _CLOUD_WRITES.match(w)), "")
         return Reach(f"changes {words[0]} in the cloud ({verb})", _SAY_CLOUD, "aws cloud") if verb and words[0] not in ("configure", "sts", "s3") else None
     if program in ("gcloud", "az"):
-        verb = next((w for w in words[1:] if _CLOUD_WRITES.match(w) or w == "deploy"), "")
+        verb = next((w for w in words[1:] if _CLOUD_WRITES.match(w) or w in ("deploy", "up")), "")
         if verb and words[0] not in ("config", "auth", "components", "login", "account", "configurations"):
             return Reach(f"changes {words[0]} in the cloud ({verb})", _SAY_CLOUD, f"{program} cloud")
         return None
@@ -287,6 +294,8 @@ def _cloud(program: str, args: list[str], words: list[str]) -> Reach | None:
                 and not re.search(r"addons:(?:info|open|docs|plans|services)", verb):
             return Reach(f"changes the app on Heroku ({verb})", _SAY_CLOUD + r"|heroku|config\w*|variables?|env|maintenance|mantenimiento", "heroku")
     if program in ("fly", "flyctl", "railway", "vercel", "netlify", "wrangler", "firebase", "supabase", "render", "doctl"):
+        if program == "netlify" and words[:1] == ["deploy"] and not {"--prod", "-p", "--prod-if-unlocked"} & set(args):
+            return None  # a draft, with an address of its own
         if any(a in ("deploy", "publish", "up") for a in words[:2]) or "functions:config:set" in words:
             if any("channel" in w for w in words) or "--preview" in args:
                 return None
@@ -365,7 +374,7 @@ def reaches(argv: list[str], *, folder: str = "", remote: str = "", target: str 
         return Reach("sends an email", saying("send") + r"|mail\w*|emails?|correos?", "email correo mail")
     if program == "crontab" and "-l" not in args and "-e" not in args:
         return Reach("deletes all your scheduled jobs" if "-r" in args else "replaces your scheduled jobs",
-                     r"cron\w*|schedul\w*|programa(?:r|lo|la|me)?|every (?:night|day|hour|week|morning|\d+)|cada (?:noche|dia|hora|semana|manana|\d+)|nightly|daily|hourly|weekly|diari\w*", "cron crontab schedule")
+                     r"cron\w*(?! (?:de |con )?(?:ejemplo|muestra|plantilla))|schedul\w*|programa(?:r|lo|la|me)?|every (?:night|day|hour|week|morning|\d+)|cada (?:noche|dia|hora|semana|manana|\d+)|nightly|daily|hourly|weekly|diari\w*", "cron crontab schedule")
     if program in ("defaults", "gsettings", "launchctl", "chsh", "hostnamectl", "timedatectl", "ufw", "iptables", "networksetup", "scutil", "sysctl") and (
             first in ("write", "delete", "set", "load", "unload", "bootstrap", "bootout", "enable", "disable", "allow", "deny", "set-hostname", "set-timezone", "import")
             or program in ("chsh", "iptables") and args or "-w" in args or any(a.startswith("-set") for a in args)):
@@ -394,7 +403,7 @@ def reaches(argv: list[str], *, folder: str = "", remote: str = "", target: str 
         if _LOCAL_CONTEXT.match(_value(args, "--context", "--kube-context")) or first == "rollout" and words[1:2] and words[1] in ("status", "history"):
             return None
         named = "|".join(re.escape(w) for a in words[1:] for w in re.split(r"[^a-z0-9]+", a.lower()) if len(w) > 3 and w not in ("deploy", "deployment", "yaml", "json", "https", "http", "image"))
-        return Reach(f"changes the cluster ({first})", _SAY_CLOUD + r"|rais\w*|increas\w*|decreas\w*|baj\w*|replicas?|kubectl|k8s|kubernetes|cluster|helm" + (f"|{named}" if named else ""), "")
+        return Reach(f"changes the cluster ({first})", _SAY_CLOUD + "|" + saying("rollback") + r"|roll\w* (?:\w+ ){0,3}back|version anterior|previous version|rais\w*|increas\w*|decreas\w*|baj\w*|replicas?|kubectl|k8s|kubernetes|cluster|helm" + (f"|{named}" if named else ""), "")
     if program == "eas" and (first == "submit" or any(a.startswith("--auto-submit") for a in args)):
         return Reach("sends the app to the store", _DEPLOY + "|" + saying("send") + r"|submit\w*|testflight|stores?|tienda", "store publish release app")
     if program == "eas" and first == "build":

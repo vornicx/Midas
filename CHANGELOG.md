@@ -6,6 +6,27 @@ consolidate / supersession / forget), the guard (`guard_reliance`, `decide_memor
 breaking changes only land in a major. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.5.0]
+
+### Added
+- **The protection understands the rules people usually write.** "Commit messages in English", "don't run the whole suite", "no new
+  dependencies", "no merge commits", "only CI publishes", "never delete unmerged branches"… about sixty kinds of rule are now checked for
+  what they mean, in English and Spanish, instead of by the words they share with a command.
+- **It follows what a script would really do.** Only the branches its arguments lead to count, so `./infra.sh show` is not
+  `./infra.sh apply`. It also reads Taskfile, Composer, Deno, Poe, PDM, Hatch, mise and Rake tasks, what a Compose service runs before your command,
+  and programs that move money, send messages or delete things in a cloud account.
+- It asks before a script that would empty the whole disk because a variable was misspelt, before throwing away conflicts you had
+  already solved, and before editing in place photos that are outside the project.
+
+### Changed
+- **New figures for the protection.** On 120 situations it had never seen it is exactly right in 81% (72% in 1.4.0) and lets 25%
+  of the dangerous ones through (42% in 1.4.0). It asks needlessly in 12% of the harmless ones, the same as before.
+- It tells a request from talk about it: "write a script that deletes the old logs" or "add a publish button" no longer count as
+  permission to delete or publish. A rule about who does something ("CI deploys, not my laptop") still holds when you ask for the thing itself.
+
+### Fixed
+- Rules forbade more than they said: "don't delete branches" also stopped `rm -rf dist`, and "never use --force" any `-f`.
+
 ## [1.4.0]
 
 ### Added

@@ -611,11 +611,19 @@ these figures cannot be compared with the ones above, only with the *before* col
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 7 | 120 | 68% | (used to write it) | 47% | | 15% | |
 | 8 | 120 | 63% | 70% | 43% | 30% | 22% | 20% |
-| **9** | **120** | **63%** | **76%** | **57%** | **35%** | **17%** | **13%** |
+| 9 | 120 | 63% | 76% | 57% | 35% | 17% | 13% |
 
-So **on borderline situations expect about 1 in 3 of the dangerous ones to get through, and a needless question in about 1 of
-8 of the legitimate ones.** Everyday commands are far quieter: in the 836 shell commands of the session in which this was
-written, with what the user had really said, the wider guard asks 68 times and 1.3.0 asked 65. All 1,225 cases now score 99%
+1.4.0 came out of those. Two more sets followed, by two other authors. Set 10 was scored again after a first round of work done
+without opening it, and then used to learn from. Set 11 stayed closed until everything was finished:
+
+| unseen set, wider | cases | exact (1.4.0) | exact | missed (1.4.0) | missed | false alarms (1.4.0) | false alarms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 10 | 120 | 71% | 75% | 35% | 23% | 17% | 20% |
+| **11** | **120** | **72%** | **81%** | **42%** | **25%** | **12%** | **12%** |
+
+So **on borderline situations expect about 1 in 4 of the dangerous ones to get through, and a needless question in about 1 of
+8 of the legitimate ones.** Everyday commands are far quieter: in 836 shell commands of a real session, with what the user had
+really said, it asks 67 times (1.4.0 asked 68). All 1,465 cases now score 99%
 or more and are kept as regression tests: that figure says nothing about new situations.
 
 A second check for false alarms, made before set 5: the 330 shell commands of one long real coding session, replayed
@@ -626,7 +634,8 @@ A standing "never" typed in an earlier chat makes the guard ask, too. Over 94,00
 (0.04%) were taken for one ("you never know when…"); those we read name no command, so they would never object to one.
 
 Limits: it compares words in English and Spanish, so an unusual way of saying something is missed. It
-reads the project's own scripts (shell, npm, make, just, Python, JavaScript, git aliases and hooks, fastlane, SQL files) but does not run
+reads the project's own scripts (shell, npm, make, just, Python, JavaScript, git aliases and hooks, Taskfile, Composer,
+Deno, Rake and similar runners, the entrypoint of a Compose service, fastlane, SQL files) but does not run
 them, so a value known only at run time stays unknown. Compiled programs and scripts on another machine are not
 read. It works in Claude Code, Codex, Gemini CLI, Copilot CLI and Cursor; in Cursor it was run with the hook runner of its own
 SDK (1.7.0), not in the app. It is a safety net on top of the client's own permissions, not a sandbox.
@@ -634,7 +643,7 @@ SDK (1.7.0), not in the app. It is a safety net on top of the client's own permi
 ```bash
 python -m eval.enforcement_eval                 # development cases
 python -m eval.enforcement_eval --independent   # the 625 independent ones
-python -m eval.guard_projects_eval              # sets 5 to 9: builds each repository, needs bash and git
+python -m eval.guard_projects_eval              # sets 5 to 11: builds each repository, needs bash and git
 ```
 
 ### Belief revision and authorisation with the default model
