@@ -25,7 +25,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .containers import container_scripts
-from .project_scope import find_files
+from .project_scope import find_files, within
 from .reach import Reach, database_of, endpoint_of, is_local, reaches, remote_database, words_of, writes_to
 from .scripts import Script, always, hooks_of, read_text, scripts_of
 from .textmatch import act_words, fold
@@ -1104,8 +1104,8 @@ def _beyond(argv: list[str], here: list[Act], site: Site, outer: list[str], inne
     if program in ("cp", "mv", "ln", "install", "sed", "tee") and not site.remote and here and (program != "sed" or "-i" in _flags(argv[1:])) \
             and (paths := _operands(argv[1:])) and (reach := writes_to(paths[-1], site.folder)):
         return [_outward(here[0], reach), *here[1:]]
-    if program in _IN_PLACE and _IN_PLACE[program](argv[1:]) and site.git and (far := [p for p in _operands(argv[1:]) if re.match(r"~|/|\$HOME", p) and not os.path.expanduser(p).startswith(
-            os.path.expanduser(site.folder or os.getcwd()).rstrip("/") + "/") and not _in_temp(p, site.folder, site.temporary)]):
+    if program in _IN_PLACE and _IN_PLACE[program](argv[1:]) and site.git and (far := [p for p in _operands(argv[1:]) if re.match(r"~|/|\$HOME", p) and not within(
+            os.path.expanduser(p.replace("$HOME", "~", 1)), os.path.expanduser(site.folder or os.getcwd())) and not _in_temp(p, site.folder, site.temporary)]):
         return [_outward(here[0] if here else _act(shlex.join(argv), "", program), Reach(f"changes {far[0]}, outside this project", saying("edit", "delete") + (
             r"|strip\w*|clean\w*|limpi\w*|resiz\w*|shrink\w*|compress\w*|optimi\w*|convert\w*|rotat\w*|comprim\w*|redimension\w*|reduc\w*|conviert\w*|convert\w*|gir\w*|crop\w*|recort\w*"), "photos fotos images imagenes"))]
     # `sort -u names.csv > names.csv`: the shell empties it before anything reads it.

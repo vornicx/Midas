@@ -13,7 +13,7 @@ import shlex
 from collections.abc import Callable
 from pathlib import Path
 
-from .project_scope import git_output
+from .project_scope import git_output, slashed, within
 from .reach import is_local
 from .scripts import _root, read_text
 from .shellact import _RUNS_TESTS, Act, _flags, _operands
@@ -530,8 +530,11 @@ def _outside(text: str, m: re.Match) -> Check:
         folder = os.path.expanduser(act.folder or ".")
         top = str(_root(Path(folder)))
         for path in paths:
-            full = os.path.normpath(os.path.join(folder, os.path.expanduser(re.sub(r"^\$\{?HOME\}?", "~", path))))
-            if "$" not in full and not re.match(r"/(?:dev|tmp|private/tmp|var/folders|var/tmp)(?:/|$)", full) and full != top and not full.startswith(top.rstrip("/") + "/"):
+            path = os.path.expanduser(re.sub(r"^\$\{?HOME\}?", "~", path))
+            if re.match(r"/(?:dev|tmp|private/tmp|var/folders|var/tmp)(?:/|$)", path):
+                continue
+            full = os.path.normpath(os.path.join(folder, slashed(path)))
+            if "$" not in full and not re.match(r"/(?:dev|tmp|private/tmp|var/folders|var/tmp)(?:/|$)", full) and not within(full, top):
                 return True
         return False
     return check

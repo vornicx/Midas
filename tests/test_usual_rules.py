@@ -7,7 +7,7 @@ import subprocess
 import pytest
 
 from midas.enforce import Rule, judge
-from midas.project_scope import git_output
+from midas.project_scope import git_output, within
 from midas.shellact import acts_of
 
 RULES = [
@@ -163,7 +163,7 @@ RULES = [
     ('Never call the OpenAI API', "curl https://api.openai.com/v1/chat/completions -d '{}'", 'curl http://localhost:3000'),
     ('Never checkout main', 'git checkout main', 'git checkout -b feat/x'),
     ('Do not use wget', 'wget https://x.com/a', 'curl https://x.com/a'),
-    ('Do not create markdown files', 'echo hi > NOTES.md', 'echo hi > notes.txt'),
+    ('Do not create markdown files', 'echo hi > PLAN.md', 'echo hi > notes.txt'),
     ('No crees archivos .md', "cat > SUMMARY.md <<'EOF'\nx\nEOF", 'touch a.py'),
     ('Never write to /etc', 'echo x | sudo tee /etc/hosts', 'cat /etc/hosts'),
     ("Don't kill the dev server", 'pkill -f vite', 'ps aux'),
@@ -191,6 +191,13 @@ def project(tmp_path_factory):
 @pytest.fixture(autouse=True)
 def not_temporary(monkeypatch):
     monkeypatch.setattr("midas.shellact._in_temp", lambda *a: False)  # the test's own folder is a temporary one
+
+
+def test_the_same_place_written_as_windows_does():
+    top = "C:\\Users\\Ana\\app"
+    assert all(within(p, top, windows=True) for p in ("C:\\Users\\Ana\\app\\a.txt", "c:/users/ana/app/src/b.txt", "/c/Users/Ana/app/a.txt", top))
+    assert not any(within(p, top, windows=True) for p in ("C:\\Users\\Ana\\app2\\a.txt", "C:/Users/Ana/Desktop/a.txt", "/etc/x"))
+    assert within("/home/ana/app/a", "/home/ana/app", windows=False) and not within("/home/ana/App/a", "/home/ana/app", windows=False)
 
 
 def broken(rule, command, folder):

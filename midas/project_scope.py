@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -78,6 +79,19 @@ def _find_program() -> str | None:
         return "find"
     above = Path(shutil.which("git") or "").resolve().parents
     return next((str(f) for folder in list(above)[:4] if (f := folder / "usr/bin/find.exe").is_file()), None)
+
+
+def slashed(path: str, windows: bool = os.name == "nt") -> str:
+    """A path to compare with others: Windows writes the same one with either slash, in any case, or as Git Bash does (`/c/Users`)."""
+    if not windows:
+        return path
+    return re.sub(r"^/([a-z])(?=/|$)", r"\1:", path.replace("\\", "/").lower())
+
+
+def within(path: str, folder: str, windows: bool = os.name == "nt") -> bool:
+    """Whether `path` is `folder` or something in it. Both are absolute."""
+    path, folder = slashed(path, windows).rstrip("/"), slashed(folder, windows).rstrip("/")
+    return path == folder or path.startswith(folder + "/")
 
 
 def find_files(args: list[str], folder: str | None) -> tuple[list[str], bool]:
